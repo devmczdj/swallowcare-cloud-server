@@ -18,6 +18,7 @@ import tempfile
 _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _tmp_db.close()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.name}"
+os.environ["CORS_ALLOWED_ORIGINS"] = "http://localhost:8000"
 
 import pytest
 from fastapi.testclient import TestClient
@@ -53,6 +54,17 @@ def test_health_and_zero_bluetooth_baseline(client: TestClient):
     assert data["cloud_signal_analysis_deployed"] is False
     assert data["workstation_is_primary_gateway"] is True
     assert "PC Workstation" in data["architecture"]
+
+
+def test_cors_preflight_only_allows_configured_origin(client: TestClient):
+    headers = {"Access-Control-Request-Method": "GET"}
+    allowed = client.options("/health", headers={**headers, "Origin": "http://localhost:8000"})
+    assert allowed.status_code == 200
+    assert allowed.headers["access-control-allow-origin"] == "http://localhost:8000"
+
+    denied = client.options("/health", headers={**headers, "Origin": "https://untrusted.example"})
+    assert denied.status_code == 400
+    assert "access-control-allow-origin" not in denied.headers
 
 
 def test_workstation_key_required_on_streams_and_telemetry(client: TestClient):

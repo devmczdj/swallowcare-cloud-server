@@ -29,7 +29,8 @@ cd backend
 # 1) 上传 backend 目录到腾讯云服务器 /opt/swallowcare/backend
 cd /opt/swallowcare/backend
 cp .env.example .env
-# 编辑 .env：填写强随机 JWT_SECRET_KEY、数据库密码以及导师提供的小程序 WECHAT_APP_ID / WECHAT_APP_SECRET
+# 编辑 .env：填写强随机 JWT_SECRET_KEY、WORKSTATION_API_KEY、数据库密码及小程序凭证
+# API 与 /web/ 同域时无需配置 CORS；有独立前端时设置 CORS_ALLOWED_ORIGINS=https://实际前端域名
 
 # 2) 替换 nginx/swallowcare.conf 中的 api.yourdomain.com 为你的已备案域名
 # 3) 放入 SSL 证书到 ./certs/fullchain.pem 与 ./certs/privkey.pem

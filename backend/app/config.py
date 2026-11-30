@@ -11,6 +11,12 @@ DEFAULT_SQLITE_PATH = BASE_DIR / "swallowcare_dev.db"
 APP_NAME = os.getenv("SWALLOWCARE_APP_NAME", "多模态吞咽监测与分析系统 · 云端数据管理与存储平台 (V1.0)")
 APP_VERSION = os.getenv("SWALLOWCARE_APP_VERSION", "1.0.0-v1")
 APP_ENV = os.getenv("SWALLOWCARE_ENV", "development")  # development | production
+DEFAULT_CORS_ORIGINS = "" if APP_ENV == "production" else "http://127.0.0.1:8000,http://localhost:8000"
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOWED_ORIGINS", DEFAULT_CORS_ORIGINS).split(",")
+    if origin.strip() and origin.strip() != "*"
+]
 
 # V1.0 导师架构红线硬约束：
 # 总体原则：终端负责采集(USB/SD卡)，PC上位机负责全部正式信号分析并作为核心数据网关，

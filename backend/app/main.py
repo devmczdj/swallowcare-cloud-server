@@ -18,6 +18,7 @@ from .config import (
     APP_VERSION,
     ARCHITECTURE_VERSION,
     CLOUD_SIGNAL_ANALYSIS_ENABLED,
+    CORS_ALLOWED_ORIGINS,
 )
 from .database import Base, SessionLocal, engine, get_db
 from .models import AuditLog, Device, Organization, Patient, RawDataFile, SwallowSession, User
@@ -216,7 +217,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
