@@ -231,7 +231,11 @@ def test_loop3_4g_ingest_choking_alert_lock_and_mdt_waveform_review(client: Test
     wf_data = wf.json()
     assert len(wf_data["clips"]) >= 1
     assert len(wf_data["clips"][0]["channels"]["emg1_uv"]) == 250  # 5s @ 50Hz Canvas 2D payload
-    clip_id = wf_data["clips"][0]["clip_id"]
+    clip = wf_data["clips"][0]
+    assert clip["is_simulated"] is True
+    assert clip["data_origin"] == "simulated"
+    assert "模拟数据" in clip["watermark_label"]
+    clip_id = clip["clip_id"]
 
     rev = client.post(
         f"/api/v1/hospital/waveforms/{clip_id}/review",
@@ -427,6 +431,43 @@ def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient):
     assert wf["clips"][1]["raw_emg_format"] == "int32_adc"
     assert wf["clips"][1]["peak_pressure_kpa"] > 30.0
     assert "emg1_adc_int32" in wf["clips"][1]["channels"]
+    assert wf["data_origin"] == "real_device"
+    assert wf["clips"][0]["is_simulated"] is True
+    assert wf["clips"][0]["data_origin"] == "simulated"
+    assert "_provenance" not in wf["clips"][0]["channels"]
+    assert wf["clips"][1]["is_simulated"] is False
+    assert wf["clips"][1]["data_origin"] == "real_device"
+
+    # A marker without automatic slicing forces analysis to generate a new clip.
+    pending_marker = client.post(
+        f"/api/v1/streams/{stream_code}/markers",
+        headers=WORKSTATION_HEADERS,
+        json={
+            "auto_slice_clips": False,
+            "markers": [{"raw_hw_ts_u32": 0x01000000, "bolus_type": "water_5ml"}],
+        },
+    )
+    assert pending_marker.status_code == 200, pending_marker.text
+    analyzed = client.post(
+        f"/api/v1/streams/{stream_code}/analyze",
+        headers=WORKSTATION_HEADERS,
+        json={"plugin_name": "baseline_rule_v1", "create_alerts": False},
+    )
+    assert analyzed.status_code == 200, analyzed.text
+    wf = client.get(f"/api/v1/hospital/sessions/{session_id}/waveforms", headers=h).json()
+    assert [clip["data_origin"] for clip in wf["clips"]] == ["simulated", "real_device", "simulated"]
+
+    from app.database import SessionLocal
+    from app.models import WaveformClip
+
+    with SessionLocal() as db:
+        for clip in (wf["clips"][0], wf["clips"][2]):
+            stored = db.get(WaveformClip, clip["clip_id"])
+            assert json.loads(stored.channels_json)["_provenance"] == {
+                "is_simulated": True,
+                "data_origin": "simulated",
+                "watermark_label": clip["watermark_label"],
+            }
 
 
 def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient):

@@ -11,10 +11,11 @@ import math
 import random
 import uuid
 from datetime import datetime, timedelta
-from typing import Dict, List
+from typing import List
 
 from sqlalchemy.orm import Session
 
+from .algorithm_plugin import format_data_watermark
 from .hw_alignment import DEFAULT_SEMG_UV_PER_LSB
 from .models import (
     Alert,
@@ -50,8 +51,8 @@ def generate_5s_four_channel_clip(
     wet_hfr: float = 0.74,
     sample_rate_hz: int = 50,
     seed: int = 20261120,
-) -> Dict[str, List[float]]:
-    """Generate a 5.0s four-channel synchronized waveform clip for Mini-Program Canvas 2D."""
+) -> dict[str, list[float] | list[int] | dict[str, bool | str]]:
+    """Generate a simulated 5.0s four-channel clip with embedded provenance."""
     rng = random.Random(seed)
     n = int(5.0 * sample_rate_hz)  # 250 pts @ 50Hz -> silky smooth in WeChat Canvas 2D
     times = [round(i / sample_rate_hz, 3) for i in range(n)]
@@ -92,6 +93,11 @@ def generate_5s_four_channel_clip(
         audio_db.append(round(max(20.0, a), 1))
 
     return {
+        "_provenance": {
+            "is_simulated": True,
+            "data_origin": "simulated",
+            "watermark_label": format_data_watermark(True, "simulated"),
+        },
         "times": times,
         "hw_ts_offset_ms": [round(t * 1000.0, 2) for t in times],
         "emg1_uv": emg1_uv,

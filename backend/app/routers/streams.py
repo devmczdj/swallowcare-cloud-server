@@ -315,7 +315,8 @@ def ingest_stream_markers(
         clip_id = None
         clip_code = None
         if body.auto_slice_clips and item.bolus_type != "rest_baseline":
-            if item.emg_frames or item.pvdf_points or item.audio_points:
+            has_source_frames = bool(item.emg_frames or item.pvdf_points or item.audio_points)
+            if has_source_frames:
                 sliced = align_and_slice_marker_episode(
                     marker_hw_ts_us=marker_hw_us,
                     rest_return_hw_ts_us=rest_hw_us,
@@ -356,8 +357,8 @@ def ingest_stream_markers(
                 sample_rate_hz=50,
                 raw_emg_format=stream.semg_format,
                 emg_uv_per_lsb=stream.semg_uv_per_lsb,
-                is_simulated=stream.is_simulated,
-                data_origin=stream.data_origin,
+                is_simulated=stream.is_simulated or not has_source_frames,
+                data_origin=stream.data_origin if has_source_frames else "simulated",
                 plugin_name="host_marker",
                 peak_pressure_kpa=peak_kpa,
                 ai_category=item.ai_category,
@@ -586,8 +587,6 @@ def analyze_recording_stream(
             clip.ai_category = ev.label
             clip.ai_summary = ev.summary or clip.ai_summary
             clip.peak_pressure_kpa = ev.peak_pressure_kpa
-            clip.is_simulated = stream.is_simulated
-            clip.data_origin = stream.data_origin
             updated_clips += 1
             if ev.label in {"delay", "wet_cough"} and first_suspected_clip_id is None:
                 first_suspected_clip_id = clip.id
@@ -609,8 +608,8 @@ def analyze_recording_stream(
                 sample_rate_hz=50,
                 raw_emg_format=stream.semg_format,
                 emg_uv_per_lsb=stream.semg_uv_per_lsb,
-                is_simulated=stream.is_simulated,
-                data_origin=stream.data_origin,
+                is_simulated=True,
+                data_origin="simulated",
                 plugin_name=result.plugin_name,
                 peak_pressure_kpa=ev.peak_pressure_kpa,
                 ai_category=ev.label,

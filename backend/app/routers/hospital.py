@@ -286,7 +286,10 @@ def get_session_waveforms(
                 "review_status": c.review_status,
                 "reviewed_by_slp": c.reviewed_by_slp,
                 "reviewed_by_doctor": c.reviewed_by_doctor,
-                "channels": json.loads(c.channels_json),
+                "channels": {
+                    key: values for key, values in json.loads(c.channels_json).items()
+                    if key != "_provenance"
+                },
             }
             for c in clips
         ],
