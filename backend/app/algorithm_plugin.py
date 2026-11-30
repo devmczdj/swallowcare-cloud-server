@@ -69,7 +69,13 @@ class AlgorithmEventOutput(BaseModel):
     start_hw_ts_us: int
     end_hw_ts_us: int
     label: str = Field(..., description="normal | delay | wet_cough | artifact")
-    confidence: float = Field(ge=0.0, le=1.0, default=0.85)
+    confidence: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        exclude_if=lambda value: value is None,
+        description="仅在算法明确提供时返回；规则基线不提供置信度。",
+    )
     emd_ms: float = 350.0
     ptt_s: float = 1.55
     symmetry_pct: float = 82.0
@@ -193,7 +199,6 @@ class BaselineRulePlugin(SwallowAlgorithmPlugin):
                     start_hw_ts_us=start_us,
                     end_hw_ts_us=end_us,
                     label=label,
-                    confidence=0.88 if label != "normal" else 0.93,
                     emd_ms=emd,
                     ptt_s=dur_s,
                     symmetry_pct=sym,

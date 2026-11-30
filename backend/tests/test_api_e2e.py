@@ -668,6 +668,8 @@ def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient):
     assert a1_data["recompute_version"] == 2
     assert a1_data["alert_created"] is False
     assert a1_data["alert_suppressed_anti_fatigue"] is True
+    assert a1_data["output"]["events"]
+    assert all("confidence" not in event for event in a1_data["output"]["events"])
     assert a1_data["output"]["session_summary"]["suspected_count"] == 1
     assert a1_data["output"]["session_summary"]["max_consecutive_suspected"] == 1
 
@@ -732,6 +734,7 @@ def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient):
     a2_data = an2.json()
     assert a2_data["plugin_name"] == "ml_tcn_grad_v2"
     assert a2_data["recompute_version"] == 3
+    assert [event["confidence"] for event in a2_data["output"]["events"]] == [0.91, 0.94]
     assert a2_data["alert_created"] is True
     assert a2_data["alert_code"] is not None
     assert a2_data["watermark_label"] == "[开源数据集 · 仅作开发验证]"
