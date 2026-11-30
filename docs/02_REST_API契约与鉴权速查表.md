@@ -1,0 +1,85 @@
+# 咽安护（SwallowCare）云端 REST API 契约与鉴权速查表
+
+> 启动本地服务后，可随时访问 `http://127.0.0.1:8000/docs` 查看交互式 Swagger UI，或请求 `http://127.0.0.1:8000/openapi.json` 导出最新机器可读 OpenAPI 3.0 Schema。
+
+---
+
+## 一、全局认证方式与标准状态码
+
+### 1. 两类独立身份凭证
+| 调用方 | HTTP 请求头 | 配置项 / 获取方式 | 适用路由范围 |
+| :--- | :--- | :--- | :--- |
+| **PC 上位机临床工作站** | `X-Workstation-Key: <key>` | 环境变量 `WORKSTATION_API_KEY`（开发默认 `swallowcare-pc-workstation-v1-key`） | `/api/v1/workstation/*` 上传与结果入库接口 |
+| **小程序四域用户 / Web 管理员** | `Authorization: Bearer <jwt>` | 调用 `POST /api/v1/auth/wx-login` 换取 JWT（含 `role`: `patient` \| `family` \| `doctor` \| `slp` \| `nurse` \| `admin` \| `researcher`） | `/api/v1/auth/*`, `/devices/*`, `/patient/*`, `/family/*`, `/hospital/*`, `/admin/*`, `/portal/*` |
+
+### 2. 标准 HTTP 响应码约定
+- `200 / 201`：业务成功（幂等重试命中时返回 `200` 且含 `"deduplicated": true`）
+- `400`：请求参数业务校验不合法
+- `401`：缺失或无效的 `Bearer JWT` / `X-Workstation-Key`
+- `403`：RBAC 角色权限不足或非绑定患者越权访问（如患者/家属访问 `/hospital/*` 或 `/admin/*`）
+- `404`：设备 SN、会话或患者记录不存在
+- `409`：并发状态冲突（如多亲属同时抢单确认同一条异常告警）
+- `422`：请求体 Schema 校验失败，或**原始文件 SHA-256 完整性核验不一致（防篡改拒收并写审计日志）**
+
+---
+
+## 二、核心路由分组速查
+
+### 1. 系统健康检查与云端管理后台汇总
+| Method | Path | 鉴权 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/health` | 公开 | 返回服务版本、V1.0 单向通信声明与 `cloud_signal_analysis_deployed: false` 状态 |
+| `GET` | `/api/v1/cloud-hub/summary` | 公开（管理台聚合） | 返回数据库实时会话/原始文件/审计计数及 4 科室基准台账，供 `/web/` 消费 |
+| `GET` | `/web/` | 静态资源 | 「咽安护数据中心」云端管理平台 Web 界面 |
+
+### 2. V1.0 PC 上位机核心数据网关（`routers/workstation.py`）
+| Method | Path | 鉴权 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/workstation/contract` | 公开 | 导出上位机单向数据上传 JSON Schema 与统一阈值契约 |
+| `POST` | `/api/v1/workstation/raw-files/upload` | `X-Workstation-Key` | 上传原始采集文件（Base64 + `expected_sha256` + `idempotency_key`），核验一致后落盘 `storage/raw_files/` 并写审计 |
+| `POST` | `/api/v1/workstation/results/ingest` | `X-Workstation-Key` | 入库上位机本地计算完成的吞咽事件序列、核心指标与评估摘要（云端零算法） |
+| `GET` | `/api/v1/workstation/raw-files/{file_code}/download` | `admin` / `doctor` / `slp` / `researcher` JWT 或 `X-Workstation-Key` | 受控下载原始波形文件，响应头附带 `X-Content-SHA256` 并记录下载审计 |
+
+### 3. 云端组织、设备与科研管理后台（`routers/admin.py`）
+| Method | Path | 鉴权 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/admin/overview` | `admin` / `researcher` | 平台全局机构数、设备在线率、会话总量与高风险统计 |
+| `GET` / `POST` | `/api/v1/admin/organizations` | `admin` | 查询或新建合作医院科室/科研实验室组织档案 |
+| `GET` / `POST` | `/api/v1/admin/devices` | `admin` | 全平台设备生命周期台账查询与新终端 SN 入库登记 |
+| `GET` | `/api/v1/admin/audit-logs` | `admin` | 查询不可删改全链路安全审计日志（上传、拒收、下载、处方、建档） |
+| `GET` | `/api/v1/admin/research-export` | `admin` / `researcher` | 0-PII 科研脱敏数据集导出（隐去真实姓名/手机号，仅保留 `patient_uuid` 与客观指标） |
+
+### 4. 认证合规与设备接入（`routers/auth.py`, `routers/devices.py`）
+| Method | Path | 鉴权 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/auth/wx-login` | 公开 | 微信 code 登录（开发环境支持 `demo_role` 快捷签发各角色测试 Token） |
+| `GET` | `/api/v1/auth/me` | 全登录角色 | 获取当前用户信息、绑定患者与隐私设置 |
+| `POST` | `/api/v1/auth/clinician-verify` | 登录用户 | 医护工牌与医院科室身份核验 |
+| `POST` | `/api/v1/devices/bind` | 登录用户 | 扫码机身 SN 绑定受试者并建立照护关系 |
+| `GET` | `/api/v1/devices/{device_sn}/self-check` | 登录用户 | 查询终端通道状态、佩戴贴合与最近同步心跳 |
+
+### 5. 病患适老端、家属看护端与医护工作端（`patient.py`, `family.py`, `hospital.py`, `v1_portal.py`）
+| 分域 | 代表路由前缀 | 核心能力与安全约束 |
+| :--- | :--- | :--- |
+| **小程序 V1.0 只读门户** | `/api/v1/portal/*` | `/devices`、`/records`、`/records/{id}/report`、`/trends`、`/reports/latest` 纯只读查询上位机归档结果 |
+| **病患适老端（域 1）** | `/api/v1/patient/*` | 安心首页、纯中文配餐指引（自动将 IDDSI 等级转译为“芝麻糊流质状 + 勺数”，严禁出现英文缩写与波形）、每日打卡、7 区域佩戴舒适度、EAT-10 自评 |
+| **家属看护端（域 2）** | `/api/v1/family/*` | 远程看护看板、恢复趋势、异常告警多亲属防重拨抢单回执（并发冲突 `409`）、增稠粉动态算勺器、粤语/普通话亲情语音叮嘱 |
+| **临床医护端（域 3）** | `/api/v1/hospital/*` | 姓名强制脱敏分诊台（如 `张*国`）、客观评估总览、5s 降采样四通道波形切片复核双签、在线签发 IDDSI + CTAR 处方（实时联动患者与家属端）、床旁 WST/V-VST/FOIS 量表与 MDT 工单 |
+
+---
+
+## 三、开发调试快捷获取测试 Token 示例
+
+本地开发环境下（`SWALLOWCARE_ENV=development`），可直接用 `curl` 获取任意角色 Token 调试接口：
+
+```bash
+# 获取管理员 (admin) Token
+curl -s -X POST http://127.0.0.1:8000/api/v1/auth/wx-login \
+  -H "Content-Type: application/json" \
+  -d '{"demo_role": "admin", "accept_consent": true}'
+
+# 获取临床医师 (doctor) Token
+curl -s -X POST http://127.0.0.1:8000/api/v1/auth/wx-login \
+  -H "Content-Type: application/json" \
+  -d '{"demo_role": "doctor", "accept_consent": true}'
+```

@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<style>
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 2400px;
+  height: 1260px;
+  overflow: hidden;
+  background: #F4F7FA;
+  color: #0F172A;
+  font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.mono {
+  font-family: "SF Mono", "Menlo", "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+.poster {
+  width: 2400px;
+  height: 1260px;
+  padding: 30px 40px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  position: relative;
+  background:
+    radial-gradient(circle at 92% 4%, rgba(15, 118, 110, 0.06), transparent 28%),
+    radial-gradient(circle at 6% 96%, rgba(7, 89, 133, 0.05), transparent 26%),
+    #F4F7FA;
+}
+.header {
+  background: #FFFFFF;
+  border: 1.5px solid #DCE4EC;
+  border-top: 6px solid #0F766E;
+  border-radius: 18px;
+  padding: 18px 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+  flex-shrink: 0;
+}
+.header-left { display: flex; flex-direction: column; gap: 5px; }
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0F766E;
+  letter-spacing: 0.4px;
+}
+.title {
+  font-size: 31px;
+  font-weight: 800;
+  color: #0F172A;
+  letter-spacing: -0.3px;
+}
+.subtitle { font-size: 15.5px; color: #475569; }
+.header-badges { display: flex; gap: 10px; align-items: center; flex-shrink: 0; }
+.hbadge {
+  padding: 8px 13px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 700;
+  border: 1.5px solid transparent;
+  white-space: nowrap;
+}
+.hb-teal { background: #E6F4F1; color: #0F766E; border-color: #B2DFDB; }
+.hb-blue { background: #E0F2FE; color: #075985; border-color: #BAE6FD; }
+.hb-sage { background: #DCFCE7; color: #15803D; border-color: #BBF7D0; }
+.hb-red  { background: #FEF2F2; color: #B91C1C; border-color: #FECACA; }
+.hb-gray { background: #F1F5F9; color: #334155; border-color: #CBD5E1; }
+
+.pill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.p-teal { background: #E6F4F1; color: #0F766E; }
+.p-blue { background: #E0F2FE; color: #075985; }
+.p-sage { background: #DCFCE7; color: #15803D; }
+.p-amber { background: #FEF3C7; color: #B45309; }
+.p-red { background: #FEE2E2; color: #B91C1C; }
+.p-slate { background: #E2E8F0; color: #334155; }
+
+.grid-4 {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 526px 494px 542px 674px;
+  gap: 28px;
+  position: relative;
+  min-height: 0;
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: rgba(255,255,255,0.72);
+  border: 1.5px solid #DCE4EC;
+  border-radius: 18px;
+  padding: 15px 16px 14px;
+  position: relative;
+}
+.col-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+}
+.col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 2px solid #E2E8F0;
+  flex-shrink: 0;
+}
+.col-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  font-size: 14px;
+  font-weight: 800;
+  margin-right: 8px;
+}
+.col-title { font-size: 18px; font-weight: 800; color: #0F172A; display: flex; align-items: center; }
+.col-tag { font-size: 12px; font-weight: 700; color: #64748B; }
+
+.card {
+  background: #FFFFFF;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 13px 15px;
+  box-shadow: 0 2px 8px rgba(15,23,42,0.03);
+}
+.card-grow { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+.card-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: #0F172A;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.kv-list { display: flex; flex-direction: column; gap: 6px; }
+.kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: #F8FAFC;
+  border: 1px solid #EDF2F7;
+}
+.kv b { color: #0F172A; font-weight: 700; }
+.kv span { color: #475569; font-size: 12.5px; }
+.kv-red { background: #FEF2F2; border-color: #FECACA; }
+.kv-red b, .kv-red span { color: #B91C1C; }
+.kv-teal { background: #F0FAF8; border-color: #CCFBF1; }
+.kv-blue { background: #F0F9FF; border-color: #BAE6FD; }
+
+.db-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-top: 4px;
+}
+.db-chip {
+  background: #F8FAFC;
+  border: 1px solid #CBD5E1;
+  border-left: 4px solid #0F766E;
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.db-chip .tname { font-size: 12.5px; font-weight: 700; color: #0F172A; }
+.db-chip .tdesc { font-size: 11.5px; color: #475569; margin-top: 2px; }
+
+.term-card {
+  border-radius: 14px;
+  padding: 11px 14px;
+  border: 1.5px solid #CBD5E1;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.term-elder { background: #FAF7F2; border-color: #C7DEC9; border-left: 6px solid #15803D; }
+.term-family { background: #F5FAFF; border-color: #BAE6FD; border-left: 6px solid #075985; }
+.term-hospital { background: #F3FAF9; border-color: #99F6E4; border-left: 6px solid #0F766E; }
+.term-web { background: #F8FAFC; border-color: #CBD5E1; border-left: 6px solid #334155; }
+.term-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.term-name { font-size: 15px; font-weight: 800; }
+.term-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.44;
+}
+.term-box {
+  background: rgba(255,255,255,0.88);
+  border-radius: 8px;
+  padding: 6px 9px;
+  border: 1px solid rgba(15,23,42,0.08);
+}
+.term-box strong { display: block; font-size: 11.5px; color: #475569; margin-bottom: 2px; }
+.redline-strip {
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: rgba(220,38,38,0.08);
+  color: #B91C1C;
+}
+
+.bottom-bus {
+  background: #FFFFFF;
+  border: 1.5px solid #B2DFDB;
+  border-left: 6px solid #0F766E;
+  border-radius: 16px;
+  padding: 13px 20px;
+  box-shadow: 0 3px 12px rgba(15,23,42,0.04);
+  flex-shrink: 0;
+}
+.bus-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 9px;
+}
+.bus-title { font-size: 15.5px; font-weight: 800; color: #09423E; }
+.loops {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+.loop-box {
+  background: #F8FAFC;
+  border: 1px solid #DCE4EC;
+  border-radius: 12px;
+  padding: 9px 12px;
+}
+.loop-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+.loop-name { font-size: 13.5px; font-weight: 800; color: #0F172A; }
+.loop-flow { font-size: 12px; color: #334155; line-height: 1.48; }
+.loop-flow code {
+  background: #E6F4F1;
+  color: #0F766E;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: "SF Mono", "Menlo", monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.arrow-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2320px;
+  height: 878px;
+  pointer-events: none;
+  z-index: 20;
+}
+</style>
+</head>
+<body>
+<div class="poster">
+  <div class="header">
+    <div class="header-left">
+      <div class="eyebrow">SWALLOWCARE v13.0 · END-TO-END SYSTEM ARCHITECTURE &amp; DATA PIPELINE</div>
+      <div class="title">咽安护 SwallowCare · 端—云—端全链路数据采集、处理、冷热存储与多端应用架构图</div>
+      <div class="subtitle">完整对齐：四模态硬件物理采集（1000Hz/200Hz/8000Hz）→ 云端 DSP 滤波与安全红线转译 → MySQL 8 + COS 冷热落库 → FastAPI RBAC → 微信小程序 32 屏 &amp; Web 管理端 6 页</div>
+    </div>
+    <div class="header-badges">
+      <div class="hbadge hb-teal">4G Cat.1 免手机蓝牙</div>
+      <div class="hbadge hb-blue">11 张共享业务表 + COS</div>
+      <div class="hbadge hb-sage">JWT + RBAC 禁止直连库</div>
+      <div class="hbadge hb-red">PDT≤65kPa · 阻抗&lt;50kΩ</div>
+    </div>
+  </div>
+
+  <div class="grid-4">
+    <!-- Column 1: Acquisition -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-title"><span class="col-num" style="background:#0F766E;">1</span>数据采集与多源输入层</div>
+        <div class="col-tag">采集什么物理/业务数据</div>
+      </div>
+      <div class="col-body">
+        <div class="card">
+          <div class="card-title"><span>二代五点软磁吸 4G Cat.1 颈环</span><span class="pill p-teal">直连云端</span></div>
+          <div class="kv-list">
+            <div class="kv kv-teal"><b>Ch1 颏下 sEMG</b><span class="mono">1000 Hz · μV · 乳突参考</span></div>
+            <div class="kv kv-teal"><b>Ch2 舌骨下 sEMG</b><span class="mono">1000 Hz · μV · 双侧协同</span></div>
+            <div class="kv kv-blue"><b>Ch3 甲状软骨 PVDF 柔压</b><span class="mono">200 Hz · 静压 kPa + 位移 V</span></div>
+            <div class="kv kv-blue"><b>Ch4 INMP441 喉部声学</b><span class="mono">8000 Hz · dB · 湿音/咳嗽</span></div>
+            <div class="kv kv-red"><b>五点接触阻抗质控</b><span class="mono">z1–z5 (kΩ) · ≥50kΩ 阻断</span></div>
+            <div class="kv kv-red"><b>前颈静压红线监测</b><span class="mono">10–40 绿区 · &gt;65kPa 熔断</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>设备心跳与离线韧性遥测</span><span class="pill p-slate">每 30–60s</span></div>
+          <div class="kv-list">
+            <div class="kv"><b>设备标识</b><span class="mono">device_sn · sim_iccid · fw_ver</span></div>
+            <div class="kv"><b>在线与电量</b><span class="mono">battery_pct · signal_rssi(dBm)</span></div>
+            <div class="kv"><b>断网续传缓存</b><span class="mono">本机 4h 环形缓存 · pending_cnt</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>双轨兼容输入（解耦硬件进度）</span><span class="pill p-amber">同库同协议</span></div>
+          <div class="kv-list">
+            <div class="kv"><b>一代 SD 卡 / 桌面工作站</b><span class="mono">source_mode=sd_offline_import</span></div>
+            <div class="kv"><b>4G 模拟上报器脚本</b><span class="mono">simulate_4g_push.py (4场景)</span></div>
+            <div class="kv"><b>三端人机反向录入</b><span>舒适度/量表/处方/抢单/打卡</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Column 2: Processing & Clinical Engine -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-title"><span class="col-num" style="background:#075985;">2</span>滤波解算与安全转译层</div>
+        <div class="col-tag">原始信号如何变临床指标</div>
+      </div>
+      <div class="col-body">
+        <div class="card">
+          <div class="card-title"><span>四通道 DSP 零相移预处理</span><span class="pill p-blue">对齐工作站</span></div>
+          <div class="kv-list">
+            <div class="kv"><b>sEMG 滤波</b><span class="mono">50Hz 陷波 + 20–400Hz 带通 + RMS</span></div>
+            <div class="kv"><b>PVDF 柔压分离</b><span class="mono">0.5–40Hz 带通 · 拆静压与上抬峰</span></div>
+            <div class="kv"><b>INMP441 声学谱</b><span class="mono">100Hz 高通 + STFT 1.2–3.2kHz</span></div>
+            <div class="kv kv-blue"><b>小程序波形降采样</b><span class="mono">异常 5s → 50Hz (250点 JSON)</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>6 维生物标志物 &amp; SwallowGrade</span><span class="pill p-teal">结论前置</span></div>
+          <div class="kv-list">
+            <div class="kv"><b>EMD 咽期启动潜伏期</b><span class="mono">&lt; 380 ms 正常</span></div>
+            <div class="kv"><b>PTT 单次吞咽总时程</b><span class="mono">&lt; 1.90 s 正常</span></div>
+            <div class="kv"><b>双侧 sEMG 对称度</b><span class="mono">&gt; 75% 正常</span></div>
+            <div class="kv"><b>吞咽后高频湿音比 HFR</b><span class="mono">&lt; 0.35 正常 · 检测保护性咳嗽</span></div>
+            <div class="kv kv-red"><b>隐性误吸一票否决</b><span>高湿音且无咳嗽 → 直判 IV 级高危</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>临床转译与合规隐私引擎</span><span class="pill p-sage">同源异构</span></div>
+          <div class="kv-list">
+            <div class="kv"><b>IDDSI 适老转译</b><span>IDDSI 2 →「浓米汤状 + 半平勺」</span></div>
+            <div class="kv"><b>增稠动态算勺</b><span>按 100–300mL / 饮品自动算平勺</span></div>
+            <div class="kv"><b>HIS 院内脱敏</b><span class="mono">张建国 → 张*国 · 导出仅 patient_uuid</span></div>
+            <div class="kv"><b>分布式告警抢单锁</b><span class="mono">PENDING → CLAIMED → RESOLVED</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Column 3: Cloud Storage & Security Middleware -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-title"><span class="col-num" style="background:#09423E;">3</span>腾讯云存储与安全中间层</div>
+        <div class="col-tag">冷热分层 · 严禁直连数据库</div>
+      </div>
+      <div class="col-body">
+        <div class="card">
+          <div class="card-title"><span>热数据关系库 · MySQL 8 / SQLite</span><span class="pill p-teal">11 张共享表</span></div>
+          <div class="db-group">
+            <div class="db-chip"><div class="tname mono">01 users</div><div class="tdesc">微信登录·角色·工牌·隐私</div></div>
+            <div class="db-chip"><div class="tname mono">02 patients</div><div class="tdesc">patient_uuid·脱敏档案·FOIS</div></div>
+            <div class="db-chip"><div class="tname mono">03 devices</div><div class="tdesc">SN·ICCID·5点阻抗·静压·固件</div></div>
+            <div class="db-chip"><div class="tname mono">04 care_bindings</div><div class="tdesc">扫码权限·告警升级顺位</div></div>
+            <div class="db-chip" style="border-left-color:#075985;"><div class="tname mono">05 swallow_sessions</div><div class="tdesc">6维特征·分级·source_mode</div></div>
+            <div class="db-chip" style="border-left-color:#075985;"><div class="tname mono">06 waveform_clips</div><div class="tdesc">5s 50Hz切片·双签复核态</div></div>
+            <div class="db-chip" style="border-left-color:#DC2626;"><div class="tname mono">07 alerts</div><div class="tdesc">呛水/脱落/超压·抢单锁工单</div></div>
+            <div class="db-chip" style="border-left-color:#15803D;"><div class="tname mono">08 prescriptions</div><div class="tdesc">IDDSI/CTAR 版本化双签处方</div></div>
+            <div class="db-chip" style="border-left-color:#15803D;"><div class="tname mono">09 clinical_scales</div><div class="tdesc">WST·V-VST·FOIS·EAT-10·舒适度</div></div>
+            <div class="db-chip" style="border-left-color:#15803D;"><div class="tname mono">10 daily_checkins</div><div class="tdesc">四餐·饮水杯数·靠坐·口腔清洁</div></div>
+            <div class="db-chip" style="border-left-color:#64748B;grid-column:span 2;"><div class="tname mono">11 care_messages</div><div class="tdesc">粤语叮嘱（含 played_at 回执）· 护师图文留言 · COS media_url</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>冷数据对象存储 · 腾讯云 COS</span><span class="pill p-blue">大文件解耦</span></div>
+          <div class="kv-list">
+            <div class="kv"><b>原始高频波形</b><span class="mono">.edf / .csv / .h5 → raw_file_url</span></div>
+            <div class="kv"><b>语音与挂勺图片</b><span class="mono">.aac / .jpg → media_url (私有读)</span></div>
+          </div>
+        </div>
+
+        <div class="card" style="background:#F0FAF8;border-color:#99F6E4;">
+          <div class="card-title"><span>Nginx HTTPS + FastAPI 安全中间层</span><span class="pill p-teal">Docker 腾讯云</span></div>
+          <div class="kv-list">
+            <div class="kv"><b>鉴权与隔离</b><span class="mono">TLS 1.3 + Bearer JWT + RBAC + 工牌守卫</span></div>
+            <div class="kv"><b>统一 API 分组</b><span class="mono">/auth /devices /patient /family /hospital /admin</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Column 4: Multi-Terminal Applications -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-title"><span class="col-num" style="background:#15803D;">4</span>微信小程序 32 屏 &amp; Web 管理端</div>
+        <div class="col-tag">按角色差异化展示与反向写回</div>
+      </div>
+      <div class="col-body">
+        <div class="term-card term-elder">
+          <div class="term-head">
+            <div class="term-name" style="color:#15803D;">病患本人端 · 适老关怀大字版 Track A</div>
+            <span class="pill p-sage">03/04/14/05/21–24 (8屏)</span>
+          </div>
+          <div class="term-grid">
+            <div class="term-box"><strong>看什么（消费端）</strong>大字问候 · 浓米汤三格配餐图 · 收下巴 5s 倒计时 · 喝水偏急温和安抚</div>
+            <div class="term-box"><strong>录什么（反向写库）</strong>05 佩戴7点松紧 · 24 EAT-10语音自评 · 23 吃喝口腔打卡 · 03 语音已听回执</div>
+          </div>
+          <div class="redline-strip">认知隔离红线：0 生理波形 · 0 英文缩写 (禁 sEMG/IDDSI/kPa) · 0 红字恐吓警报</div>
+        </div>
+
+        <div class="term-card term-family">
+          <div class="term-head">
+            <div class="term-name" style="color:#075985;">照护家人端 · 远程看护版 Track B</div>
+            <span class="pill p-blue">06/07/08/15/25–28 (8屏)</span>
+          </div>
+          <div class="term-grid">
+            <div class="term-box"><strong>看什么（消费端）</strong>4G 在线/25kPa · 94% 顺畅环 · 25 单餐白话事件轴 · 14日轨迹 · 27 算勺器</div>
+            <div class="term-box"><strong>录什么（反向写库）</strong>17 扫码建档 · 07 黄金三步抢单锁/确认安全 · 15 粤语叮嘱 · 26/28 协同圈与留言</div>
+          </div>
+          <div class="redline-strip">体验边界红线：0 复杂微伏示波网格 · 唯一红标留给「严禁仰头或拍背」</div>
+        </div>
+
+        <div class="term-card term-hospital">
+          <div class="term-head">
+            <div class="term-name" style="color:#0F766E;">医院工作者端 · 医治护 MDT 工作台</div>
+            <span class="pill p-teal">09/10/11/12/29–32 (8屏)</span>
+          </div>
+          <div class="term-grid">
+            <div class="term-box"><strong>看什么（消费端）</strong>09 脱敏分诊 · 10 结论前置四维子弹图 · 11 Canvas 2D 5s浅底示波 · 29 五量表纵览</div>
+            <div class="term-box"><strong>录什么（反向写库）</strong>19 工牌核验 · 11 示波双签 · 12/30 洼田/V-VST/FOIS · 31 IDDSI处方 · 32 回访导出</div>
+          </div>
+          <div class="redline-strip">临床合规红线：强制张*国脱敏 · 0 明文 PII 导出 · 必须标示不替代 VFSS/FEES 金标准</div>
+        </div>
+
+        <div class="term-card term-web">
+          <div class="term-head">
+            <div class="term-name" style="color:#334155;">公共入网基座 (8屏) + 云端 Web 管理后台 (6页)</div>
+            <span class="pill p-slate">01/17/02/13/18/19/16/20 · W01–W06</span>
+          </div>
+          <div class="term-grid">
+            <div class="term-box"><strong>公共基座 (8屏)</strong>微信分流 · 扫码建档 · 五点自检180°静压表 · 脱落/超压排障 · 微信服务通知 · 解绑</div>
+            <div class="term-box"><strong>Web 管理端 (6页)</strong>多院区大屏 · 设备注册与报废 · 扫码角色权限配置 · 告警审计 · 离线SD导入/科研导出</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Crisp pixel-exact SVG flow arrows aligned to card centers -->
+    <svg class="arrow-overlay" viewBox="0 0 2320 878">
+      <defs>
+        <marker id="arrTeal" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+          <path d="M 0 1 L 9 5 L 0 9 z" fill="#0F766E" />
+        </marker>
+        <marker id="arrBlue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+          <path d="M 0 1 L 9 5 L 0 9 z" fill="#075985" />
+        </marker>
+        <marker id="arrSage" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+          <path d="M 0 1 L 9 5 L 0 9 z" fill="#15803D" />
+        </marker>
+        <marker id="arrSlate" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+          <path d="M 0 1 L 9 5 L 0 9 z" fill="#334155" />
+        </marker>
+      </defs>
+      <!-- Col 1 (0..526) -> Col 2 (554..1048) -->
+      <line x1="528" y1="220" x2="551" y2="220" stroke="#0F766E" stroke-width="3.2" marker-end="url(#arrTeal)" />
+      <line x1="528" y1="490" x2="551" y2="490" stroke="#075985" stroke-width="3.2" marker-end="url(#arrBlue)" />
+      <line x1="528" y1="740" x2="551" y2="740" stroke="#0F766E" stroke-width="3.2" marker-end="url(#arrTeal)" />
+      <!-- Col 2 (554..1048) -> Col 3 (1076..1618) -->
+      <line x1="1050" y1="240" x2="1073" y2="240" stroke="#0F766E" stroke-width="3.2" marker-end="url(#arrTeal)" />
+      <line x1="1050" y1="530" x2="1073" y2="530" stroke="#075985" stroke-width="3.2" marker-end="url(#arrBlue)" />
+      <line x1="1050" y1="775" x2="1073" y2="775" stroke="#0F766E" stroke-width="3.2" marker-end="url(#arrTeal)" />
+      <!-- Col 3 (1076..1618) -> Col 4 (1646..2320) -->
+      <line x1="1620" y1="165" x2="1643" y2="165" stroke="#15803D" stroke-width="3.2" marker-end="url(#arrSage)" />
+      <line x1="1620" y1="375" x2="1643" y2="375" stroke="#075985" stroke-width="3.2" marker-end="url(#arrBlue)" />
+      <line x1="1620" y1="585" x2="1643" y2="585" stroke="#0F766E" stroke-width="3.2" marker-end="url(#arrTeal)" />
+      <line x1="1620" y1="775" x2="1643" y2="775" stroke="#334155" stroke-width="3.2" marker-end="url(#arrSlate)" />
+    </svg>
+  </div>
+
+  <!-- Bottom Cross-Terminal Sync Loops Bar -->
+  <div class="bottom-bus">
+    <div class="bus-head">
+      <div class="bus-title">双向同步闭环总线 · 小程序三端反向写入数据库并实时驱动全端刷新（均已通过 FastAPI E2E 自动化验证）</div>
+      <div class="pill p-teal">一处写入 · 经 FastAPI RBAC 转译 · 多端毫秒级一致</div>
+    </div>
+    <div class="loops">
+      <div class="loop-box">
+        <div class="loop-top"><span class="loop-name">闭环 1 · 临床处方多端转译</span><span class="pill p-teal">POST /prescriptions</span></div>
+        <div class="loop-flow">医护 <code>31</code> 双签 IDDSI/CTAR → 写入 <code>prescriptions(version_id)</code> → 长辈 <code>04/14</code> 去英文图文 + 家属 <code>08/15/27</code> 挂勺与算勺同步更新。</div>
+      </div>
+      <div class="loop-box">
+        <div class="loop-top"><span class="loop-name">闭环 2 · 亲情粤语叮嘱回执</span><span class="pill p-blue">POST /voice-push</span></div>
+        <div class="loop-flow">家属 <code>15</code> 推粤语叮嘱 → 存 COS + <code>care_messages</code> → 长辈 <code>03</code> 首页温柔播报 → 点击收听回写 <code>played_at</code> 至家属 <code>15</code>。</div>
+      </div>
+      <div class="loop-box">
+        <div class="loop-top"><span class="loop-name">闭环 3 · 呛水/误吸协同锁单</span><span class="pill p-red">POST /telemetry/ingest</span></div>
+        <div class="loop-flow">4G 上报湿音 → 建 <code>alerts</code> + 5s <code>waveform_clips</code> → <code>16</code> 微信推送 + 家属 <code>07</code> 防重拨抢单锁 + 长辈 <code>21</code> 温和自助 + 医护 <code>11/32</code> 双签。</div>
+      </div>
+      <div class="loop-box">
+        <div class="loop-top"><span class="loop-name">闭环 4 · 舒适度与自评闭环</span><span class="pill p-sage">POST /comfort-7pt · /eat10</span></div>
+        <div class="loop-flow">长辈 <code>05/24</code> 提交（隐藏焦虑分）→ 关联 <code>pdt_kpa</code> 写 <code>clinical_scales</code> → 同步 <code>08/29</code>；若 ≤2 分过紧自动触发家属 <code>18</code> 调松指引。</div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

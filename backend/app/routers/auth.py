@@ -1,0 +1,262 @@
+"""Auth, role switching, clinician badge verification, and compliance endpoints (Screens 01 / 13 / 19 / 20)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from ..config import NON_DIAGNOSTIC_DISCLAIMER
+from ..database import get_db
+from ..models import CareBinding, Device, Patient, User
+from ..schemas import (
+    ClinicianVerifyRequest,
+    PrivacySettingsRequest,
+    SwitchModeRequest,
+    WechatLoginRequest,
+)
+from ..security import create_access_token, get_current_user
+
+router = APIRouter(prefix="/api/v1/auth", tags=["01/13/19/20 认证、模式切换与合规"])
+
+DEMO_OPENID_MAP = {
+    "patient": "wx_demo_patient_zhang",
+    "family": "wx_demo_family_xiaoyun",
+    "collab_family": "wx_demo_family_xiaomin",
+    "doctor": "wx_demo_doctor_li",
+    "slp": "wx_demo_slp_chen",
+    "nurse": "wx_demo_nurse_lin",
+    "admin": "wx_demo_admin_ops",
+}
+
+
+@router.post("/wx-login")
+def wx_login(body: WechatLoginRequest, db: Session = Depends(get_db)):
+    """01 微信快捷登录与身份分流。待正式企业主体 AppID 就绪后可通过 wx_code 对接微信 jscode2session。"""
+    if not body.accept_consent:
+        raise HTTPException(status_code=400, detail="请先阅读并勾选《院外随访知情同意书与隐私保护指引》")
+
+    user = None
+    if body.demo_role:
+        openid = DEMO_OPENID_MAP.get(body.demo_role)
+        if not openid:
+            raise HTTPException(status_code=400, detail=f"不支持的演示角色: {body.demo_role}")
+        user = db.query(User).filter(User.openid == openid).first()
+    elif body.wx_code:
+        # 预留微信 jscode2session 入口：未配置 WECHAT_APP_SECRET 时按 wx_code 映射开发测试账号
+        openid = f"wx_dev_{body.wx_code[:24]}"
+        user = db.query(User).filter(User.openid == openid).first()
+        if user is None:
+            user = User(
+                openid=openid,
+                role="family",
+                display_name="微信新用户",
+                consent_signed_at=datetime.utcnow(),
+            )
+            db.add(user)
+            db.commit()
+            db.refresh(user)
+    else:
+        raise HTTPException(status_code=400, detail="请提供 wx_code 或 demo_role")
+
+    if user is None:
+        raise HTTPException(status_code=404, detail="未找到对应演示账号")
+
+    if user.consent_signed_at is None:
+        user.consent_signed_at = datetime.utcnow()
+        db.commit()
+
+    bindings = db.query(CareBinding).filter(CareBinding.user_id == user.id).all()
+    default_patient_id = bindings[0].patient_id if bindings else None
+    default_device_sn = bindings[0].device_sn if bindings else None
+    token = create_access_token(user_id=user.id, role=user.role, openid=user.openid)
+
+    # 决定登录后首跳落地页（对齐 v13.0 导航拓扑）
+    if user.role in {"doctor", "slp", "nurse"}:
+        next_screen = "09" if user.badge_verified else "19"
+    elif user.role == "admin":
+        next_screen = "ADMIN"
+    elif not default_device_sn:
+        next_screen = "17"
+    elif user.role == "patient":
+        next_screen = "03"
+    else:
+        next_screen = "06"
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "next_screen": next_screen,
+        "network_declaration": "4G Cat.1 颈环直连云端，全程免手机蓝牙配对",
+        "user": {
+            "id": user.id,
+            "role": user.role,
+            "display_name": user.display_name,
+            "phone_masked": user.phone_masked,
+            "hospital_name": user.hospital_name,
+            "mdt_group": user.mdt_group,
+            "badge_verified": user.badge_verified,
+            "default_patient_id": default_patient_id,
+            "default_device_sn": default_device_sn,
+        },
+    }
+
+
+@router.get("/me")
+def get_me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """13 我的与关怀模式切换：返回当前用户档案、关联设备与隐私保护开关。"""
+    bindings = db.query(CareBinding).filter(CareBinding.user_id == current_user.id).all()
+    linked_items = []
+    for b in bindings:
+        p = db.query(Patient).filter(Patient.id == b.patient_id).first()
+        d = db.query(Device).filter(Device.device_sn == b.device_sn).first()
+        linked_items.append({
+            "patient_id": b.patient_id,
+            "patient_code": p.patient_code if p else "",
+            "call_name": p.call_name if p else "",
+            "device_sn": b.device_sn,
+            "device_online": d.online_status if d else "offline",
+            "relation_role": b.relation_role,
+            "relation_label": b.relation_label,
+        })
+
+    return {
+        "user": {
+            "id": current_user.id,
+            "role": current_user.role,
+            "display_name": current_user.display_name,
+            "phone_masked": current_user.phone_masked,
+            "hospital_name": current_user.hospital_name,
+            "mdt_group": current_user.mdt_group,
+            "badge_no": current_user.badge_no,
+            "badge_verified": current_user.badge_verified,
+            "consent_signed_at": current_user.consent_signed_at.isoformat() if current_user.consent_signed_at else None,
+        },
+        "privacy": {
+            "privacy_hide_elder_waveform": current_user.privacy_hide_elder_waveform,
+            "privacy_hospital_desensitize": current_user.privacy_hospital_desensitize,
+        },
+        "linked_patients": linked_items,
+        "available_modes": [
+            {"mode": "patient", "title": "长辈关怀大字版", "desc": "暖米白大字语音 · 零波形零焦虑"},
+            {"mode": "family", "title": "家属远程看护版", "desc": "实时守护 · 黄金三步 · 粤语叮嘱"},
+            {
+                "mode": "doctor",
+                "title": "医护执业工作台",
+                "desc": "MDT 分诊 · 5s 示波精读 · 需工牌核验",
+                "requires_badge": not current_user.badge_verified,
+            },
+        ],
+    }
+
+
+@router.post("/switch-mode")
+def switch_mode(
+    body: SwitchModeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """13 端内模式切换（演示/亲情协作切换；切入医护端须经 19 工牌鉴权）。"""
+    if body.target_role not in {"patient", "family", "doctor"}:
+        raise HTTPException(status_code=400, detail="目标模式仅支持 patient / family / doctor")
+
+    if body.target_role == "doctor" and not current_user.badge_verified and current_user.role != "admin":
+        return {
+            "switched": False,
+            "requires_badge_verification": True,
+            "next_screen": "19",
+            "message": "进入医护执业工作台前，请先完成执业工牌核验与 MDT 诊疗组绑定",
+        }
+
+    # 演示场景下切换对应角色令牌，确保 RBAC 边界真实受控
+    mapped_openid = DEMO_OPENID_MAP.get(body.target_role)
+    target_user = db.query(User).filter(User.openid == mapped_openid).first() if mapped_openid else current_user
+    if target_user is None:
+        target_user = current_user
+    token = create_access_token(target_user.id, target_user.role, target_user.openid)
+    next_map = {"patient": "03", "family": "06", "doctor": "09"}
+    return {
+        "switched": True,
+        "requires_badge_verification": False,
+        "next_screen": next_map[body.target_role],
+        "access_token": token,
+        "role": target_user.role,
+        "display_name": target_user.display_name,
+    }
+
+
+@router.post("/clinician-verify")
+def clinician_verify(
+    body: ClinicianVerifyRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """19 医护执业工牌核验与 MDT 诊疗组绑定。"""
+    if body.mdt_role not in {"doctor", "slp", "nurse"}:
+        raise HTTPException(status_code=400, detail="MDT 角色仅支持 doctor / slp / nurse")
+
+    current_user.hospital_name = body.hospital_name
+    current_user.role = body.mdt_role
+    current_user.badge_no = body.badge_no
+    current_user.mdt_group = body.mdt_group
+    current_user.badge_verified = True
+    db.commit()
+    db.refresh(current_user)
+
+    token = create_access_token(current_user.id, current_user.role, current_user.openid)
+    return {
+        "verified": True,
+        "next_screen": "09",
+        "access_token": token,
+        "clinician": {
+            "display_name": current_user.display_name,
+            "role": current_user.role,
+            "hospital_name": current_user.hospital_name,
+            "mdt_group": current_user.mdt_group,
+            "badge_no": current_user.badge_no,
+        },
+        "message": "执业工牌核验通过，已绑定至 MDT 诊疗组",
+    }
+
+
+@router.get("/compliance")
+def get_compliance(current_user: User = Depends(get_current_user)):
+    """20 知情同意、非医疗器械替代声明与数据共享授权信息。"""
+    return {
+        "consent_signed": current_user.consent_signed_at is not None,
+        "consent_signed_at": current_user.consent_signed_at.isoformat() if current_user.consent_signed_at else None,
+        "non_diagnostic_disclaimer": NON_DIAGNOSTIC_DISCLAIMER,
+        "encryption_standard": "全链路 HTTPS/TLS 1.3 + JWT RBAC 角色隔离 + 院内 PII 姓名脱敏",
+        "medical_group_authorization": {
+            "authorized_group": "华南康复随访中心 · 李哲康诊疗组",
+            "valid_until": "2027-06-30",
+            "can_revoke_anytime": True,
+        },
+    }
+
+
+@router.patch("/privacy")
+def update_privacy(
+    body: PrivacySettingsRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """13 / 16 隐私与设备保护开关持久化。"""
+    if body.privacy_hide_elder_waveform is not None:
+        current_user.privacy_hide_elder_waveform = body.privacy_hide_elder_waveform
+    if body.privacy_hospital_desensitize is not None:
+        current_user.privacy_hospital_desensitize = body.privacy_hospital_desensitize
+    db.commit()
+
+    if body.low_battery_silent_family is not None or body.over_pressure_guard_enabled is not None:
+        bindings = db.query(CareBinding).filter(CareBinding.user_id == current_user.id).all()
+        for b in bindings:
+            d = db.query(Device).filter(Device.device_sn == b.device_sn).first()
+            if d:
+                if body.low_battery_silent_family is not None:
+                    d.low_battery_silent_family = body.low_battery_silent_family
+                if body.over_pressure_guard_enabled is not None:
+                    d.over_pressure_guard_enabled = body.over_pressure_guard_enabled
+        db.commit()
+
+    return {"updated": True}

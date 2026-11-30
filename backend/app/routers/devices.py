@@ -1,0 +1,448 @@
+"""Device QR binding, 5-point self-check, troubleshooting, 4G telemetry ingest, and unbinding (Screens 17 / 02 / 18 / 16 / 20)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from ..algorithm_plugin import format_data_watermark
+from ..config import IMPEDANCE_DETACH_BLOCK_KOHM, PDT_FUSE_LIMIT_KPA
+from ..database import get_db
+from ..models import Alert, CareBinding, Device, Patient, Prescription, SwallowSession, User, WaveformClip
+from ..schemas import DeviceBindRequest, DeviceResetCheckRequest, DeviceTelemetryIngestRequest
+from ..security import get_current_user
+from ..simulator import generate_5s_four_channel_clip
+from ..translation import classify_swallow_grade, evaluate_device_self_check
+
+router = APIRouter(prefix="/api/v1/devices", tags=["17/02/18/16/20 4G 颈环入网、自检与直传上报"])
+
+
+@router.post("/bind")
+def bind_device(
+    body: DeviceBindRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """17 微信扫码绑定 4G 颈环 SN 与患者首次建档（免手机蓝牙配对）。"""
+    sn = body.device_sn.strip().upper()
+    device = db.query(Device).filter(Device.device_sn == sn).first()
+    if device is None:
+        raise HTTPException(status_code=404, detail=f"未识别到出厂注册的颈环编号 {sn}，请核对机身二维码")
+    if device.lifecycle_status == "retired":
+        raise HTTPException(status_code=400, detail=f"设备 {sn} 已报废停用，请联系管理员更换")
+
+    next_num = db.query(Patient).count() + 120
+    patient = Patient(
+        patient_uuid=str(uuid.uuid4()),
+        patient_code=f"#0{next_num}",
+        full_name=body.patient_full_name.strip(),
+        call_name=body.patient_call_name.strip(),
+        gender=body.gender,
+        birth_year=body.birth_year,
+        diagnosis=body.diagnosis,
+        preferred_dialect=body.preferred_dialect,
+        current_fois=5,
+        current_grade="II",
+    )
+    db.add(patient)
+    db.flush()
+
+    device.patient_id = patient.id
+    device.lifecycle_status = "bound"
+    device.online_status = "online"
+    device.last_heartbeat_at = datetime.utcnow()
+
+    db.add(
+        CareBinding(
+            user_id=current_user.id,
+            patient_id=patient.id,
+            device_sn=device.device_sn,
+            relation_role="primary_family" if current_user.role == "family" else current_user.role,
+            relation_label=body.relation_label,
+            alert_priority=1,
+            can_view_medical=True,
+        )
+    )
+    db.add(
+        Prescription(
+            patient_id=patient.id,
+            version_id=1,
+            iddsi_liquid_level=2,
+            iddsi_food_level=5,
+            bolus_limit_ml=5,
+            ctar_sets_per_day=3,
+            ctar_reps_per_set=5,
+            ctar_hold_sec=5,
+            voice_pack=body.preferred_dialect,
+            doctor_note="入组初始默认饮食与吞咽跟练方案，待首次门诊/床旁量表复核调整。",
+            is_active=True,
+        )
+    )
+    db.commit()
+
+    return {
+        "bound": True,
+        "next_screen": "02",
+        "device_sn": device.device_sn,
+        "esim_status": "4G Cat.1 eSIM 已自动激活上线（无需操作手机蓝牙）",
+        "patient": {
+            "id": patient.id,
+            "patient_code": patient.patient_code,
+            "call_name": patient.call_name,
+            "diagnosis": patient.diagnosis,
+        },
+    }
+
+
+@router.get("/{device_sn}/self-check")
+def get_device_self_check(
+    device_sn: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """02 4G 颈环五点自检与 180° 前颈静压安全表盘；任一点 ≥50kΩ 或静压 >65kPa 时阻断进入并引导至 18。"""
+    device = db.query(Device).filter(Device.device_sn == device_sn.strip().upper()).first()
+    if device is None:
+        raise HTTPException(status_code=404, detail="设备不存在")
+
+    check = evaluate_device_self_check(
+        z_ref=device.z_ref_kohm,
+        z_emg1=device.z_emg1_kohm,
+        z_emg2=device.z_emg2_kohm,
+        z_mic=device.z_mic_kohm,
+        z_pdt=device.z_pdt_kohm,
+        pdt_kpa=device.pdt_pressure_kpa,
+        online_status=device.online_status,
+        pending_sync_count=device.pending_sync_count,
+    )
+    return {
+        "device_sn": device.device_sn,
+        "patient_id": device.patient_id,
+        "battery_pct": device.battery_pct,
+        "signal_rssi": device.signal_rssi,
+        "last_heartbeat_at": device.last_heartbeat_at.isoformat(),
+        "next_screen_if_ok": "03" if current_user.role == "patient" else "06",
+        "next_screen_if_blocked": "18",
+        "self_check": check,
+        "troubleshooting_cards": [
+            {
+                "code": "electrode_detached",
+                "title": "电极脱落 / 接触阻抗过高（≥50 kΩ）",
+                "steps": [
+                    "使用微湿温毛巾或生理盐水棉片轻拭颈前与耳后乳突皮肤表面油脂",
+                    "确认五点柔性贴片平整贴合皮肤，无衣领压迫翘边",
+                    "复位后点击下方「重新五点自检」",
+                ],
+            },
+            {
+                "code": "over_pressure_fuse",
+                "title": "前颈超压痛觉保护熔断（>65 kPa）",
+                "steps": [
+                    "立即将后颈环状软磁吸扣向外调松一格",
+                    "确认能轻松伸入一根食指间隙，压感回归 10–40 kPa 绿色舒适区",
+                    "若长辈仍觉偏紧，可切换大号亲肤颈垫",
+                ],
+            },
+            {
+                "code": "weak_4g_cache",
+                "title": "4G 弱网离线缓存续传",
+                "steps": [
+                    f"颈环本机内置 {device.offline_cache_hours:.0f} 小时环形存储，电梯/地下室等盲区不丢数据",
+                    "回到客厅或窗边恢复 4G 信号后自动断点续传至云端",
+                ],
+            },
+        ],
+    }
+
+
+@router.post("/{device_sn}/simulate-state")
+def simulate_device_state(
+    device_sn: str,
+    body: DeviceResetCheckRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """18 排障复位重检 / 答辩实机演示切换边界故障态（电极脱落 / 超压熔断 / 4G 弱网缓存 / 恢复正常）。"""
+    device = db.query(Device).filter(Device.device_sn == device_sn.strip().upper()).first()
+    if device is None:
+        raise HTTPException(status_code=404, detail="设备不存在")
+
+    now = datetime.utcnow()
+    if body.action == "recheck_normal":
+        device.z_ref_kohm = 9.5
+        device.z_emg1_kohm = 11.0
+        device.z_emg2_kohm = 11.8
+        device.z_mic_kohm = 8.4
+        device.z_pdt_kohm = 10.0
+        device.pdt_pressure_kpa = 24.5
+        device.online_status = "online"
+        device.pending_sync_count = 0
+    elif body.action == "simulate_detach":
+        device.z_emg2_kohm = 62.5
+        device.online_status = "online"
+    elif body.action == "simulate_overpressure":
+        device.pdt_pressure_kpa = 68.4
+        device.online_status = "online"
+    elif body.action == "simulate_weak_4g":
+        device.online_status = "weak_4g_cache"
+        device.pending_sync_count = 3
+    else:
+        raise HTTPException(status_code=400, detail="未知的模拟动作")
+
+    device.last_heartbeat_at = now
+    db.commit()
+
+    check = evaluate_device_self_check(
+        device.z_ref_kohm,
+        device.z_emg1_kohm,
+        device.z_emg2_kohm,
+        device.z_mic_kohm,
+        device.z_pdt_kohm,
+        device.pdt_pressure_kpa,
+        device.online_status,
+        device.pending_sync_count,
+    )
+    return {"device_sn": device.device_sn, "action": body.action, "self_check": check}
+
+
+@router.post("/telemetry/ingest")
+def ingest_4g_telemetry(body: DeviceTelemetryIngestRequest, db: Session = Depends(get_db)):
+    """二代 4G Cat.1 颈环直连云端上报接口（支持幂等去重、离线补传标记与模拟数据水印）。"""
+    sn = body.device_sn.strip().upper()
+    device = db.query(Device).filter(Device.device_sn == sn).first()
+    if device is None:
+        raise HTTPException(status_code=404, detail=f"未注册的设备 SN: {sn}")
+
+    idem_key = body.idempotency_key.strip() if body.idempotency_key else None
+    if idem_key:
+        existing_sess = db.query(SwallowSession).filter(SwallowSession.idempotency_key == idem_key).first()
+        if existing_sess is not None:
+            return {
+                "ingested": True,
+                "deduplicated": True,
+                "idempotency_key": idem_key,
+                "device_sn": device.device_sn,
+                "session_id": existing_sess.id,
+                "sync_status": existing_sess.sync_status,
+                "is_simulated": existing_sess.is_simulated,
+                "watermark_label": format_data_watermark(existing_sess.is_simulated, existing_sess.data_origin),
+                "triggered_alerts": [],
+            }
+
+    now = datetime.utcnow()
+    is_sim = body.is_simulated or (body.data_origin == "simulated")
+    watermark_label = format_data_watermark(is_sim, body.data_origin)
+    device.battery_pct = body.battery_pct
+    device.signal_rssi = body.signal_rssi
+    device.pending_sync_count = body.pending_sync_count
+    device.z_ref_kohm = body.z_ref_kohm
+    device.z_emg1_kohm = body.z_emg1_kohm
+    device.z_emg2_kohm = body.z_emg2_kohm
+    device.z_mic_kohm = body.z_mic_kohm
+    device.z_pdt_kohm = body.z_pdt_kohm
+    device.pdt_pressure_kpa = body.pdt_pressure_kpa
+    device.online_status = "weak_4g_cache" if body.pending_sync_count > 0 else "online"
+    device.last_heartbeat_at = now
+
+    triggered_alerts = []
+    patient = db.query(Patient).filter(Patient.id == device.patient_id).first() if device.patient_id else None
+
+    # 硬件安全红线 1：>65 kPa 前颈痛觉熔断
+    if patient and body.pdt_pressure_kpa > PDT_FUSE_LIMIT_KPA:
+        alt = Alert(
+            alert_code=f"ALT-PDT-{int(now.timestamp())}-{uuid.uuid4().hex[:4].upper()}",
+            patient_id=patient.id,
+            device_sn=device.device_sn,
+            alert_type="over_pressure_65kpa",
+            severity="high",
+            title_family=f"前颈贴合压力偏紧（{body.pdt_pressure_kpa:.1f} kPa）· 请帮长辈外调一格磁吸扣",
+            title_doctor=f"前颈 PDT 超压熔断（{patient.patient_code} · {body.pdt_pressure_kpa:.1f} kPa > 65 kPa）",
+            detail_text="系统监测到颈前甲状软骨静压超过 65 kPa 痛觉安全红线，已自动熔断保护并推送 18 排障指引。",
+            status="PENDING",
+            workflow_stage="WAIT_NURSE",
+        )
+        db.add(alt)
+        triggered_alerts.append(alt.alert_code)
+
+    # 硬件安全红线 2：任一点阻抗 >=50 kΩ 电极脱落阻断
+    max_z = max(body.z_ref_kohm, body.z_emg1_kohm, body.z_emg2_kohm, body.z_mic_kohm, body.z_pdt_kohm)
+    if patient and max_z >= IMPEDANCE_DETACH_BLOCK_KOHM:
+        alt = Alert(
+            alert_code=f"ALT-IMP-{int(now.timestamp())}-{uuid.uuid4().hex[:4].upper()}",
+            patient_id=patient.id,
+            device_sn=device.device_sn,
+            alert_type="electrode_detached",
+            severity="medium",
+            title_family="颈环接触松动 · 请协助微湿巾擦拭并贴合复位",
+            title_doctor=f"电极脱落/高阻告警（{patient.patient_code} · 最高 {max_z:.1f} kΩ）",
+            detail_text="检测到至少一个传感触点接触阻抗 ≥50 kΩ，已阻断自动评分并触发 18 屏现场排障。",
+            status="PENDING",
+            workflow_stage="WAIT_NURSE",
+        )
+        db.add(alt)
+        triggered_alerts.append(alt.alert_code)
+
+    # 吞咽事件分析与闭环 3 异常路由
+    created_session_id = None
+    if patient and body.meal_slot and body.wet_voice_hfr is not None:
+        latency = body.latency_ms or 360.0
+        dur = body.total_duration_s or 1.60
+        sym = body.symmetry_pct or 80.0
+        grade, score, silent_flag, summary = classify_swallow_grade(
+            latency_ms=latency,
+            total_duration_s=dur,
+            symmetry_pct=sym,
+            wet_voice_hfr=body.wet_voice_hfr,
+            cough_detected=body.cough_detected,
+        )
+        sess = SwallowSession(
+            session_code=f"SC-{now.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4].upper()}",
+            idempotency_key=idem_key,
+            patient_id=patient.id,
+            device_sn=device.device_sn,
+            meal_slot=body.meal_slot,
+            meal_label=f"{body.meal_slot} · 4G 实时上报",
+            data_origin=body.data_origin,
+            is_simulated=is_sim,
+            sync_status=body.sync_status if body.sync_status in {"unsynced", "syncing", "synced"} else "synced",
+            is_offline_capture=body.is_offline_capture,
+            abnormal_shutdown=body.abnormal_shutdown,
+            started_at=now,
+            server_received_at=now,
+            duration_min=15,
+            total_swallows=12,
+            smooth_rate_pct=94.0 if grade in {"I", "II"} else 82.0,
+            swallow_grade=grade,
+            safety_score=score,
+            latency_ms=latency,
+            total_duration_s=dur,
+            symmetry_pct=sym,
+            wet_voice_hfr=body.wet_voice_hfr,
+            silent_aspiration_flag=silent_flag,
+            timeline_events_json=json.dumps(
+                [{"time": now.strftime("%H:%M"), "type": "alert" if grade in {"III", "IV"} else "meal_start", "title": summary, "status": "warn" if grade in {"III", "IV"} else "ok"}],
+                ensure_ascii=False,
+            ),
+        )
+        db.add(sess)
+        db.flush()
+        created_session_id = sess.id
+        patient.current_grade = grade
+
+        if grade in {"III", "IV"}:
+            cat = "wet_cough" if silent_flag or body.wet_voice_hfr >= 0.45 else "delay"
+            clip = WaveformClip(
+                clip_code=f"CLIP-{int(now.timestamp())}-{uuid.uuid4().hex[:4].upper()}",
+                session_id=sess.id,
+                patient_id=patient.id,
+                clip_index=1,
+                trigger_time_label=now.strftime("%H:%M:%S"),
+                cursor_sec=3.30,
+                is_simulated=is_sim,
+                data_origin=body.data_origin,
+                plugin_name="baseline_rule_v1",
+                peak_pressure_kpa=max(body.pdt_pressure_kpa, 36.0),
+                ai_category=cat,
+                ai_summary=summary,
+                review_status="pending",
+                channels_json=json.dumps(
+                    generate_5s_four_channel_clip(cat, max(body.pdt_pressure_kpa, 36.0), latency, body.wet_voice_hfr)
+                ),
+            )
+            db.add(clip)
+            db.flush()
+
+            alt = Alert(
+                alert_code=f"ALT-ASP-{int(now.timestamp())}-{uuid.uuid4().hex[:4].upper()}",
+                patient_id=patient.id,
+                device_sn=device.device_sn,
+                session_id=sess.id,
+                clip_id=clip.id,
+                alert_type="wet_voice_aspiration",
+                severity="high" if grade == "IV" else "medium",
+                title_family=f"{now.strftime('%H:%M')} 进食检出轻微湿音 · 请按黄金三步确认安全",
+                title_doctor=f"{grade}级异常待复核（{patient.patient_code} · HFR {body.wet_voice_hfr:.2f}）",
+                detail_text=summary,
+                status="PENDING",
+                workflow_stage="WAIT_SLP",
+            )
+            db.add(alt)
+            triggered_alerts.append(alt.alert_code)
+
+    db.commit()
+    return {
+        "ingested": True,
+        "deduplicated": False,
+        "idempotency_key": idem_key,
+        "device_sn": device.device_sn,
+        "session_id": created_session_id,
+        "sync_status": body.sync_status,
+        "is_simulated": is_sim,
+        "watermark_label": watermark_label,
+        "triggered_alerts": triggered_alerts,
+    }
+
+
+@router.get("/{device_sn}/protection")
+def get_device_protection(
+    device_sn: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """16 微信服务通知预览与离线缓存/低电/超压保护配置。"""
+    device = db.query(Device).filter(Device.device_sn == device_sn.strip().upper()).first()
+    if device is None:
+        raise HTTPException(status_code=404, detail="设备不存在")
+    return {
+        "device_sn": device.device_sn,
+        "service_notice_preview": {
+            "title": "居家进食看护提醒",
+            "patient_label": "张伯伯（颈环 NS-0108）",
+            "summary": "12:14 午餐喝汤偏急，检出轻微湿音，建议点击查看黄金三步确认安全",
+            "cta_label": "进入小程序查看急救指引 ›",
+            "target_screen": "07",
+        },
+        "offline_resilience": {
+            "cache_capacity_hours": device.offline_cache_hours,
+            "pending_sync_count": device.pending_sync_count,
+            "online_status": device.online_status,
+            "auto_resume_enabled": True,
+        },
+        "guards": {
+            "low_battery_silent_family": device.low_battery_silent_family,
+            "low_battery_threshold_pct": 15,
+            "over_pressure_guard_enabled": device.over_pressure_guard_enabled,
+            "over_pressure_limit_kpa": PDT_FUSE_LIMIT_KPA,
+        },
+    }
+
+
+@router.post("/{device_sn}/unbind")
+def unbind_device(
+    device_sn: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """20 安全解绑颈环（历史随访病历保留归档，不删除临床记录）。"""
+    device = db.query(Device).filter(Device.device_sn == device_sn.strip().upper()).first()
+    if device is None:
+        raise HTTPException(status_code=404, detail="设备不存在")
+
+    db.query(CareBinding).filter(
+        CareBinding.user_id == current_user.id,
+        CareBinding.device_sn == device.device_sn,
+    ).delete()
+    device.patient_id = None
+    device.lifecycle_status = "registered"
+    db.commit()
+
+    return {
+        "unbound": True,
+        "device_sn": device.device_sn,
+        "history_preserved": True,
+        "next_screen": "01",
+        "message": "已安全解绑颈环，既往康复评估与随访病历仍完整归档保留。",
+    }

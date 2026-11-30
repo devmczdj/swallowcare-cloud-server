@@ -1,0 +1,35 @@
+# Python virtual environments & bytecode
+.venv/
+venv/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment secrets & SSL certificates (NEVER commit real keys/certs)
+.env
+.env.local
+.env.production
+backend/.env
+backend/certs/*.pem
+backend/certs/*.key
+
+# Local runtime SQLite databases & uploaded raw files
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+backend/storage/raw_files/*
+!backend/storage/raw_files/.gitkeep
+backend/scripts/runtime/
+upload_queue.json
+
+# OS & IDE metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

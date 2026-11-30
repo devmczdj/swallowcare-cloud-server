@@ -1,0 +1,339 @@
+"""V1.0 WeChat Mini-Program Read-Only Portal & Cloud Index Routes.
+
+Strictly aligns with the V1.0 4-module Mini-Program spec:
+1. 用户入口（登录 / 身份与组织信息）
+2. 设备查看（设备列表 / 绑定信息 / 基本状态）
+3. 监测记录（按用户 / 设备 / 时间查询任务记录与原始数据关联）
+4. 结果展示（只读取和展示 PC 上位机上传的分析指标、事件列表、历史趋势与报告）
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from ..algorithm_plugin import format_data_watermark
+from ..config import ARCHITECTURE_VERSION, CLOUD_SIGNAL_ANALYSIS_ENABLED, NON_DIAGNOSTIC_DISCLAIMER
+from ..database import get_db
+from ..models import Device, Organization, Patient, RawDataFile, SwallowSession, User, WaveformClip
+from ..security import get_current_user, mask_patient_name
+
+router = APIRouter(prefix="/api/v1/portal", tags=["V1.0 微信小程序应用端（设备查看 · 监测记录 · 上位机结果与趋势只读展示）"])
+
+
+def _get_org_info(db: Session, org_id: Optional[int]) -> Optional[dict]:
+    if not org_id:
+        return None
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org is None:
+        return None
+    return {"id": org.id, "org_code": org.org_code, "org_name": org.org_name, "org_type": org.org_type}
+
+
+@router.get("/overview")
+def get_v1_portal_overview(
+    device_sn: Optional[str] = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """V1.0 小程序首页汇总（对标：设备状态 + 监测记录数 + 最新上位机分析结果 + 趋势曲线）。"""
+    q_dev = db.query(Device).order_by(Device.device_sn.asc())
+    if device_sn:
+        q_dev = q_dev.filter(Device.device_sn == device_sn.strip().upper())
+    elif current_user.organization_id and current_user.role != "admin":
+        q_dev = q_dev.filter(Device.organization_id == current_user.organization_id)
+    primary_device = q_dev.first() or db.query(Device).order_by(Device.id.asc()).first()
+
+    q_sess = db.query(SwallowSession).order_by(SwallowSession.started_at.desc())
+    if primary_device:
+        q_sess = q_sess.filter(SwallowSession.device_sn == primary_device.device_sn)
+    sessions = q_sess.limit(14).all()
+    latest = sessions[0] if sessions else None
+
+    trend_points = [
+        {
+            "session_id": s.id,
+            "session_code": s.session_code,
+            "date_label": s.started_at.strftime("%m-%d %H:%M"),
+            "swallow_event_count": s.total_swallows,
+            "avg_duration_s": s.avg_duration_s,
+            "avg_interval_s": s.avg_interval_s,
+            "smooth_rate_pct": s.smooth_rate_pct,
+        }
+        for s in reversed(sessions)
+    ]
+
+    return {
+        "architecture_version": ARCHITECTURE_VERSION,
+        "cloud_signal_analysis_deployed": CLOUD_SIGNAL_ANALYSIS_ENABLED,
+        "boundary_statement": "小程序仅读取和展示云端存储的 PC 上位机分析结果，不在云端或手机端执行信号分析。",
+        "user": {
+            "id": current_user.id,
+            "display_name": current_user.display_name,
+            "role": current_user.role,
+            "organization": _get_org_info(db, current_user.organization_id),
+        },
+        "device_summary": (
+            {
+                "device_sn": primary_device.device_sn,
+                "online_status": primary_device.online_status,
+                "battery_pct": primary_device.battery_pct,
+                "connection_mode": primary_device.connection_mode,
+                "sensor_channels": primary_device.sensor_channels_label,
+                "last_workstation_id": primary_device.last_workstation_id,
+                "last_heartbeat_at": primary_device.last_heartbeat_at.isoformat(),
+            }
+            if primary_device
+            else None
+        ),
+        "record_count": db.query(SwallowSession).filter(SwallowSession.device_sn == primary_device.device_sn).count()
+        if primary_device
+        else 0,
+        "latest_analysis": (
+            {
+                "session_id": latest.id,
+                "session_code": latest.session_code,
+                "task_title": latest.meal_label,
+                "workstation_id": latest.workstation_id,
+                "workstation_algo_version": latest.workstation_algo_version,
+                "swallow_event_count": latest.total_swallows,
+                "avg_duration_s": latest.avg_duration_s,
+                "avg_interval_s": latest.avg_interval_s,
+                "sync_status": latest.sync_status,
+                "abnormal_shutdown": latest.abnormal_shutdown,
+                "watermark_label": format_data_watermark(latest.is_simulated, latest.data_origin),
+                "started_at": latest.started_at.isoformat(),
+            }
+            if latest
+            else None
+        ),
+        "trend_preview": trend_points,
+    }
+
+
+@router.get("/devices")
+def list_v1_portal_devices(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """V1.0 小程序「设备查看」模块：终端档案列表、绑定关系、连接方式（USB/SD卡经PC上位机）与基本状态。"""
+    devices = db.query(Device).order_by(Device.device_sn.asc()).all()
+    items = []
+    for d in devices:
+        p = db.query(Patient).filter(Patient.id == d.patient_id).first() if d.patient_id else None
+        raw_count = db.query(RawDataFile).filter(RawDataFile.device_sn == d.device_sn).count()
+        rec_count = db.query(SwallowSession).filter(SwallowSession.device_sn == d.device_sn).count()
+        items.append({
+            "device_sn": d.device_sn,
+            "organization": _get_org_info(db, d.organization_id),
+            "lifecycle_status": d.lifecycle_status,
+            "online_status": d.online_status,
+            "battery_pct": d.battery_pct,
+            "firmware_version": d.firmware_version,
+            "connection_mode": d.connection_mode,
+            "sensor_channels": d.sensor_channels_label,
+            "last_workstation_id": d.last_workstation_id,
+            "bound_subject": (
+                {
+                    "patient_id": p.id,
+                    "patient_code": p.patient_code,
+                    "display_label": p.call_name if current_user.role in {"patient", "family"} else mask_patient_name(p.full_name),
+                }
+                if p
+                else None
+            ),
+            "raw_file_count": raw_count,
+            "record_count": rec_count,
+            "last_heartbeat_at": d.last_heartbeat_at.isoformat(),
+        })
+    return {"total": len(items), "devices": items}
+
+
+@router.get("/records")
+def list_v1_monitoring_records(
+    device_sn: Optional[str] = Query(default=None),
+    patient_id: Optional[int] = Query(default=None),
+    exclude_simulated: bool = Query(default=False),
+    limit: int = Query(default=30, ge=1, le=200),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """V1.0 小程序「监测记录」查询：按设备/受试者/模拟过滤检索上位机上传任务，并关联原始数据文件索引。"""
+    q = db.query(SwallowSession).order_by(SwallowSession.started_at.desc())
+    if device_sn:
+        q = q.filter(SwallowSession.device_sn == device_sn.strip().upper())
+    if patient_id:
+        q = q.filter(SwallowSession.patient_id == patient_id)
+    if exclude_simulated:
+        q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
+
+    sessions = q.limit(limit).all()
+    records = []
+    for s in sessions:
+        rf = db.query(RawDataFile).filter(RawDataFile.session_id == s.id).first()
+        records.append({
+            "session_id": s.id,
+            "session_code": s.session_code,
+            "device_sn": s.device_sn,
+            "patient_id": s.patient_id,
+            "task_title": s.meal_label,
+            "upload_source": s.source_mode,
+            "workstation_id": s.workstation_id,
+            "workstation_algo_version": s.workstation_algo_version,
+            "swallow_event_count": s.total_swallows,
+            "avg_duration_s": s.avg_duration_s,
+            "avg_interval_s": s.avg_interval_s,
+            "smooth_rate_pct": s.smooth_rate_pct,
+            "sync_status": s.sync_status,
+            "abnormal_shutdown": s.abnormal_shutdown,
+            "is_simulated": s.is_simulated,
+            "data_origin": s.data_origin,
+            "watermark_label": format_data_watermark(s.is_simulated, s.data_origin),
+            "started_at": s.started_at.isoformat(),
+            "server_received_at": s.server_received_at.isoformat() if s.server_received_at else None,
+            "raw_file": (
+                {
+                    "file_code": rf.file_code,
+                    "file_name": rf.file_name,
+                    "file_size_bytes": rf.file_size_bytes,
+                    "sha256_checksum": rf.sha256_checksum,
+                    "integrity_verified": rf.integrity_verified,
+                    "download_url": f"/api/v1/workstation/raw-files/{rf.file_code}/download",
+                }
+                if rf
+                else None
+            ),
+        })
+    return {"total": len(records), "records": records}
+
+
+@router.get("/records/{session_id}/report")
+def get_v1_record_report(
+    session_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """V1.0 小程序「结果展示 / 报告详情」：读取云端存储的 PC 上位机分析报告、基础指标、事件列表与关联原始数据。"""
+    sess = db.query(SwallowSession).filter(SwallowSession.id == session_id).first()
+    if sess is None:
+        raise HTTPException(status_code=404, detail="监测记录不存在")
+    patient = db.query(Patient).filter(Patient.id == sess.patient_id).first()
+    rf = db.query(RawDataFile).filter(RawDataFile.session_id == sess.id).first()
+    clips = (
+        db.query(WaveformClip)
+        .filter(WaveformClip.session_id == sess.id)
+        .order_by(WaveformClip.clip_index.asc())
+        .all()
+    )
+
+    try:
+        report_obj = json.loads(sess.report_summary_json or "{}")
+    except json.JSONDecodeError:
+        report_obj = {}
+
+    return {
+        "session_id": sess.id,
+        "session_code": sess.session_code,
+        "task_title": sess.meal_label,
+        "device_sn": sess.device_sn,
+        "subject_code": patient.patient_code if patient else "",
+        "subject_label": (
+            patient.call_name
+            if (patient and current_user.role in {"patient", "family"})
+            else (mask_patient_name(patient.full_name) if patient else "***")
+        ),
+        "analysis_source": {
+            "executed_on": "PC_WORKSTATION",
+            "cloud_signal_analysis_deployed": CLOUD_SIGNAL_ANALYSIS_ENABLED,
+            "workstation_id": sess.workstation_id,
+            "workstation_algo_version": sess.workstation_algo_version,
+            "upload_source": sess.source_mode,
+        },
+        "v1_core_metrics": {
+            "swallow_event_count": sess.total_swallows,
+            "avg_duration_s": sess.avg_duration_s,
+            "avg_interval_s": sess.avg_interval_s,
+            "smooth_rate_pct": sess.smooth_rate_pct,
+        },
+        "extended_metrics": {
+            "swallow_grade": sess.swallow_grade,
+            "exploratory_score_0_100": sess.safety_score,
+            "avg_emd_ms": sess.latency_ms,
+            "avg_ptt_s": sess.total_duration_s,
+            "avg_symmetry_pct": sess.symmetry_pct,
+            "max_wet_voice_hfr": sess.wet_voice_hfr,
+        },
+        "channel_specs": [
+            {"key": "emg1_uv", "label": "SEMG-1 舌骨上肌群"},
+            {"key": "emg2_uv", "label": "SEMG-2 舌骨下肌群"},
+            {"key": "audio_db", "label": "Sound 吞咽声"},
+            {"key": "vib_v", "label": "Vib. 颈部机械振动"},
+        ],
+        "sync_and_provenance": {
+            "sync_status": sess.sync_status,
+            "abnormal_shutdown": sess.abnormal_shutdown,
+            "is_simulated": sess.is_simulated,
+            "data_origin": sess.data_origin,
+            "watermark_label": format_data_watermark(sess.is_simulated, sess.data_origin),
+            "started_at": sess.started_at.isoformat(),
+            "server_received_at": sess.server_received_at.isoformat() if sess.server_received_at else None,
+        },
+        "raw_file": (
+            {
+                "file_code": rf.file_code,
+                "file_name": rf.file_name,
+                "file_format": rf.file_format,
+                "file_size_bytes": rf.file_size_bytes,
+                "sha256_checksum": rf.sha256_checksum,
+                "integrity_verified": rf.integrity_verified,
+                "download_url": f"/api/v1/workstation/raw-files/{rf.file_code}/download",
+            }
+            if rf
+            else None
+        ),
+        "workstation_report": report_obj,
+        "event_clip_count": len(clips),
+        "non_diagnostic_disclaimer": NON_DIAGNOSTIC_DISCLAIMER,
+    }
+
+
+@router.get("/trends")
+def get_v1_historical_trends(
+    device_sn: Optional[str] = Query(default=None),
+    patient_id: Optional[int] = Query(default=None),
+    days: int = Query(default=14, ge=1, le=90),
+    exclude_simulated: bool = Query(default=False),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """V1.0 小程序「历史趋势与报告」：直接聚合展示 PC 上位机上传的历史指标曲线。"""
+    q = db.query(SwallowSession).order_by(SwallowSession.started_at.asc())
+    if device_sn:
+        q = q.filter(SwallowSession.device_sn == device_sn.strip().upper())
+    if patient_id:
+        q = q.filter(SwallowSession.patient_id == patient_id)
+    if exclude_simulated:
+        q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
+
+    rows = q.limit(days * 4).all()
+    return {
+        "days": days,
+        "point_count": len(rows),
+        "series": [
+            {
+                "session_id": s.id,
+                "session_code": s.session_code,
+                "timestamp": s.started_at.isoformat(),
+                "date_label": s.started_at.strftime("%m-%d"),
+                "swallow_event_count": s.total_swallows,
+                "avg_duration_s": s.avg_duration_s,
+                "avg_interval_s": s.avg_interval_s,
+                "smooth_rate_pct": s.smooth_rate_pct,
+                "is_simulated": s.is_simulated,
+            }
+            for s in rows
+        ],
+    }

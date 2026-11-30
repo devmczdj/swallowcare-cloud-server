@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>咽安护数据中心 - 云端数据管理平台</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 左侧 188px 暖石书签目录 -->
+    <aside class="sidebar" aria-label="主导航与协作科室筛选">
+      <div class="brand-box">
+        <h1 class="brand-title">咽安护数据中心</h1>
+        <p class="brand-subtitle">云端数据管理平台</p>
+      </div>
+
+      <div class="sidebar-section">
+        <p class="sidebar-heading">账本目录</p>
+        <ul class="nav-list" id="main-nav-list">
+          <li>
+            <button type="button" class="nav-btn is-active" data-view="overview">
+              <span class="nav-btn-label">数据总览</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="nav-btn" data-view="devices">
+              <span class="nav-btn-label">设备管理</span>
+              <span class="nav-count mono" id="nav-count-devices">18</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="nav-btn" data-view="reports">
+              <span class="nav-btn-label">评估报告</span>
+              <span class="nav-count mono" id="nav-count-reports">284</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="nav-btn" data-view="raw">
+              <span class="nav-btn-label">
+                <span>原始文件</span>
+                <span class="dot-cinnabar" id="nav-dot-raw" title="存在待重传波形"></span>
+              </span>
+              <span class="nav-count mono" id="nav-count-raw">284</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="nav-btn" data-view="members">
+              <span class="nav-btn-label">成员与记录</span>
+              <span class="nav-count mono" id="nav-count-members">23</span>
+            </button>
+          </li>
+        </ul>
+      </div>
+
+      <div class="sidebar-section">
+        <p class="sidebar-heading">按协作科室筛选</p>
+        <ul class="dept-filter-list" id="dept-filter-list"></ul>
+      </div>
+
+      <div class="sidebar-footnote">
+        <div class="sidebar-footnote-title">平台职责边界</div>
+        <div>信号滤波与吞咽识别均在科室上位机完成；本中心仅负责校验码核对、归档存储、设备绑定与权限隔离。</div>
+      </div>
+    </aside>
+
+    <!-- 右侧主工作区 -->
+    <div class="main-stage">
+      <header class="top-bar">
+        <div class="top-bar-left">
+          <h2 class="page-title" id="page-title">数据总览</h2>
+          <div class="scope-pill" id="scope-pill">
+            <span id="scope-pill-text">当前范围：全部 4 个协作科室</span>
+            <button type="button" class="scope-reset-btn" id="btn-reset-dept" hidden>切回全部科室</button>
+          </div>
+        </div>
+        <div class="top-bar-right">
+          <div class="sync-indicator" id="sync-indicator">
+            <span class="dot-qingdai" id="sync-dot"></span>
+            <span id="sync-status-text">本地基准账本已就绪（只存不管算）</span>
+          </div>
+          <button type="button" class="btn btn-soft" id="btn-open-guide">使用引导说明</button>
+        </div>
+      </header>
+
+      <div class="toast-banner" id="toast-banner" role="status" aria-live="polite">
+        <span id="toast-message"></span>
+        <button type="button" class="btn btn-sm" id="btn-close-toast">知道了</button>
+      </div>
+
+      <!-- 栏目 1：数据总览 -->
+      <section class="view-section is-active" id="view-overview" aria-labelledby="page-title">
+        <div class="kpi-strip" id="overview-kpi-strip"></div>
+
+        <div class="overview-upper-grid">
+          <div class="ledger-pane ledger-pane-left">
+            <div class="pane-head">
+              <h3 class="pane-title">各协作科室存档占比</h3>
+              <span class="pane-meta" id="overview-share-meta"></span>
+            </div>
+            <div class="dept-share-list" id="overview-dept-shares"></div>
+          </div>
+
+          <div class="ledger-pane">
+            <div class="pane-head">
+              <h3 class="pane-title">使用中设备与近 14 天上传量</h3>
+              <span class="pane-meta" id="overview-chart-meta"></span>
+            </div>
+            <div class="device-brief-bar" id="overview-device-brief"></div>
+            <div class="chart-14d-wrap">
+              <div class="chart-14d-bars" id="overview-14d-bars"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-bar">
+          <div>
+            <h3 class="section-bar-title">最近上传登记簿</h3>
+          </div>
+          <span class="section-bar-sub" id="overview-recent-sub">由各协作科室上位机单向加密上传，点击查看报告可直达对应受试者档案</span>
+        </div>
+
+        <div class="table-scroll">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>受试者</th>
+                <th>上传时间</th>
+                <th>协作科室</th>
+                <th>设备编号</th>
+                <th>有效吞咽</th>
+                <th>平均每次用时</th>
+                <th>评估结果</th>
+                <th>存档体积与校验尾号</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="overview-recent-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 栏目 2：设备管理 -->
+      <section class="view-section" id="view-devices">
+        <div class="toolbar-bar">
+          <div class="toolbar-left">
+            <div class="seg-group" id="device-status-segs" role="tablist" aria-label="设备状态筛选"></div>
+            <input
+              type="search"
+              class="search-input"
+              id="device-search-input"
+              placeholder="搜索设备编号、工位或受试者姓名"
+              aria-label="搜索设备"
+            >
+          </div>
+          <div class="toolbar-right">
+            <button type="button" class="btn btn-primary" id="btn-open-add-device">绑定新设备</button>
+          </div>
+        </div>
+
+        <div class="split-workspace">
+          <div class="split-list-col">
+            <div class="table-scroll">
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>设备编号</th>
+                    <th>绑定协作科室</th>
+                    <th>所在工位</th>
+                    <th>运行状态</th>
+                    <th>累计上传</th>
+                    <th>最近同步时间</th>
+                  </tr>
+                </thead>
+                <tbody id="device-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <aside class="split-detail-col" id="device-detail-pane" aria-label="设备绑定与微信查阅授权详情"></aside>
+        </div>
+      </section>
+
+      <!-- 栏目 3：评估报告 -->
+      <section class="view-section" id="view-reports">
+        <div class="toolbar-bar">
+          <div class="toolbar-left">
+            <input
+              type="search"
+              class="search-input"
+              id="report-search-input"
+              placeholder="搜索受试者姓名、设备编号或日期"
+              aria-label="搜索评估报告"
+            >
+            <div class="seg-group" id="report-status-segs" role="tablist" aria-label="评估结果筛选"></div>
+          </div>
+          <div class="toolbar-right">
+            <button type="button" class="btn" id="btn-export-reports">导出报告表格</button>
+          </div>
+        </div>
+
+        <div class="split-workspace">
+          <div class="split-list-col">
+            <div class="table-scroll">
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>受试者</th>
+                    <th>采集时间</th>
+                    <th>协作科室</th>
+                    <th>设备编号</th>
+                    <th>吞咽次数</th>
+                    <th>平均每次用时</th>
+                    <th>评估结果</th>
+                  </tr>
+                </thead>
+                <tbody id="report-tbody"></tbody>
+              </table>
+            </div>
+            <div class="pagination-bar" id="report-pagination"></div>
+          </div>
+
+          <aside class="split-detail-col" id="report-detail-pane" aria-label="评估指标对照与报告预览"></aside>
+        </div>
+      </section>
+
+      <!-- 栏目 4：原始文件 -->
+      <section class="view-section" id="view-raw">
+        <div class="toolbar-bar">
+          <div class="toolbar-left">
+            <input
+              type="search"
+              class="search-input"
+              id="raw-search-input"
+              placeholder="搜索波形编号、受试者姓名或校验尾号"
+              aria-label="搜索原始波形文件"
+            >
+            <div class="seg-group" id="raw-status-segs" role="tablist" aria-label="原始文件状态筛选"></div>
+          </div>
+          <div class="toolbar-right">
+            <span class="pane-meta" id="raw-toolbar-summary"></span>
+          </div>
+        </div>
+
+        <div class="split-workspace">
+          <div class="split-list-col">
+            <div class="table-scroll">
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>波形编号</th>
+                    <th>关联受试者</th>
+                    <th>协作科室</th>
+                    <th>文件体积</th>
+                    <th>校验尾号</th>
+                    <th>存档状态</th>
+                  </tr>
+                </thead>
+                <tbody id="raw-tbody"></tbody>
+              </table>
+            </div>
+            <div class="pagination-bar" id="raw-pagination"></div>
+          </div>
+
+          <aside class="split-detail-col" id="raw-detail-pane" aria-label="64位校验码核对与波形下载"></aside>
+        </div>
+      </section>
+
+      <!-- 栏目 5：成员与记录 -->
+      <section class="view-section" id="view-members">
+        <div class="section-bar">
+          <div>
+            <h3 class="section-bar-title">四类成员角色与数据保护边界</h3>
+            <div class="section-bar-sub" id="member-summary-sub"></div>
+          </div>
+          <div class="toolbar-right">
+            <div class="seg-group" id="member-view-segs" role="tablist" aria-label="角色边界与成员名册切换">
+              <button type="button" class="seg-btn is-active" data-member-tab="roles">四类角色边界</button>
+              <button type="button" class="seg-btn" data-member-tab="roster" id="seg-btn-roster">科室成员名册 23</button>
+            </div>
+            <button type="button" class="btn btn-primary" id="btn-open-add-member">添加成员</button>
+          </div>
+        </div>
+
+        <div class="table-scroll" id="member-roles-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>成员角色</th>
+                <th>当前人数</th>
+                <th>允许执行的日常操作</th>
+                <th>严格数据保护边界</th>
+              </tr>
+            </thead>
+            <tbody id="role-boundary-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="table-scroll" id="member-roster-wrap" hidden>
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>成员编号</th>
+                <th>姓名</th>
+                <th>所属协作科室</th>
+                <th>担任角色</th>
+                <th>工号与联系方式</th>
+                <th>加入日期</th>
+                <th>在岗状态</th>
+              </tr>
+            </thead>
+            <tbody id="member-roster-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="toolbar-bar">
+          <div class="toolbar-left">
+            <h3 class="pane-title">全白话操作记录</h3>
+            <input
+              type="search"
+              class="search-input"
+              id="log-search-input"
+              placeholder="搜索姓名、科室、设备编号或动作关键词"
+              aria-label="搜索操作记录"
+            >
+          </div>
+          <div class="toolbar-right">
+            <button type="button" class="btn" id="btn-export-logs">导出操作记录</button>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>发生时间</th>
+                <th>操作人员与角色</th>
+                <th>所属协作科室</th>
+                <th>动作类型</th>
+                <th>全白话操作详情</th>
+              </tr>
+            </thead>
+            <tbody id="log-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- 弹窗 1：使用引导说明（CW-00） -->
+  <div class="modal-backdrop" id="modal-guide" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title">
+      <div class="modal-header">
+        <h3 class="modal-title" id="guide-modal-title">使用引导说明（咽安护四层协同与操作指引）</h3>
+        <button type="button" class="btn btn-sm" data-close-modal="modal-guide">关闭说明</button>
+      </div>
+      <div class="modal-body">
+        <p class="detail-section-title">一、系统四层数据流向与职责边界（本中心坚持只存不管算）</p>
+        <div class="arch-step-list">
+          <div class="arch-step-cell">
+            <div class="arch-step-num">第一层 / 采集终端</div>
+            <div class="arch-step-name">四通道便携终端</div>
+            <div class="arch-step-desc">喉部起伏 <span class="mono">200Hz</span>、吞咽声音 <span class="mono">8000Hz</span>、双路表面肌电 <span class="mono">1000Hz</span> 在微秒单时钟下同步采集，仅通过数据线或存储卡导出，无无线直连。</div>
+          </div>
+          <div class="arch-step-cell">
+            <div class="arch-step-num">第二层 / 科室电脑</div>
+            <div class="arch-step-name">电脑上位机工作站</div>
+            <div class="arch-step-desc">承担全部信号滤波与吞咽识别计算，支持操作员勾选单条记录，将评估报告与原始波形拆分后单向加密上传。</div>
+          </div>
+          <div class="arch-step-cell is-current">
+            <div class="arch-step-num">第三层 / 当前平台</div>
+            <div class="arch-step-name">咽安护数据中心</div>
+            <div class="arch-step-desc">只存不管算：接收文件、逐位核对 <span class="mono">64</span> 位校验码、归档存储、管理科室与设备绑定、隔离角色权限并留存操作记录，零云端算法。</div>
+          </div>
+          <div class="arch-step-cell">
+            <div class="arch-step-num">第四层 / 受试者端</div>
+            <div class="arch-step-name">微信小程序查阅端</div>
+            <div class="arch-step-desc">受试者凭设备管理中已绑定的本人或家属手机号登录，纯只读查阅本人评估报告与恢复趋势，不可下载原始波形。</div>
+          </div>
+        </div>
+
+        <p class="detail-section-title">二、日常四步免说明书操作路径</p>
+        <div class="kv-grid">
+          <div class="calm-notice">
+            <strong>第一步：核对各科室今日上传</strong><br>
+            在「数据总览」查看 <span class="mono">4</span> 个协作科室存档占比与最近上传登记簿，点击任意一行的「查看报告」即可直达该受试者的评估详情。
+          </div>
+          <div class="calm-notice">
+            <strong>第二步：查阅指标与导出台账</strong><br>
+            在「评估报告」右侧直接对照正常参考范围槽查看四项吞咽指标，点「下载评估报告」或「打开评估报告」可下载或打印报告单，点「导出报告表格」可导出表格。
+          </div>
+          <div class="calm-notice">
+            <strong>第三步：核对校验码与待重传文件</strong><br>
+            在「原始文件」核对上位机与云端双行完整 <span class="mono">64</span> 位校验码；遇网络中断记录会显示朱砂小圆点提示待上位机重传，不入库残缺文件。
+          </div>
+          <div class="calm-notice">
+            <strong>第四步：管理设备绑定与微信授权</strong><br>
+            在「设备管理」绑定新设备或修改受试者微信查阅绑定手机号；仅在不可逆「解除绑定」时弹出温和确认框，全部改动自动记入「成员与记录」。
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-guide-jump="reports">前往查看张建国标杆报告</button>
+        <button type="button" class="btn btn-primary" data-close-modal="modal-guide">开始使用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 2：绑定新设备 -->
+  <div class="modal-backdrop" id="modal-add-device" aria-hidden="true">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="add-device-title">
+      <div class="modal-header">
+        <h3 class="modal-title" id="add-device-title">绑定新采集设备</h3>
+        <button type="button" class="btn btn-sm" data-close-modal="modal-add-device">取消</button>
+      </div>
+      <form id="form-add-device">
+        <div class="modal-body form-stack">
+          <div class="calm-notice">
+            新登记终端默认采用微秒单时钟四通道规格（喉部起伏 <span class="mono">200Hz</span> / 吞咽声音 <span class="mono">8000Hz</span> / 双路肌电 <span class="mono">1000Hz</span>），通过数据线与存储卡向绑定科室上位机导入数据。
+          </div>
+          <div class="form-row-2">
+            <div class="field-group">
+              <label class="field-label" for="new-device-id">设备编号</label>
+              <input type="text" class="field-input mono" id="new-device-id" value="NS-0115" required>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="new-device-status">初始运行状态</label>
+              <select class="field-select" id="new-device-status">
+                <option value="active">使用中</option>
+                <option value="idle">空闲</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="new-device-dept">绑定协作科室</label>
+            <select class="field-select" id="new-device-dept"></select>
+          </div>
+          <div class="form-row-2">
+            <div class="field-group">
+              <label class="field-label" for="new-device-station">所在诊室或工位名称</label>
+              <input type="text" class="field-input" id="new-device-station" placeholder="例如：吞咽评估三室 01 号上位机" required>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="new-device-custodian">科室保管负责人</label>
+              <input type="text" class="field-input" id="new-device-custodian" placeholder="请输入负责人姓名" required>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="modal-add-device">取消</button>
+          <button type="submit" class="btn btn-primary">确认绑定设备</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 弹窗 3：温和无大片红「解除绑定」二次确认框 -->
+  <div class="modal-backdrop" id="modal-unbind-confirm" aria-hidden="true">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="unbind-modal-title">
+      <div class="modal-header">
+        <h3 class="modal-title" id="unbind-modal-title">
+          <span class="dot-cinnabar"></span>
+          <span>确认解除设备绑定</span>
+        </h3>
+        <button type="button" class="btn btn-sm" data-close-modal="modal-unbind-confirm">取消</button>
+      </div>
+      <div class="modal-body form-stack">
+        <div id="unbind-confirm-desc" class="kv-val"></div>
+        <div class="calm-notice">
+          解除绑定后，该设备此前已归档的评估报告与原始波形文件仍完整保留在原协作科室账本内；在重新绑定科室前，平台将暂停接收该设备编号的新上传记录，并同步暂停该终端的微信新增查阅绑定。
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="modal-unbind-confirm">保留当前绑定</button>
+        <button type="button" class="btn btn-primary" id="btn-confirm-unbind">确认解除绑定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 4：干净纸面评估报告预览框 -->
+  <div class="modal-backdrop" id="modal-report-preview" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title">
+      <div class="modal-header">
+        <h3 class="modal-title" id="preview-modal-title">吞咽功能评估报告预览</h3>
+        <button type="button" class="btn btn-sm" data-close-modal="modal-report-preview">关闭预览</button>
+      </div>
+      <div class="modal-body" id="report-preview-body"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn" id="btn-print-report">打印报告单</button>
+        <button type="button" class="btn btn-primary" data-close-modal="modal-report-preview">完成查阅</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 5：添加成员 -->
+  <div class="modal-backdrop" id="modal-add-member" aria-hidden="true">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="add-member-title">
+      <div class="modal-header">
+        <h3 class="modal-title" id="add-member-title">添加协作科室成员</h3>
+        <button type="button" class="btn btn-sm" data-close-modal="modal-add-member">取消</button>
+      </div>
+      <form id="form-add-member">
+        <div class="modal-body form-stack">
+          <div class="form-row-2">
+            <div class="field-group">
+              <label class="field-label" for="new-member-name">成员姓名</label>
+              <input type="text" class="field-input" id="new-member-name" placeholder="请输入真实姓名" required>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="new-member-role">分配成员角色</label>
+              <select class="field-select" id="new-member-role">
+                <option value="科室采集操作员">科室采集操作员</option>
+                <option value="科室负责人">科室负责人</option>
+                <option value="平台系统管理员">平台系统管理员</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="new-member-dept">所属协作科室</label>
+            <select class="field-select" id="new-member-dept"></select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="new-member-contact">工号与联系电话</label>
+            <input type="text" class="field-input" id="new-member-contact" placeholder="例如：工号 20260109 / 13800130109" required>
+          </div>
+          <div class="calm-notice" id="new-member-boundary-hint">
+            权限边界提示：科室采集操作员仅可上传与核对本科室评估报告及原始波形，不可跨科室查阅他人资料，不可解除设备绑定。
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="modal-add-member">取消</button>
+          <button type="submit" class="btn btn-primary">确认添加成员</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

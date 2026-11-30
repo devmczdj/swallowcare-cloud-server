@@ -1,0 +1,459 @@
+"""Patient Elderly Track A endpoints (Screens 03 / 04 / 14 / 05 / 21 / 22 / 23 / 24).
+CRITICAL COGNITIVE PROTECTION REDLINE:
+- ZERO physiological waveform arrays
+- ZERO clinical English acronyms (no sEMG / IDDSI / FOIS / VFSS / kPa)
+- ZERO alarming red-alert clinical threat wording or anxiety-inducing raw scores
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from ..database import get_db
+from ..models import (
+    Alert,
+    CareMessage,
+    ClinicalScale,
+    DailyCheckin,
+    Device,
+    Patient,
+    Prescription,
+    User,
+)
+from ..schemas import (
+    Comfort7PtSubmitRequest,
+    DailyCheckinUpdateRequest,
+    Eat10SubmitRequest,
+    GentleSelfHelpAckRequest,
+)
+from ..security import get_current_user
+from ..translation import score_eat10, translate_prescription_for_elderly
+
+router = APIRouter(prefix="/api/v1/patient", tags=["03/04/14/05/21-24 病患适老关怀大字端 (Track A)"])
+
+
+def _get_patient_or_404(db: Session, patient_id: int) -> Patient:
+    p = db.query(Patient).filter(Patient.id == patient_id).first()
+    if p is None:
+        raise HTTPException(status_code=404, detail="未找到对应长辈档案")
+    return p
+
+
+def _get_or_create_today_checkin(db: Session, patient_id: int) -> DailyCheckin:
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    row = (
+        db.query(DailyCheckin)
+        .filter(DailyCheckin.patient_id == patient_id, DailyCheckin.checkin_date == today)
+        .first()
+    )
+    if row is None:
+        row = DailyCheckin(patient_id=patient_id, checkin_date=today)
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    return row
+
+
+@router.get("/{patient_id}/home")
+def get_patient_home(
+    patient_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """03 今日安心关怀首页（思源宋体暖调问候 + 今日四餐进度 + 女儿粤语叮嘱）。"""
+    patient = _get_patient_or_404(db, patient_id)
+    device = db.query(Device).filter(Device.patient_id == patient.id).first()
+    checkin = _get_or_create_today_checkin(db, patient.id)
+    latest_voice = (
+        db.query(CareMessage)
+        .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "family_voice")
+        .order_by(CareMessage.created_at.desc())
+        .first()
+    )
+    pending_gentle = (
+        db.query(Alert)
+        .filter(
+            Alert.patient_id == patient.id,
+            Alert.alert_type == "wet_voice_aspiration",
+            Alert.status.in_(["PENDING", "CLAIMED"]),
+        )
+        .order_by(Alert.created_at.desc())
+        .first()
+    )
+
+    hour = datetime.now().hour
+    greet_period = "早上好" if hour < 11 else ("中午好" if hour < 14 else ("下午好" if hour < 18 else "晚上好"))
+    dialect_label = "粤语语音播报" if patient.preferred_dialect == "cantonese" else "普通话语音播报"
+
+    return {
+        "patient_id": patient.id,
+        "greeting": f"{patient.call_name}，{greet_period}",
+        "calm_status_headline": "今天吞咽很平稳，继续小口慢喝就好" if pending_gentle is None else "刚才喝水有点急，先歇两分钟慢慢喝",
+        "show_gentle_banner": pending_gentle is not None,
+        "collar_guard_text": "颈环正安静守护中" if (device and device.online_status == "online") else "颈环正在记录中，放心使用",
+        "voice_broadcast_label": dialect_label,
+        "meals_today": [
+            {"slot": "breakfast", "label": "早餐", "done": checkin.breakfast_done},
+            {"slot": "snack", "label": "加餐", "done": checkin.snack_done},
+            {"slot": "lunch", "label": "午餐", "done": checkin.lunch_done},
+            {"slot": "dinner", "label": "晚餐", "done": checkin.dinner_done},
+        ],
+        "family_voice_card": {
+            "message_id": latest_voice.id,
+            "sender_name": latest_voice.sender_name,
+            "content_text": latest_voice.content_text,
+            "audio_duration_sec": latest_voice.audio_duration_sec,
+            "is_played": latest_voice.played_at is not None,
+        } if latest_voice else None,
+        "quick_tiles": [
+            {"key": "diet", "title": "这顿怎么吃", "subtitle": "看浓汤配比图解", "target_screen": "04"},
+            {"key": "comfort", "title": "戴着舒服吗", "subtitle": "点一点告诉我们松紧", "target_screen": "05"},
+        ],
+        "weekly_self_check_prompt": {
+            "title": "这周吃喝顺不顺？",
+            "subtitle": "大字语音听着选，1 分钟就好",
+            "target_screen": "24",
+        },
+    }
+
+
+@router.get("/{patient_id}/diet-guide")
+def get_patient_diet_guide(
+    patient_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """04 这顿怎么吃配餐图解（闭环 1：实时承接 31 医师处方并彻底去英文转译）。"""
+    patient = _get_patient_or_404(db, patient_id)
+    rx = (
+        db.query(Prescription)
+        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
+        .order_by(Prescription.version_id.desc())
+        .first()
+    )
+    if rx is None:
+        translated = translate_prescription_for_elderly(2, 5, 5, 3, 5, 5)
+        version_id = 1
+        doctor_label = "康复科医生"
+    else:
+        translated = translate_prescription_for_elderly(
+            rx.iddsi_liquid_level,
+            rx.iddsi_food_level,
+            rx.bolus_limit_ml,
+            rx.ctar_sets_per_day,
+            rx.ctar_reps_per_set,
+            rx.ctar_hold_sec,
+        )
+        version_id = rx.version_id
+        doctor_label = rx.signed_by_doctor
+
+    return {
+        "patient_id": patient.id,
+        "call_name": patient.call_name,
+        "prescription_version": version_id,
+        "updated_by": doctor_label,
+        "diet_guide": translated,
+    }
+
+
+@router.get("/{patient_id}/ctar-plan")
+def get_patient_ctar_plan(
+    patient_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """14 餐前吞咽操语音跟练 & 22 14 天坚持星星日历。"""
+    patient = _get_patient_or_404(db, patient_id)
+    rx = (
+        db.query(Prescription)
+        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
+        .order_by(Prescription.version_id.desc())
+        .first()
+    )
+    checkin = _get_or_create_today_checkin(db, patient.id)
+    recent_days = (
+        db.query(DailyCheckin)
+        .filter(DailyCheckin.patient_id == patient.id)
+        .order_by(DailyCheckin.checkin_date.desc())
+        .limit(14)
+        .all()
+    )
+    sets_target = rx.ctar_sets_per_day if rx else 3
+    reps_target = rx.ctar_reps_per_set if rx else 5
+    hold_sec = rx.ctar_hold_sec if rx else 5
+
+    calendar_14d = [
+        {
+            "date": d.checkin_date,
+            "completed": d.ctar_sets_completed >= sets_target,
+            "sets_done": d.ctar_sets_completed,
+        }
+        for d in reversed(recent_days)
+    ]
+    streak_days = sum(1 for item in calendar_14d if item["completed"])
+
+    return {
+        "patient_id": patient.id,
+        "title": "餐前吞咽热身小练习",
+        "cue_headline": "下巴轻轻往下收，顶住软球",
+        "voice_mode": "粤语慢速节拍" if patient.preferred_dialect == "cantonese" else "普通话慢速节拍",
+        "sets_target": sets_target,
+        "sets_completed_today": checkin.ctar_sets_completed,
+        "reps_per_set": reps_target,
+        "hold_sec": hold_sec,
+        "streak_days": streak_days,
+        "calendar_14d": calendar_14d,
+    }
+
+
+@router.post("/{patient_id}/ctar-complete")
+def complete_ctar_set(
+    patient_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """14 -> 22 完成一组餐前跟练，达标后返回温暖赞许语与星星日历。"""
+    patient = _get_patient_or_404(db, patient_id)
+    rx = (
+        db.query(Prescription)
+        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
+        .order_by(Prescription.version_id.desc())
+        .first()
+    )
+    target = rx.ctar_sets_per_day if rx else 3
+    checkin = _get_or_create_today_checkin(db, patient.id)
+    checkin.ctar_sets_completed = min(10, checkin.ctar_sets_completed + 1)
+    checkin.updated_at = datetime.utcnow()
+    db.commit()
+
+    all_done = checkin.ctar_sets_completed >= target
+    return {
+        "sets_completed_today": checkin.ctar_sets_completed,
+        "sets_target": target,
+        "all_sets_completed": all_done,
+        "next_screen": "22" if all_done else "14",
+        "praise_message": f"{patient.call_name}真棒！今天 {target} 组吞咽操全部完成了！" if all_done else f"太好了，已经完成第 {checkin.ctar_sets_completed} 组！",
+    }
+
+
+@router.post("/{patient_id}/comfort-7pt")
+def submit_comfort_7pt(
+    patient_id: int,
+    body: Comfort7PtSubmitRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """05 佩戴松紧 7 区域反馈（闭环 4：同步 08/29；若任一部位 <=2 分勒紧，联动推送家属 18 调松指引）。"""
+    patient = _get_patient_or_404(db, patient_id)
+    device = db.query(Device).filter(Device.patient_id == patient.id).first()
+    scores = [max(1, min(7, int(v))) for v in body.region_scores.values()]
+    if not scores:
+        raise HTTPException(status_code=400, detail="请至少填写一项舒适度评分")
+
+    avg_score = round(sum(scores) / len(scores), 1)
+    min_score = min(scores)
+    pdt_kpa = device.pdt_pressure_kpa if device else None
+
+    scale = ClinicalScale(
+        patient_id=patient.id,
+        scale_type="COMFORT_7PT",
+        score_value=avg_score,
+        grade_label=f"{avg_score}/7.0（{body.overall_feeling}）",
+        recorded_by_role="patient",
+        pdt_kpa_at_record=pdt_kpa,
+        payload_json=json.dumps(
+            {"overall_feeling": body.overall_feeling, "region_scores": body.region_scores},
+            ensure_ascii=False,
+        ),
+    )
+    db.add(scale)
+
+    tight_alert_code = None
+    if min_score <= 2 or body.overall_feeling == "有点勒紧":
+        alt = Alert(
+            alert_code=f"ALT-TIGHT-{int(datetime.utcnow().timestamp())}-{uuid.uuid4().hex[:4].upper()}",
+            patient_id=patient.id,
+            device_sn=device.device_sn if device else "NS-0108",
+            alert_type="over_pressure_65kpa",
+            severity="medium",
+            title_family=f"{patient.call_name}反馈颈环有点勒紧（最低 {min_score}/7 分）· 请协助将后颈磁吸扣外调一格",
+            title_doctor=f"佩戴过紧人因反馈（{patient.patient_code} · 最低 {min_score}/7 分）",
+            detail_text=f"患者端 05 屏反馈部分区域偏紧，已同步引导家属查看 18 屏磁吸扣外调指引。",
+            status="PENDING",
+            workflow_stage="WAIT_NURSE",
+        )
+        db.add(alt)
+        tight_alert_code = alt.alert_code
+
+    db.commit()
+    return {
+        "submitted": True,
+        "next_screen": "03",
+        "calm_receipt": "已收到您的反馈，也已经同步告诉家人，马上帮您调到最舒服的松紧！" if tight_alert_code else "太好了，戴着舒服最重要，祝您今天胃口好！",
+        "family_adjust_notified": tight_alert_code is not None,
+    }
+
+
+@router.get("/{patient_id}/gentle-self-help")
+def get_gentle_self_help(
+    patient_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """21 喝水偏急温和自助与一键呼叫家人（零焦虑鼠尾草绿版）。"""
+    patient = _get_patient_or_404(db, patient_id)
+    return {
+        "patient_id": patient.id,
+        "headline": "喝得有点急，先停一下歇一歇",
+        "subtitle": "别紧张，跟着语音做下面三件小事就好",
+        "steps": [
+            {"step": 1, "title": "放下水杯，坐直身子微微低头"},
+            {"step": 2, "title": "轻轻咳两声，清一清嗓子"},
+            {"step": 3, "title": "休息两分钟，再用小勺喝浓米汤"},
+        ],
+        "primary_call_label": "一键呼叫女儿晓芸",
+        "safe_ack_label": "我已经好多了",
+    }
+
+
+@router.post("/{patient_id}/gentle-self-help/ack")
+def ack_gentle_self_help(
+    patient_id: int,
+    body: GentleSelfHelpAckRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """21 温和自助回执。"""
+    patient = _get_patient_or_404(db, patient_id)
+    if body.action == "feeling_better":
+        return {
+            "recorded": True,
+            "next_screen": "03",
+            "calm_receipt": f"{patient.call_name}歇好了就好，待会记得用小勺慢慢喝。",
+        }
+    return {
+        "recorded": True,
+        "next_screen": "03",
+        "calm_receipt": "正在为您联系女儿晓芸，请放心坐着休息。",
+    }
+
+
+@router.get("/{patient_id}/checkin")
+def get_daily_checkin(
+    patient_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """23 今日吃喝与餐后口腔清洁打卡本。"""
+    patient = _get_patient_or_404(db, patient_id)
+    c = _get_or_create_today_checkin(db, patient.id)
+    return {
+        "patient_id": patient.id,
+        "checkin_date": c.checkin_date,
+        "breakfast_done": c.breakfast_done,
+        "snack_done": c.snack_done,
+        "lunch_done": c.lunch_done,
+        "dinner_done": c.dinner_done,
+        "thickened_cups": c.thickened_cups,
+        "thickened_cups_goal": c.thickened_cups_goal,
+        "sit_upright_30m": c.sit_upright_30m,
+        "oral_hygiene_done": c.oral_hygiene_done,
+        "ctar_sets_completed": c.ctar_sets_completed,
+    }
+
+
+@router.put("/{patient_id}/checkin")
+def update_daily_checkin(
+    patient_id: int,
+    body: DailyCheckinUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """23 更新今日吃喝、增稠饮水杯数与防吸入性肺炎口腔清洁打卡。"""
+    _get_patient_or_404(db, patient_id)
+    c = _get_or_create_today_checkin(db, patient_id)
+    for field_name in (
+        "breakfast_done",
+        "snack_done",
+        "lunch_done",
+        "dinner_done",
+        "thickened_cups",
+        "sit_upright_30m",
+        "oral_hygiene_done",
+        "ctar_sets_completed",
+    ):
+        val = getattr(body, field_name)
+        if val is not None:
+            setattr(c, field_name, val)
+    c.updated_at = datetime.utcnow()
+    db.commit()
+    return {
+        "updated": True,
+        "checkin_date": c.checkin_date,
+        "thickened_cups": c.thickened_cups,
+        "sit_upright_30m": c.sit_upright_30m,
+        "oral_hygiene_done": c.oral_hygiene_done,
+        "all_meals_done": c.breakfast_done and c.snack_done and c.lunch_done and c.dinner_done,
+    }
+
+
+@router.post("/{patient_id}/eat10")
+def submit_patient_eat10(
+    patient_id: int,
+    body: Eat10SubmitRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """24 大字语音进食自评提交（闭环 4：对长辈隐藏临床焦虑总分，后台自动写入 08 与 29）。"""
+    patient = _get_patient_or_404(db, patient_id)
+    total, clinical_flag, label = score_eat10(body.item_scores)
+
+    scale = ClinicalScale(
+        patient_id=patient.id,
+        scale_type="EAT_10",
+        score_value=float(total),
+        grade_label=label,
+        recorded_by_role="patient",
+        payload_json=json.dumps({"item_scores": body.item_scores, "clinical_flag": clinical_flag}),
+    )
+    db.add(scale)
+    db.commit()
+
+    # 严格遵守认知保护铁律：不向长辈返回可能诱发焦虑的原始高危分值
+    return {
+        "submitted": True,
+        "next_screen": "03",
+        "calm_receipt": "已完成本周进食自评，结果已经稳妥发给女儿和李主任啦，您放心休息！",
+    }
+
+
+@router.post("/{patient_id}/voice/{message_id}/played")
+def mark_family_voice_played(
+    patient_id: int,
+    message_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """闭环 2 回执：长辈端 03 收听完家属粤语叮嘱后，实时回写 played_at 至家属端 15。"""
+    msg = (
+        db.query(CareMessage)
+        .filter(
+            CareMessage.id == message_id,
+            CareMessage.patient_id == patient_id,
+            CareMessage.channel == "family_voice",
+        )
+        .first()
+    )
+    if msg is None:
+        raise HTTPException(status_code=404, detail="未找到该条亲情语音")
+    msg.played_at = datetime.utcnow()
+    db.commit()
+    return {
+        "played": True,
+        "message_id": msg.id,
+        "played_at": msg.played_at.isoformat(),
+    }

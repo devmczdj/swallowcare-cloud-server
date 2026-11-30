@@ -1,0 +1,52 @@
+# 咽安护 SwallowCare · 腾讯云轻量应用服务器一键部署与备案手册
+
+## 1. 本地开发秒启（SQLite，零配置）
+
+```bash
+cd backend
+.venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+- 在线 OpenAPI 3.0 交互文档：`http://127.0.0.1:8000/docs`
+- 健康检查：`http://127.0.0.1:8000/health`
+- 运行全量端到端测试：`.venv/bin/pytest -v tests/test_api_e2e.py`
+
+---
+
+## 2. 腾讯云部署前必须提前启动的 3 件事（防卡脖子）
+
+1. **选购服务器**：腾讯云 **轻量应用服务器**（2 核 2G/4G，Ubuntu 22.04 / Docker 应用镜像，校园/轻量套餐一年约数百元，完全满足本科毕设与医院小样本实测）。
+2. **域名购买与 ICP 备案（建议 12 月初前提交）**：
+   - 微信小程序真机体验版/正式版**强制要求已备案的 HTTPS 域名**，不能直接填公网 IP。
+   - 域名备案通常耗时 **7–20 个工作日**，越早提交越好。
+3. **申请免费 SSL 证书**：在腾讯云 SSL 证书控制台申请免费 TrustAsia DV 证书（Nginx 版），下载 `.pem` 与 `.key` 放入 `backend/certs/` 并命名为 `fullchain.pem`、`privkey.pem`。
+
+---
+
+## 3. 服务器一键上线命令
+
+```bash
+# 1) 上传 backend 目录到腾讯云服务器 /opt/swallowcare/backend
+cd /opt/swallowcare/backend
+cp .env.example .env
+# 编辑 .env：填写强随机 JWT_SECRET_KEY、数据库密码以及导师提供的小程序 WECHAT_APP_ID / WECHAT_APP_SECRET
+
+# 2) 替换 nginx/swallowcare.conf 中的 api.yourdomain.com 为你的已备案域名
+# 3) 放入 SSL 证书到 ./certs/fullchain.pem 与 ./certs/privkey.pem
+
+# 4) 启动 MySQL 8 + FastAPI + Nginx HTTPS 全栈容器
+docker compose up -d --build
+
+# 5) 验证线上 HTTPS 健康检查
+curl https://api.yourdomain.com/health
+```
+
+---
+
+## 4. 微信公众平台后台配置（导师账号就绪后操作）
+
+1. 登录微信公众平台 → **开发管理 → 开发设置 → 服务器域名**：
+   - `request 合法域名` 添加：`https://api.yourdomain.com`
+2. 在前端 `miniprogram/utils/config.js` 中，将 `API_BASE_URL` 由本地 `http://127.0.0.1:8000` 切换为 `https://api.yourdomain.com`。
+3. 在 `miniprogram/project.config.json` 中，将 `"appid": "touristappid"` 替换为导师提供的正式 `AppID`。
+4. 微信开发者工具点击 **上传** → 微信公众平台设为 **体验版** → 生成体验版二维码，导师、同学与医院合作医生微信扫码即可在真机上全流程联调！

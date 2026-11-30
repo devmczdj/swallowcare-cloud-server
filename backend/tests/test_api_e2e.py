@@ -1,0 +1,888 @@
+"""End-to-end integration tests for SwallowCare FastAPI Security Middleware.
+Verifies:
+1. All 4 Cross-Terminal Real-Time Cloud Sync Loops (Prescription Push, Voice Push + Receipt, Choking Alert Lock, Comfort/EAT-10 Sync)
+2. Hardware Safety Redlines (>65 kPa PDT Over-Pressure Fuse, >=50 kΩ Electrode Detach Block)
+3. Elderly Zero-Anxiety Cognitive Isolation Redline (0 English clinical acronyms / 0 waveform leaks)
+4. Hospital PII Masking & Zero-PII Research Export Redline
+5. JWT + RBAC Strict Isolation (Patient/Family forbidden from Hospital/Admin endpoints)
+6. Zero Forbidden Bluetooth Pairing Strings across API payloads
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+
+# Use an isolated temporary SQLite DB for every test run
+_tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+_tmp_db.close()
+os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.name}"
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def _login(client: TestClient, demo_role: str) -> dict:
+    resp = client.post("/api/v1/auth/wx-login", json={"demo_role": demo_role, "accept_consent": True})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _headers(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_health_and_zero_bluetooth_baseline(client: TestClient):
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert data["architecture_version"] == "V1.0"
+    assert data["cloud_signal_analysis_deployed"] is False
+    assert data["workstation_is_primary_gateway"] is True
+    assert "PC Workstation" in data["architecture"]
+
+
+def test_rbac_strict_isolation(client: TestClient):
+    """未授权请求被拒；患者/家属令牌无法越权访问医护工作台或 Web 管理后台。"""
+    assert client.get("/api/v1/hospital/triage").status_code == 401
+
+    patient_auth = _login(client, "patient")
+    family_auth = _login(client, "family")
+    doctor_auth = _login(client, "doctor")
+    admin_auth = _login(client, "admin")
+
+    assert client.get("/api/v1/hospital/triage", headers=_headers(patient_auth["access_token"])).status_code == 403
+    assert client.get("/api/v1/hospital/triage", headers=_headers(family_auth["access_token"])).status_code == 403
+    assert client.get("/api/v1/admin/overview", headers=_headers(doctor_auth["access_token"])).status_code == 403
+    assert client.get("/api/v1/hospital/triage", headers=_headers(doctor_auth["access_token"])).status_code == 200
+    assert client.get("/api/v1/admin/overview", headers=_headers(admin_auth["access_token"])).status_code == 200
+
+
+def test_loop1_prescription_push_and_elderly_cognitive_isolation(client: TestClient):
+    """闭环 1：医师 31 签发 IDDSI 3 + CTAR 处方 -> 长辈 04 纯中文转译（零英文缩写）+ 家属 27 换算联动。"""
+    doc = _login(client, "doctor")
+    pat = _login(client, "patient")
+    fam = _login(client, "family")
+    pid = pat["user"]["default_patient_id"]
+
+    # Doctor issues upgraded IDDSI 3 prescription
+    issue_resp = client.post(
+        "/api/v1/hospital/prescriptions",
+        headers=_headers(doc["access_token"]),
+        json={
+            "patient_id": pid,
+            "iddsi_liquid_level": 3,
+            "iddsi_food_level": 4,
+            "bolus_limit_ml": 5,
+            "ctar_sets_per_day": 4,
+            "ctar_reps_per_set": 6,
+            "ctar_hold_sec": 6,
+            "voice_pack": "cantonese",
+            "followup_date": "2026-12-01 09:00",
+            "doctor_note": "升级至中稠防呛",
+        },
+    )
+    assert issue_resp.status_code == 200
+    rx_data = issue_resp.json()
+    assert rx_data["issued"] is True
+    assert rx_data["version_id"] >= 3
+
+    # Elderly 04 receives plain Chinese translation with ZERO English medical acronyms!
+    diet_resp = client.get(f"/api/v1/patient/{pid}/diet-guide", headers=_headers(pat["access_token"]))
+    assert diet_resp.status_code == 200
+    diet_json = json.dumps(diet_resp.json(), ensure_ascii=False)
+    assert "芝麻糊流质状" in diet_json
+    assert "一平勺增稠粉" in diet_json
+    for forbidden in ("IDDSI", "sEMG", "FOIS", "VFSS", "kPa", "波形", "示波"):
+        assert forbidden not in diet_json, f"Elderly screen leaked forbidden term: {forbidden}"
+
+    # Family 27 calculator automatically locks to IDDSI 3 (200mL -> 1 scoop; 100mL -> 0.5 scoop)
+    calc_resp = client.get(
+        f"/api/v1/family/{pid}/thickener-calculator?volume_ml=100&drink_type=温水",
+        headers=_headers(fam["access_token"]),
+    )
+    assert calc_resp.status_code == 200
+    assert calc_resp.json()["calculator"]["recommended_scoops"] == 0.5
+
+
+def test_loop2_family_voice_push_and_played_receipt(client: TestClient):
+    """闭环 2：家属 15 推粤语叮嘱 -> 长辈 03 首页收到并点击收听 -> 回执同步回 15。"""
+    fam = _login(client, "family")
+    pat = _login(client, "patient")
+    pid = pat["user"]["default_patient_id"]
+
+    push = client.post(
+        "/api/v1/family/voice-push",
+        headers=_headers(fam["access_token"]),
+        json={"patient_id": pid, "content_text": "老豆，今晚饮南瓜糊要慢慢食啊！", "audio_duration_sec": 7},
+    )
+    assert push.status_code == 200
+    msg_id = push.json()["message_id"]
+
+    home = client.get(f"/api/v1/patient/{pid}/home", headers=_headers(pat["access_token"])).json()
+    assert home["family_voice_card"]["message_id"] == msg_id
+    assert home["family_voice_card"]["is_played"] is False
+
+    played = client.post(f"/api/v1/patient/{pid}/voice/{msg_id}/played", headers=_headers(pat["access_token"]))
+    assert played.status_code == 200
+    assert played.json()["played"] is True
+
+    spoon_view = client.get(f"/api/v1/family/{pid}/voice-and-spoon", headers=_headers(fam["access_token"])).json()
+    matched = [m for m in spoon_view["voice_messages"] if m["id"] == msg_id][0]
+    assert "爸爸已收听" in matched["receipt_label"]
+
+
+def test_loop3_4g_ingest_choking_alert_lock_and_mdt_waveform_review(client: TestClient):
+    """闭环 3：4G 直传湿音高危 -> 自动建告警与 5s 示波 -> 多家属防重拨抢单锁 -> 医护双签复核。"""
+    fam1 = _login(client, "family")
+    fam2 = _login(client, "collab_family")
+    slp = _login(client, "slp")
+    pid = fam1["user"]["default_patient_id"]
+
+    # 4G Cat.1 direct telemetry ingest (no Bluetooth)
+    ingest = client.post(
+        "/api/v1/devices/telemetry/ingest",
+        json={
+            "device_sn": "NS-0108",
+            "battery_pct": 82,
+            "signal_rssi": -70,
+            "z_ref_kohm": 10.2,
+            "z_emg1_kohm": 11.1,
+            "z_emg2_kohm": 12.0,
+            "z_mic_kohm": 8.9,
+            "z_pdt_kohm": 10.5,
+            "pdt_pressure_kpa": 27.5,
+            "meal_slot": "dinner",
+            "latency_ms": 610.0,
+            "total_duration_s": 2.65,
+            "symmetry_pct": 55.0,
+            "wet_voice_hfr": 0.78,
+            "cough_detected": False,
+        },
+    )
+    assert ingest.status_code == 200
+    ingest_data = ingest.json()
+    assert ingest_data["ingested"] is True
+    assert len(ingest_data["triggered_alerts"]) >= 1
+    session_id = ingest_data["session_id"]
+
+    # Family 1 claims alert -> Family 2 sees anti-duplicate lock!
+    alerts = client.get(f"/api/v1/family/{pid}/alerts", headers=_headers(fam1["access_token"])).json()["alerts"]
+    latest_alert_id = alerts[0]["alert_id"]
+
+    claim1 = client.post(
+        f"/api/v1/family/alerts/{latest_alert_id}/action",
+        headers=_headers(fam1["access_token"]),
+        json={"action": "claim"},
+    )
+    assert claim1.status_code == 200
+    assert claim1.json()["locked_by_other"] is False
+
+    claim2 = client.post(
+        f"/api/v1/family/alerts/{latest_alert_id}/action",
+        headers=_headers(fam2["access_token"]),
+        json={"action": "claim"},
+    )
+    assert claim2.status_code == 200
+    assert claim2.json()["locked_by_other"] is True
+
+    # Family 1 confirms safety -> synced back to session 25 timeline
+    res = client.post(
+        f"/api/v1/family/alerts/{latest_alert_id}/action",
+        headers=_headers(fam1["access_token"]),
+        json={"action": "resolve", "resolution_note": "已视频确认爸爸喝浓汤平稳"},
+    )
+    assert res.status_code == 200
+    assert res.json()["resolved"] is True
+
+    # Clinician reviews 5s four-channel waveform clip
+    wf = client.get(f"/api/v1/hospital/sessions/{session_id}/waveforms", headers=_headers(slp["access_token"]))
+    assert wf.status_code == 200
+    wf_data = wf.json()
+    assert len(wf_data["clips"]) >= 1
+    assert len(wf_data["clips"][0]["channels"]["emg1_uv"]) == 250  # 5s @ 50Hz Canvas 2D payload
+    clip_id = wf_data["clips"][0]["clip_id"]
+
+    rev = client.post(
+        f"/api/v1/hospital/waveforms/{clip_id}/review",
+        headers=_headers(slp["access_token"]),
+        json={"decision": "confirmed_high_risk", "reviewer_note": "确认隐性误吸高危切片"},
+    )
+    assert rev.status_code == 200
+    assert rev.json()["review_status"] == "confirmed_high_risk"
+
+
+def test_loop4_comfort_over_tight_and_eat10_hidden_score(client: TestClient):
+    """闭环 4：长辈提交偏紧舒适度触发调松提示；提交 EAT-10 隐藏焦虑分值并同步至医护 29。"""
+    pat = _login(client, "patient")
+    doc = _login(client, "doctor")
+    pid = pat["user"]["default_patient_id"]
+
+    c_resp = client.post(
+        f"/api/v1/patient/{pid}/comfort-7pt",
+        headers=_headers(pat["access_token"]),
+        json={
+            "patient_id": pid,
+            "region_scores": {"前颈正中": 2, "耳后参考": 6, "下颌左": 5, "下颌右": 5, "颈侧左": 5, "颈侧右": 5, "后颈磁吸": 4},
+            "overall_feeling": "有点勒紧",
+        },
+    )
+    assert c_resp.status_code == 200
+    assert c_resp.json()["family_adjust_notified"] is True
+
+    eat_resp = client.post(
+        f"/api/v1/patient/{pid}/eat10",
+        headers=_headers(pat["access_token"]),
+        json={"patient_id": pid, "item_scores": [2, 1, 2, 1, 1, 0, 1, 1, 0, 1]},  # sum = 10 (>=3)
+    )
+    assert eat_resp.status_code == 200
+    eat_body = json.dumps(eat_resp.json(), ensure_ascii=False)
+    assert "10" not in eat_body  # Elderly side must NOT expose raw anxiety score!
+    assert "EAT-10" not in eat_body
+
+    profile = client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=_headers(doc["access_token"])).json()
+    assert any(item["score"] == 10.0 for item in profile["five_scales"]["EAT_10"])
+
+
+def test_hardware_safety_redlines_65kpa_and_50kohm(client: TestClient):
+    """硬件安全红线：>65 kPa 痛觉熔断阻断；≥50 kΩ 电极脱落阻断；复位重检放行。"""
+    fam = _login(client, "family")
+    h = _headers(fam["access_token"])
+
+    # Simulate electrode detached (>=50 kOhm)
+    det = client.post("/api/v1/devices/NS-0108/simulate-state", headers=h, json={"action": "simulate_detach"}).json()
+    assert det["self_check"]["can_start_monitoring"] is False
+    assert det["self_check"]["overall_status"] == "ELECTRODE_DETACHED_BLOCKED"
+
+    # Simulate over-pressure (>65 kPa)
+    op = client.post("/api/v1/devices/NS-0108/simulate-state", headers=h, json={"action": "simulate_overpressure"}).json()
+    assert op["self_check"]["can_start_monitoring"] is False
+    assert op["self_check"]["overall_status"] == "OVER_PRESSURE_FUSE"
+
+    # Reset back to normal
+    ok = client.post("/api/v1/devices/NS-0108/simulate-state", headers=h, json={"action": "recheck_normal"}).json()
+    assert ok["self_check"]["can_start_monitoring"] is True
+    assert ok["self_check"]["overall_status"] == "ALL_CLEAR"
+
+
+def test_hospital_pii_desensitization_and_research_export(client: TestClient):
+    """医护端严禁泄露张建国明文全名，科研脱敏导出 0 PII 且支持 CSV/JSON。"""
+    doc = _login(client, "doctor")
+    h = _headers(doc["access_token"])
+
+    triage_text = json.dumps(client.get("/api/v1/hospital/triage", headers=h).json(), ensure_ascii=False)
+    assert "张*国" in triage_text
+    assert "张建国" not in triage_text
+
+    export_json = client.get("/api/v1/hospital/research/export?fmt=json", headers=h)
+    assert export_json.status_code == 200
+    export_text = json.dumps(export_json.json(), ensure_ascii=False)
+    assert "张建国" not in export_text
+    assert "张*国" not in export_text
+    assert export_json.json()["pii_scrubbed"] is True
+
+    export_csv = client.get("/api/v1/hospital/research/export?fmt=csv", headers=h)
+    assert export_csv.status_code == 200
+    assert "patient_uuid" in export_csv.text
+    assert "张建国" not in export_csv.text
+
+
+def test_stm32_hw_clock_wraparound_and_int32_adc_alignment():
+    """硬件协议核心校验：STM32 32-bit 微秒计数器跨越 0xFFFFFFFF 溢出回绕展开 + int32 ADC 换算。"""
+    from app.hw_alignment import STM32_U32_MOD, adc_int32_to_uv, unwrap_stm32_u32_us
+
+    # 模拟跨越 71.58 分钟溢出回绕（0xFFFFFFFF -> 0x00000000）
+    raw_ticks = [0xFFFFF000, 0xFFFFFF00, 0x00000200, 0x00001000]
+    unwrapped, wraps = unwrap_stm32_u32_us(raw_ticks)
+    assert wraps == 1
+    assert unwrapped[0] == 0xFFFFF000
+    assert unwrapped[2] == STM32_U32_MOD + 0x00000200
+    assert unwrapped[2] - unwrapped[1] == 0x300  # 精确保持 768 us 差分，零时钟跳变
+
+    # int32 原始 ADC 计数值 -> uV 线性标定
+    uv = adc_int32_to_uv([0, 4474, -4474], uv_per_lsb=0.02235)
+    assert uv[0] == 0.0
+    assert abs(uv[1] - 100.0) < 0.1
+    assert abs(uv[2] + 100.0) < 0.1
+
+
+def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient):
+    """端到端校验：连续流注册（1kHz 2ch 舌骨上/舌骨下 int32 ADC）-> 上位机 Marker 跨溢出批录 -> 自动单次吞咽切片。"""
+    doc = _login(client, "doctor")
+    h = _headers(doc["access_token"])
+
+    # 1. 注册一条起始于 STM32 32-bit 计数器接近溢出处的连续流
+    reg = client.post(
+        "/api/v1/streams/register",
+        json={
+            "device_sn": "NS-0108",
+            "meal_slot": "bedside_test",
+            "meal_label": "实验员上位机连续流 · Marker 标记法测试",
+            "source_mode": "host_stream",
+            "hw_ts_start_raw_u32": 0xFFFF0000,
+            "semg_fs_hz": 1000,
+            "semg_channels": 2,
+            "semg_ch1_site": "suprahyoid",
+            "semg_ch2_site": "infrahyoid",
+            "semg_format": "int32_adc",
+            "semg_uv_per_lsb": 0.02235,
+            "segmentation_mode": "host_marker",
+        },
+    )
+    assert reg.status_code == 200, reg.text
+    reg_data = reg.json()
+    stream_code = reg_data["stream_code"]
+    session_id = reg_data["session_id"]
+    assert reg_data["clock_source"] == "stm32_hw_u32_us"
+    assert reg_data["semg_spec"]["sample_rate_hz"] == 1000
+    assert reg_data["semg_spec"]["format"] == "int32_adc"
+
+    # 2. 写入 2 个上位机 Marker（其中 Marker #2 跨越 32-bit 回绕，并附带原始 int32 EMG + PVDF + Audio 帧）
+    mk_resp = client.post(
+        f"/api/v1/streams/{stream_code}/markers",
+        json={
+            "auto_slice_clips": True,
+            "markers": [
+                {
+                    "raw_hw_ts_u32": 0xFFFF8000,
+                    "rest_return_raw_u32": 0x002E0000,  # 跨 32-bit 溢出恢复至静息态！
+                    "bolus_type": "water_5ml",
+                    "note": "第 1 次 5mL 温水吞咽，等待恢复静息",
+                    "ai_category": "normal",
+                },
+                {
+                    "raw_hw_ts_u32": 0x00800000,
+                    "rest_return_raw_u32": 0x00C80000,
+                    "bolus_type": "iddsi2_5ml",
+                    "note": "第 2 次 IDDSI 2 浓米汤吞咽（附带原始 int32 ADC 帧）",
+                    "ai_category": "normal",
+                    "emg_frames": [
+                        {"hw_ts_u32": 0x00780000, "ch1_adc_int32": 1200, "ch2_adc_int32": 950},
+                        {"hw_ts_u32": 0x00850000, "ch1_adc_int32": 6200, "ch2_adc_int32": 5100},
+                        {"hw_ts_u32": 0x00C00000, "ch1_adc_int32": 800, "ch2_adc_int32": 720},
+                    ],
+                    "pvdf_points": [
+                        {"hw_ts_u32": 0x00780000, "pressure_kpa": 24.0},
+                        {"hw_ts_u32": 0x00880000, "pressure_kpa": 36.8},
+                        {"hw_ts_u32": 0x00C00000, "pressure_kpa": 24.5},
+                    ],
+                    "audio_points": [
+                        {"hw_ts_u32": 0x00780000, "audio_db": 31.0},
+                        {"hw_ts_u32": 0x00890000, "audio_db": 58.2},
+                        {"hw_ts_u32": 0x00C00000, "audio_db": 32.0},
+                    ],
+                },
+            ],
+        },
+    )
+    assert mk_resp.status_code == 200, mk_resp.text
+    mk_data = mk_resp.json()
+    assert mk_data["u32_wrap_count"] == 1
+    assert mk_data["ingested_markers"] == 2
+    assert mk_data["generated_clips"] == 2
+    assert mk_data["hw_ts_end_us"] > mk_data["hw_ts_start_us"]
+
+    # 3. 查询流详情 & 验证医护示波接口回传 STM32 硬件时钟域与 CH1 舌骨上 / CH2 舌骨下标签
+    st = client.get(f"/api/v1/streams/{stream_code}").json()
+    assert st["u32_wrap_count"] == 1
+    assert len(st["markers"]) == 2
+
+    wf = client.get(f"/api/v1/hospital/sessions/{session_id}/waveforms", headers=h).json()
+    assert wf["clock_domain"] == "stm32_hw_u32_us"
+    assert "舌骨上肌群" in wf["channel_specs"][0]["label"]
+    assert "舌骨下肌群" in wf["channel_specs"][1]["label"]
+    assert len(wf["clips"]) == 2
+    assert wf["clips"][1]["raw_emg_format"] == "int32_adc"
+    assert wf["clips"][1]["peak_pressure_kpa"] > 30.0
+    assert "emg1_adc_int32" in wf["clips"][1]["channels"]
+
+
+def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient):
+    """工程加固 1/2/3：幂等去重键（流/Marker/4G遥测）+ 离线同步状态机 & 异常断电标 + 模拟数据水印与过滤。"""
+    doc = _login(client, "doctor")
+    adm = _login(client, "admin")
+    h_doc = _headers(doc["access_token"])
+    h_adm = _headers(adm["access_token"])
+
+    # 1. 连续流注册幂等去重 + 离线未同步 + 异常断电标 + 模拟水印
+    idem_stream = "NS-0108:OFFLINE-TEST:5000000"
+    reg_payload = {
+        "device_sn": "NS-0108",
+        "idempotency_key": idem_stream,
+        "meal_slot": "bedside_test",
+        "meal_label": "弱网断电补传测试会话",
+        "source_mode": "sd_offline_import",
+        "data_origin": "simulated",
+        "is_simulated": True,
+        "sync_status": "unsynced",
+        "is_offline_capture": True,
+        "abnormal_shutdown": True,
+        "hw_ts_start_raw_u32": 5_000_000,
+    }
+    r1 = client.post("/api/v1/streams/register", json=reg_payload)
+    assert r1.status_code == 200, r1.text
+    d1 = r1.json()
+    assert d1["deduplicated"] is False
+    assert d1["sync_status"] == "unsynced"
+    assert d1["is_offline_capture"] is True
+    assert d1["abnormal_shutdown"] is True
+    assert d1["is_simulated"] is True
+    assert d1["watermark_label"] == "[模拟数据 · 仅供联调演示]"
+
+    # 重复重试注册 -> 必须命中幂等去重，返回同一 stream_code/session_id，不重复落库
+    r2 = client.post("/api/v1/streams/register", json=reg_payload)
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["deduplicated"] is True
+    assert d2["stream_code"] == d1["stream_code"]
+    assert d2["session_id"] == d1["session_id"]
+
+    stream_code = d1["stream_code"]
+    session_id = d1["session_id"]
+
+    # 2. Marker 批量上报重试幂等去重
+    mk_payload = {
+        "auto_slice_clips": True,
+        "markers": [
+            {"raw_hw_ts_u32": 6_500_000, "rest_return_raw_u32": 10_000_000, "bolus_type": "water_5ml", "note": "离线吞咽 #1"},
+            {"raw_hw_ts_u32": 15_000_000, "rest_return_raw_u32": 19_000_000, "bolus_type": "water_5ml", "note": "离线吞咽 #2"},
+        ],
+    }
+    m1 = client.post(f"/api/v1/streams/{stream_code}/markers", json=mk_payload).json()
+    assert m1["ingested_markers"] == 2
+    assert m1["deduplicated_markers"] == 0
+    assert m1["generated_clips"] == 2
+
+    # 模拟断网重传相同 Marker 批次 -> 0 新增、2 去重、0 重复切片
+    m2 = client.post(f"/api/v1/streams/{stream_code}/markers", json=mk_payload).json()
+    assert m2["ingested_markers"] == 0
+    assert m2["deduplicated_markers"] == 2
+    assert m2["generated_clips"] == 0
+    assert all(item["deduplicated"] is True for item in m2["markers"])
+
+    # 3. 离线同步状态流转：unsynced -> syncing -> synced（递增 recompute_version，保留 abnormal_shutdown）
+    s_ing = client.post(
+        f"/api/v1/streams/{stream_code}/sync-status",
+        json={"sync_status": "syncing", "note": "恢复 4G 信号开始断点续传"},
+    ).json()
+    assert s_ing["sync_status"] == "syncing"
+    assert s_ing["recompute_version"] == 1
+
+    s_done = client.post(
+        f"/api/v1/streams/{stream_code}/sync-status",
+        json={"sync_status": "synced", "note": "续传完毕，保留异常断电标识提醒复核"},
+    ).json()
+    assert s_done["sync_status"] == "synced"
+    assert s_done["abnormal_shutdown"] is True
+    assert s_done["recompute_version"] == 2
+
+    # 4. 4G 遥测上报接口同样支持幂等去重
+    tel_payload = {
+        "device_sn": "NS-0108",
+        "idempotency_key": "NS-0108:TEL-IDEM-001:8888",
+        "data_origin": "real_device",
+        "is_simulated": False,
+        "battery_pct": 88,
+        "z_ref_kohm": 9.5,
+        "z_emg1_kohm": 11.0,
+        "z_emg2_kohm": 11.2,
+        "z_mic_kohm": 8.4,
+        "z_pdt_kohm": 10.1,
+        "pdt_pressure_kpa": 25.0,
+        "meal_slot": "snack",
+        "latency_ms": 340.0,
+        "total_duration_s": 1.45,
+        "symmetry_pct": 85.0,
+        "wet_voice_hfr": 0.15,
+        "cough_detected": False,
+    }
+    t1 = client.post("/api/v1/devices/telemetry/ingest", json=tel_payload).json()
+    assert t1["deduplicated"] is False
+    assert t1["is_simulated"] is False
+    t2 = client.post("/api/v1/devices/telemetry/ingest", json=tel_payload).json()
+    assert t2["deduplicated"] is True
+    assert t2["session_id"] == t1["session_id"]
+    assert t2["triggered_alerts"] == []
+
+    # 5. 医护波形、科研导出（支持过滤模拟数据）与管理后台全链路透出同步态/断电标/模拟水印
+    wf = client.get(f"/api/v1/hospital/sessions/{session_id}/waveforms", headers=h_doc).json()
+    assert wf["sync_status"] == "synced"
+    assert wf["abnormal_shutdown"] is True
+    assert wf["is_simulated"] is True
+    assert wf["watermark_label"] == "[模拟数据 · 仅供联调演示]"
+    assert wf["clips"][0]["is_simulated"] is True
+
+    exp_all = client.get("/api/v1/hospital/research/export?fmt=json&exclude_simulated=false", headers=h_doc).json()
+    exp_real = client.get("/api/v1/hospital/research/export?fmt=json&exclude_simulated=true", headers=h_doc).json()
+    assert exp_all["record_count"] > exp_real["record_count"]
+    assert all(r["is_simulated"] is False for r in exp_real["records"])
+
+    ov = client.get("/api/v1/admin/overview", headers=h_adm).json()
+    assert ov["simulated_sessions"] >= 5
+    assert ov["abnormal_shutdown_sessions"] >= 1
+
+
+def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient):
+    """工程加固 4：可插拔算法标准 JSON 契约 + 防报警疲劳规则（单次不推强提醒）+ 算法研究生外部模型热插拔。"""
+    doc = _login(client, "doctor")
+    h_doc = _headers(doc["access_token"])
+
+    # 1. 拉取算法契约（验证静态路由不被 /{stream_code} 拦截，且 HFR 双级阈值统一为 0.35 / 0.70）
+    contract = client.get("/api/v1/streams/algorithm/contract")
+    assert contract.status_code == 200, contract.text
+    c_data = contract.json()
+    assert c_data["unified_thresholds"]["hfr_warn"] == 0.35
+    assert c_data["unified_thresholds"]["hfr_high_risk"] == 0.70
+    assert c_data["unified_thresholds"]["consecutive_suspect_alert_count"] == 2
+    assert any(p["name"] == "baseline_rule_v1" for p in c_data["registered_plugins"])
+    assert "properties" in c_data["input_schema"]
+    assert "properties" in c_data["output_schema"]
+
+    # 2. 注册开源数据集开发验证流（自动打上 [开源数据集 · 仅作开发验证] 水印），录入 1 正常 + 1 单次延迟 Marker
+    reg = client.post(
+        "/api/v1/streams/register",
+        json={
+            "device_sn": "NS-0108",
+            "idempotency_key": "NS-0108:OPEN-DS-VERIFY:1000",
+            "meal_slot": "bedside_test",
+            "meal_label": "开源数据集算法验证流",
+            "source_mode": "host_stream",
+            "data_origin": "open_dataset",
+            "is_simulated": False,
+            "hw_ts_start_raw_u32": 1_000,
+        },
+    ).json()
+    stream_code = reg["stream_code"]
+    session_id = reg["session_id"]
+    assert reg["watermark_label"] == "[开源数据集 · 仅作开发验证]"
+
+    client.post(
+        f"/api/v1/streams/{stream_code}/markers",
+        json={
+            "auto_slice_clips": True,
+            "markers": [
+                {"raw_hw_ts_u32": 2_000_000, "rest_return_raw_u32": 5_000_000, "bolus_type": "water_5ml", "note": "平稳吞咽"},
+                {"raw_hw_ts_u32": 9_000_000, "rest_return_raw_u32": 13_000_000, "bolus_type": "water_5ml", "note": "轻度启动延迟"},
+            ],
+        },
+    )
+
+    # 3. 运行内置规则插件 baseline_rule_v1 -> 单次延迟非高危，触发防报警疲劳抑制（不建强告警工单）
+    an1 = client.post(
+        f"/api/v1/streams/{stream_code}/analyze",
+        json={"plugin_name": "baseline_rule_v1", "create_alerts": True},
+    )
+    assert an1.status_code == 200, an1.text
+    a1_data = an1.json()
+    assert a1_data["plugin_name"] == "baseline_rule_v1"
+    assert a1_data["recompute_version"] == 2
+    assert a1_data["alert_created"] is False
+    assert a1_data["alert_suppressed_anti_fatigue"] is True
+    assert a1_data["output"]["session_summary"]["suspected_count"] == 1
+    assert a1_data["output"]["session_summary"]["max_consecutive_suspected"] == 1
+
+    # 4. 零改动热插拔算法研究生外部模型（ml_tcn_grad_v2）回写连续 2 次疑似 + 高危湿音 -> 递增版本并放行告警
+    an2 = client.post(
+        f"/api/v1/streams/{stream_code}/analyze",
+        json={
+            "create_alerts": True,
+            "external_result": {
+                "plugin_name": "ml_tcn_grad_v2",
+                "plugin_version": "2.1.0",
+                "is_exploratory": True,
+                "events": [
+                    {
+                        "event_seq": 1,
+                        "marker_seq": 1,
+                        "start_hw_ts_us": 1_000_000,
+                        "end_hw_ts_us": 5_000_000,
+                        "label": "delay",
+                        "confidence": 0.91,
+                        "emd_ms": 460.0,
+                        "ptt_s": 2.05,
+                        "symmetry_pct": 68.0,
+                        "wet_voice_hfr": 0.42,
+                        "peak_pressure_kpa": 33.0,
+                        "summary": "TCN v2 检出第 1 次疑似咽期启动延迟。",
+                    },
+                    {
+                        "event_seq": 2,
+                        "marker_seq": 2,
+                        "start_hw_ts_us": 8_000_000,
+                        "end_hw_ts_us": 13_000_000,
+                        "label": "wet_cough",
+                        "confidence": 0.94,
+                        "emd_ms": 580.0,
+                        "ptt_s": 2.48,
+                        "symmetry_pct": 59.0,
+                        "wet_voice_hfr": 0.76,
+                        "peak_pressure_kpa": 38.5,
+                        "summary": "TCN v2 检出连续第 2 次疑似吞咽后湿音（HFR=0.76），建议结合 VFSS/FEES 复核。",
+                    },
+                ],
+                "session_summary": {
+                    "total_swallows": 2,
+                    "valid_count": 0,
+                    "suspected_count": 2,
+                    "max_consecutive_suspected": 2,
+                    "smooth_rate_pct": 0.0,
+                    "exploratory_score_0_100": 32,
+                    "swallow_grade": "IV",
+                    "avg_emd_ms": 520.0,
+                    "avg_ptt_s": 2.27,
+                    "avg_symmetry_pct": 63.5,
+                    "max_wet_voice_hfr": 0.76,
+                    "silent_aspiration_flag": True,
+                },
+            },
+        },
+    )
+    assert an2.status_code == 200, an2.text
+    a2_data = an2.json()
+    assert a2_data["plugin_name"] == "ml_tcn_grad_v2"
+    assert a2_data["recompute_version"] == 3
+    assert a2_data["alert_created"] is True
+    assert a2_data["alert_code"] is not None
+    assert a2_data["watermark_label"] == "[开源数据集 · 仅作开发验证]"
+
+    wf = client.get(f"/api/v1/hospital/sessions/{session_id}/waveforms", headers=h_doc).json()
+    assert wf["algorithm_plugin"] == "ml_tcn_grad_v2"
+    assert wf["recompute_version"] == 3
+    assert wf["watermark_label"] == "[开源数据集 · 仅作开发验证]"
+    assert wf["clips"][1]["plugin_name"] == "ml_tcn_grad_v2"
+    assert wf["clips"][1]["ai_category"] == "wet_cough"
+
+
+def test_v1_workstation_gateway_raw_integrity_and_audit(client: TestClient, tmp_path):
+    """V1.0 官方架构端到端校验：PC上位机任务队列上传原始文件(SHA-256核验) + 上位机分析结果入库(云端零算法) + 下载与审计。"""
+    import base64
+    import hashlib
+    import sys
+    from pathlib import Path
+
+    backend_root = str(Path(__file__).resolve().parents[1])
+    if backend_root not in sys.path:
+        sys.path.insert(0, backend_root)
+    from sdk.cloud_uploader import WorkstationCloudUploader
+
+    adm = _login(client, "admin")
+    h_adm = _headers(adm["access_token"])
+
+    # 1. 拉取 V1.0 网关契约，确认云端不部署正式分析算法
+    contract = client.get("/api/v1/workstation/contract")
+    assert contract.status_code == 200
+    assert contract.json()["cloud_signal_analysis_deployed"] is False
+    assert contract.json()["channel_schema"] == ["SEMG-1", "SEMG-2", "Sound", "Vib."]
+
+    # 2. 缺失网关凭证应被 401 拒绝
+    raw_bytes = b"hw_ts_us,semg1_int32,semg2_int32,sound_db,vib_v\n1000000,1500,1200,32.5,0.28\n2000000,6800,5200,58.1,0.91\n"
+    raw_b64 = base64.b64encode(raw_bytes).decode("ascii")
+    unauth = client.post(
+        "/api/v1/workstation/raw-files/upload",
+        json={
+            "device_sn": "NS-0108",
+            "idempotency_key": "RAW:UNAUTH:001",
+            "file_name": "test.csv",
+            "file_format": "csv",
+            "content_base64": raw_b64,
+            "expected_sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        },
+    )
+    assert unauth.status_code == 401
+
+    # 3. 篡改 SHA-256 校验值 -> 云端强制 422 拒收并记入审计日志
+    bad_hash = client.post(
+        "/api/v1/workstation/raw-files/upload",
+        headers={"X-Workstation-Key": "swallowcare-pc-workstation-v1-key"},
+        json={
+            "device_sn": "NS-0108",
+            "idempotency_key": "RAW:CORRUPTED:001",
+            "file_name": "corrupted.csv",
+            "file_format": "csv",
+            "content_base64": raw_b64,
+            "expected_sha256": "0" * 64,
+        },
+    )
+    assert bad_hash.status_code == 422
+
+    # 4. 使用真实 PC 上位机 WorkstationCloudUploader 跑通“本地汇总 5 次吞咽(0.92s / 6.34s) -> 持久化队列 -> 断点续传上传云端”
+    def _testclient_transport(method: str, url: str, headers: dict, body: dict):
+        path = url.replace("http://testserver", "")
+        r = client.request(method, path, headers=headers, json=body)
+        return r.status_code, r.json()
+
+    uploader = WorkstationCloudUploader(
+        cloud_base_url="http://testserver",
+        workstation_id="PC-WS-LAB-01",
+        api_key="swallowcare-pc-workstation-v1-key",
+        queue_path=tmp_path / "upload_queue.json",
+        transport=_testclient_transport,
+    )
+    # 构造与老师宣传图一致的 5 次吞咽事件（平均时长 0.92s，事件间隔 6.34s）
+    events = [
+        {"event_seq": i + 1, "start_hw_ts_us": 1_000_000 + i * 6_340_000, "end_hw_ts_us": 1_920_000 + i * 6_340_000, "duration_s": 0.92, "label": "normal", "confidence": 0.94, "summary": f"第{i+1}次平稳吞咽"}
+        for i in range(5)
+    ]
+    uploader.enqueue_session_upload(
+        device_sn="NS-0108",
+        raw_bytes=raw_bytes,
+        file_name="NS-0108_20261122_usb_trial.csv",
+        file_format="csv",
+        upload_source="usb_realtime",
+        task_title="V1.0 上位机实时采集分析任务（5次吞咽）",
+        algo_version="ws_dsp_v1.0.0",
+        events=events,
+        hw_ts_start_us=1_000_000,
+        hw_ts_end_us=30_000_000,
+        is_simulated=False,
+        data_origin="real_device",
+    )
+    res_flush = uploader.flush_queue()
+    assert res_flush["synced_now"] == 1
+    assert res_flush["failed_now"] == 0
+    task_out = res_flush["tasks"][0]
+    assert task_out["status"] == "synced"
+    raw_file_code = task_out["raw_file_code"]
+    session_id = task_out["session_id"]
+    assert raw_file_code.startswith("RAW-")
+
+    # 5. 受控下载原始文件 -> 字节级完全一致 + 审计留痕
+    dl = client.get(f"/api/v1/workstation/raw-files/{raw_file_code}/download", headers=h_adm)
+    assert dl.status_code == 200
+    assert dl.content == raw_bytes
+    assert dl.headers["x-content-sha256"] == hashlib.sha256(raw_bytes).hexdigest()
+
+    # 6. 验证云端审计日志完整记录了拒收、上传、结果入库与下载
+    audits = client.get("/api/v1/admin/audit-logs", headers=h_adm).json()["logs"]
+    actions_statuses = {(a["action"], a["status"]) for a in audits}
+    assert ("raw_file_upload", "rejected") in actions_statuses
+    assert ("raw_file_upload", "success") in actions_statuses
+    assert ("result_ingest", "success") in actions_statuses
+    assert ("raw_file_download", "success") in actions_statuses
+
+    # 7. 小程序只读应用端 (/api/v1/portal/*) 精确读出 PC 上位机上传的 5 次 / 0.92s / 6.34s 报告与原始文件索引
+    doc = _login(client, "doctor")
+    h_doc = _headers(doc["access_token"])
+    report = client.get(f"/api/v1/portal/records/{session_id}/report", headers=h_doc).json()
+    assert report["analysis_source"]["executed_on"] == "PC_WORKSTATION"
+    assert report["analysis_source"]["cloud_signal_analysis_deployed"] is False
+    assert report["v1_core_metrics"]["swallow_event_count"] == 5
+    assert report["v1_core_metrics"]["avg_duration_s"] == 0.92
+    assert report["v1_core_metrics"]["avg_interval_s"] == 6.34
+    assert report["raw_file"]["file_code"] == raw_file_code
+    assert report["raw_file"]["integrity_verified"] is True
+    assert [c["label"].split(" ")[0] for c in report["channel_specs"]] == ["SEMG-1", "SEMG-2", "Sound", "Vib."]
+
+
+def test_v1_miniprogram_portal_and_organization_management(client: TestClient):
+    """V1.0 云端用户与组织管理 + 微信小程序 4 大模块（首页/设备/记录/趋势）全链路验证。"""
+    adm = _login(client, "admin")
+    doc = _login(client, "doctor")
+    h_adm = _headers(adm["access_token"])
+    h_doc = _headers(doc["access_token"])
+
+    # 1. 组织管理：查询预置组织 + 新建组织
+    orgs_before = client.get("/api/v1/admin/organizations", headers=h_adm).json()
+    assert orgs_before["total"] >= 2
+    assert any(o["org_code"] == "ORG-SCUT-LAB" for o in orgs_before["organizations"])
+
+    created = client.post(
+        "/api/v1/admin/organizations",
+        headers=h_adm,
+        json={"org_code": "ORG-GZH-ENT", "org_name": "广州三甲医院康复耳鼻喉协作组", "org_type": "hospital_dept", "contact_name": "王主任"},
+    )
+    assert created.status_code == 200
+    assert created.json()["created"] is True
+
+    # 2. 原始数据台账与管理总览
+    raw_list = client.get("/api/v1/admin/raw-files", headers=h_adm).json()
+    assert raw_list["total"] >= 1
+    ov = client.get("/api/v1/admin/overview", headers=h_adm).json()
+    assert ov["cloud_signal_analysis_deployed"] is False
+    assert ov["total_organizations"] >= 3
+    assert ov["verified_raw_files"] >= 1
+
+    # 3. 微信小程序 V1.0 四大只读入口：首页 / 设备 / 监测记录 / 历史趋势
+    p_ov = client.get("/api/v1/portal/overview", headers=h_doc).json()
+    assert p_ov["cloud_signal_analysis_deployed"] is False
+    assert p_ov["device_summary"]["connection_mode"] == "usb_sd_gateway"
+    assert "Vib." in p_ov["device_summary"]["sensor_channels"]
+
+    p_dev = client.get("/api/v1/portal/devices", headers=h_doc).json()
+    assert p_dev["total"] >= 4
+
+    p_rec = client.get("/api/v1/portal/records", headers=h_doc).json()
+    assert p_rec["total"] >= 5
+
+    p_tr = client.get("/api/v1/portal/trends?days=14", headers=h_doc).json()
+    assert p_tr["point_count"] >= 5
+
+
+def test_cloud_hub_summary_and_static_web_mounts(client: TestClient):
+    """云端平台联调校验：GET /api/v1/cloud-hub/summary 只读汇总接口（零云端算法 + 4科室基准闭合）、/web/ 云端管理台静态挂载及只读探测接口。"""
+    # 1. 验证云端数据管理平台只读汇总接口
+    summary_resp = client.get("/api/v1/cloud-hub/summary")
+    assert summary_resp.status_code == 200, summary_resp.text
+    payload = summary_resp.json()
+    assert payload["status"] == "ok"
+    assert payload["architecture_version"] == "V1.0"
+    assert payload["cloud_signal_analysis_deployed"] is False
+    assert payload["storage_policy"] == "STORE_AND_VERIFY_ONLY_ZERO_CLOUD_DSP"
+
+    # 数据库真实记录计数校验
+    live_counts = payload["db_live_counts"]
+    assert live_counts["sessions_total"] >= 5
+    assert live_counts["raw_files_total"] >= 1
+    assert live_counts["audit_logs_total"] >= 1
+    assert live_counts["real_workstation_sessions"] >= 1
+
+    # V1.0 四科室基准台账与张建国标杆记录 100% 闭合校验
+    assert len(payload["departments"]) == 4
+    assert [d["name"] for d in payload["departments"]] == [
+        "华南理工康复实验室",
+        "中山三院康复医学科",
+        "广医二院神经内科",
+        "省人民医院老年医学科",
+    ]
+    assert payload["summary"]["department_count"] == 4
+    assert payload["summary"]["device_total"] == 18
+    assert payload["summary"]["baseline_report_count"] == 284
+    assert payload["summary"]["baseline_raw_storage_gb"] == 12.4
+    assert payload["summary"]["total_report_count"] >= 285
+    assert payload["benchmark_record"]["reportId"] == "RPT-20261122-0108"
+    assert payload["benchmark_record"]["rawId"] == "RAW-20261122-8F1A"
+    assert payload["benchmark_record"]["deviceId"] == "NS-0108"
+    assert payload["benchmark_record"]["checksumTail"] == "c409"
+    assert len(payload["benchmark_record"]["checksum"]) == 64
+    assert len(payload["recent_reports"]) >= 2
+    assert len(payload["operation_logs"]) >= 1
+
+    # 2. 验证 /web/ 云端数据管理平台静态页面及静态资源可访问性
+    web_resp = client.get("/web/")
+    assert web_resp.status_code == 200
+    assert "text/html" in web_resp.headers.get("content-type", "")
+    assert "咽安护数据中心" in web_resp.text
+
+    web_css = client.get("/web/styles.css")
+    assert web_css.status_code == 200
+    assert "#2e535e" in web_css.text.lower()
+
+    web_js = client.get("/web/app.js")
+    assert web_js.status_code == 200
+    assert "/api/v1/cloud-hub/summary" in web_js.text
+
+    # 3. 验证小程序只读探测接口可访问性
+    mp_probe = client.get("/api/v1/portal/reports/latest")
+    assert mp_probe.status_code == 200
+    assert mp_probe.json()["cloud_signal_analysis_deployed"] is False
+    assert mp_probe.json()["checksum_tail"] == "c409"

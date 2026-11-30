@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<style>
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 2400px;
+  height: 1480px;
+  overflow: hidden;
+  background: #F4F7FA;
+  color: #0F172A;
+  font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.mono {
+  font-family: "SF Mono", "Menlo", "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+.poster {
+  width: 2400px;
+  height: 1480px;
+  padding: 30px 40px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  position: relative;
+  background:
+    radial-gradient(circle at 92% 4%, rgba(15, 118, 110, 0.06), transparent 28%),
+    radial-gradient(circle at 6% 96%, rgba(7, 89, 133, 0.05), transparent 26%),
+    #F4F7FA;
+}
+.header {
+  background: #FFFFFF;
+  border: 1.5px solid #DCE4EC;
+  border-top: 6px solid #0F766E;
+  border-radius: 18px;
+  padding: 18px 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+  flex-shrink: 0;
+}
+.header-left { display: flex; flex-direction: column; gap: 5px; }
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0F766E;
+  letter-spacing: 0.4px;
+}
+.title {
+  font-size: 31px;
+  font-weight: 800;
+  color: #0F172A;
+  letter-spacing: -0.3px;
+}
+.subtitle { font-size: 15.5px; color: #475569; }
+.header-badges { display: flex; gap: 10px; align-items: center; flex-shrink: 0; }
+.hbadge {
+  padding: 8px 13px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 700;
+  border: 1.5px solid transparent;
+  white-space: nowrap;
+}
+.hb-teal { background: #E6F4F1; color: #0F766E; border-color: #B2DFDB; }
+.hb-blue { background: #E0F2FE; color: #075985; border-color: #BAE6FD; }
+.hb-sage { background: #DCFCE7; color: #15803D; border-color: #BBF7D0; }
+.hb-red  { background: #FEF2F2; color: #B91C1C; border-color: #FECACA; }
+.hb-gray { background: #F1F5F9; color: #334155; border-color: #CBD5E1; }
+
+.pill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.p-teal { background: #E6F4F1; color: #0F766E; }
+.p-blue { background: #E0F2FE; color: #075985; }
+.p-sage { background: #DCFCE7; color: #15803D; }
+.p-amber { background: #FEF3C7; color: #B45309; }
+.p-red { background: #FEE2E2; color: #B91C1C; }
+.p-slate { background: #E2E8F0; color: #334155; }
+
+.top-er {
+  background: #FFFFFF;
+  border: 1.5px solid #DCE4EC;
+  border-radius: 18px;
+  padding: 16px 22px 14px;
+  box-shadow: 0 3px 12px rgba(15,23,42,0.03);
+  flex-shrink: 0;
+}
+.sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.sec-title { font-size: 18.5px; font-weight: 800; color: #0F172A; }
+.er-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.tbl {
+  border: 1.5px solid #CBD5E1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+}
+.tbl-h {
+  padding: 6px 11px;
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 800;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.th-teal { background: #0F766E; }
+.th-blue { background: #075985; }
+.th-red  { background: #B91C1C; }
+.th-sage { background: #15803D; }
+.tbl-body {
+  padding: 7px 11px;
+  font-size: 11.8px;
+  line-height: 1.52;
+  color: #334155;
+  flex: 1;
+}
+.tbl-body .pk { color: #0F766E; font-weight: 800; }
+.tbl-body .fk { color: #075985; font-weight: 700; }
+.tbl-body .hot { color: #B91C1C; font-weight: 700; }
+.tbl-foot {
+  background: #F8FAFC;
+  border-top: 1px solid #E2E8F0;
+  padding: 5px 11px;
+  font-size: 11px;
+  color: #475569;
+  font-weight: 600;
+}
+.er-rel-bar {
+  margin-top: 11px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  background: #F0FAF8;
+  border: 1px solid #B2DFDB;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #09423E;
+  font-weight: 700;
+}
+
+.lineage-wrap {
+  flex: 1;
+  background: #FFFFFF;
+  border: 1.5px solid #DCE4EC;
+  border-radius: 18px;
+  padding: 16px 22px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.lin-header-row {
+  display: grid;
+  grid-template-columns: 205px 380px 365px 400px 1fr;
+  gap: 12px;
+  background: #0F172A;
+  color: #FFFFFF;
+  border-radius: 10px;
+  padding: 9px 14px;
+  font-size: 13px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+.lin-rows {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+.lin-row {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 205px 380px 365px 400px 1fr;
+  gap: 12px;
+  align-items: stretch;
+  background: #F8FAFC;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 9px 13px;
+  font-size: 12.2px;
+  line-height: 1.48;
+}
+.lin-name {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  border-right: 2px solid #E2E8F0;
+  padding-right: 10px;
+}
+.lin-name b { font-size: 14px; color: #0F172A; }
+.lin-cell {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.lin-cell code {
+  font-family: "SF Mono", "Menlo", monospace;
+  font-size: 11.4px;
+  background: #EFF6FF;
+  color: #075985;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+.tri-proj {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+}
+.tri-card {
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 11.8px;
+  line-height: 1.44;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.tc-p { background: #FAF7F2; border: 1px solid #C7DEC9; }
+.tc-f { background: #F0F9FF; border: 1px solid #BAE6FD; }
+.tc-h { background: #F0FAF8; border: 1px solid #99F6E4; }
+.tri-card strong { display: block; font-size: 11.6px; margin-bottom: 3px; }
+</style>
+</head>
+<body>
+<div class="poster">
+  <div class="header">
+    <div class="header-left">
+      <div class="eyebrow">SWALLOWCARE v13.0 · SHARED DATABASE SCHEMA &amp; FIELD-LEVEL DATA LINEAGE</div>
+      <div class="title">咽安护 SwallowCare · 11 张共享数据库 ER 关系与「采集 → 落库 → 小程序三端」字段级血缘总图</div>
+      <div class="subtitle">精确对齐本地 SQLite（backend/swallowcare_dev.db）与腾讯云 MySQL 8（backend/sql/schema.sql）：每一条数据从哪里来、进哪张表哪个字段、在三端怎么呈现一目了然</div>
+    </div>
+    <div class="header-badges">
+      <div class="hbadge hb-teal">11 张共享表已建库</div>
+      <div class="hbadge hb-blue">热库 MySQL8 + 冷存 COS</div>
+      <div class="hbadge hb-sage">SD离线 / 4G在线双轨同表</div>
+    </div>
+  </div>
+
+  <!-- Top Half: All 11 Database Tables -->
+  <div class="top-er">
+    <div class="sec-head">
+      <div class="sec-title">一、共享关系数据库 11 张核心表结构与主外键关系（小程序 32 屏 &amp; Web 管理后台 6 页 100% 共用）</div>
+      <div class="pill p-teal">外键核心锚点：users.id ↔ care_bindings ↔ patients.id ↔ devices.device_sn ↔ swallow_sessions.id</div>
+    </div>
+    <div class="er-grid">
+      <div class="tbl">
+        <div class="tbl-h th-teal"><span>01 users</span><span class="mono">鉴权与角色</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · UK openid · role(6类)<br/>badge_no · badge_verified · mdt_group<br/>consent_signed_at · privacy_hide_elder_waveform</div>
+        <div class="tbl-foot">支撑：01 / 13 / 19 / 20 · W03</div>
+      </div>
+      <div class="tbl">
+        <div class="tbl-h th-teal"><span>02 patients</span><span class="mono">患者随访主档</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · UK patient_uuid(0-PII)<br/>UK patient_code(#0108) · full_name(脱敏)<br/>call_name · diagnosis · current_fois · current_grade</div>
+        <div class="tbl-foot">支撑：17 / 03 / 06 / 09 / 29 · W04 / W06</div>
+      </div>
+      <div class="tbl">
+        <div class="tbl-h th-teal"><span>03 devices</span><span class="mono">4G颈环硬件态</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · UK device_sn · <span class="fk">FK patient_id</span><br/>sim_iccid · firmware_version · lifecycle_status<br/><span class="hot">z_ref..z_pdt(kΩ) · pdt_pressure_kpa</span> · battery</div>
+        <div class="tbl-foot">支撑：17 / 02 / 18 / 16 / 20 · W01 / W02</div>
+      </div>
+      <div class="tbl">
+        <div class="tbl-h th-teal"><span>04 care_bindings</span><span class="mono">权限与协同圈</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · <span class="fk">FK user_id · FK patient_id</span><br/>device_sn · relation_role · relation_label<br/>alert_priority(1首响/2升级) · can_view_medical</div>
+        <div class="tbl-foot">支撑：17 / 06 / 08 / 26 / 09 · W03</div>
+      </div>
+
+      <div class="tbl">
+        <div class="tbl-h th-blue"><span>05 swallow_sessions</span><span class="mono">餐次特征汇总</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · UK session_code · <span class="fk">FK patient_id</span><br/>source_mode(4g/sd/mock) · raw_file_url(COS)<br/>smooth_rate · swallow_grade · <span class="hot">latency_ms · hfr</span><br/>total_duration_s · pvdf_peak_v · symmetry_pct</div>
+        <div class="tbl-foot">支撑：06 / 25 / 08 / 10 / 29 · W01 / W04 / W06</div>
+      </div>
+      <div class="tbl">
+        <div class="tbl-h th-blue"><span>06 waveform_clips</span><span class="mono">5s四通道切片</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · UK clip_code · <span class="fk">FK session_id</span><br/>sample_rate_hz(50Hz) · cursor_sec · peak_kpa<br/>ai_category · review_status · reviewed_by_slp<br/>channels_json(emg1/emg2/pressure/audio 250点)</div>
+        <div class="tbl-foot">支撑：11 Canvas 2D 浅底示波 · W05 / W06</div>
+      </div>
+      <div class="tbl">
+        <div class="tbl-h th-red"><span>07 alerts</span><span class="mono">告警与MDT工单</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · UK alert_code · <span class="fk">FK patient_id/clip_id</span><br/>alert_type(wet_voice/detach/over65kpa/msg)<br/><span class="hot">status(PENDING/CLAIMED/RESOLVED/DISMISSED)</span><br/>claimed_by_user_id(防重拨锁) · workflow_stage</div>
+        <div class="tbl-foot">支撑：16 / 06 / 07 / 21 / 09 / 32 · W01 / W05</div>
+      </div>
+      <div class="tbl">
+        <div class="tbl-h th-sage"><span>08 prescriptions</span><span class="mono">IDDSI+CTAR处方</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · <span class="fk">FK patient_id</span> · version_id(递增)<br/>iddsi_liquid_level(0-4) · iddsi_food_level(3-7)<br/>bolus_limit_ml · ctar_sets/reps/hold_sec<br/>followup_date · signed_by_doctor · is_active</div>
+        <div class="tbl-foot">支撑：31 → 04 / 14 / 08 / 15 / 27 / 29 · W04</div>
+      </div>
+
+      <div class="tbl">
+        <div class="tbl-h th-sage"><span>09 clinical_scales</span><span class="mono">五大临床量表</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · <span class="fk">FK patient_id</span> · scale_type(5类)<br/>score_value · grade_label · recorded_by_role<br/><span class="hot">pdt_kpa_at_record(关联实测静压)</span> · payload_json</div>
+        <div class="tbl-foot">支撑：05 / 24 / 08 / 12 / 30 / 29 · W06</div>
+      </div>
+      <div class="tbl">
+        <div class="tbl-h th-sage"><span>10 daily_checkins</span><span class="mono">吃喝口腔打卡</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · <span class="fk">FK patient_id</span> · checkin_date<br/>breakfast/snack/lunch/dinner_done<br/>thickened_cups · sit_upright_30m · oral_hygiene · ctar</div>
+        <div class="tbl-foot">支撑：03 / 23 / 14 / 22 / 06 / 29 · W04</div>
+      </div>
+      <div class="tbl" style="grid-column: span 2;">
+        <div class="tbl-h" style="background:#334155;"><span>11 care_messages</span><span class="mono">粤语语音叮嘱 + 延续护师图文留言</span></div>
+        <div class="tbl-body mono"><span class="pk">PK id</span> · <span class="fk">FK patient_id</span> · channel(family_voice / nurse_chat) · sender_role · sender_name · content_text · audio_duration_sec · image_tag<br/><span class="hot">media_url(COS私有路径) · played_at(长辈已收听回执时间戳)</span></div>
+        <div class="tbl-foot">支撑：家属 15 推语音 ↔ 长辈 03 播报回执 · 家属 28 发挂勺核验照 ↔ 医护 32 护师回访 · Web W05 留痕</div>
+      </div>
+    </div>
+    <div class="er-rel-bar mono">
+      <span>核心基数关系 (ER Cardinality)：</span>
+      <span>users (1) ── (N) care_bindings (N) ── (1) patients (1) ── (N) devices</span>
+      <span>|</span>
+      <span>patients (1) ── (N) swallow_sessions (1) ── (N) waveform_clips (1) ── (0..N) alerts</span>
+      <span>|</span>
+      <span>patients (1) ── (N) prescriptions / clinical_scales / daily_checkins / care_messages</span>
+    </div>
+  </div>
+
+  <!-- Bottom Half: 4 Concrete End-to-End Field Lineage Tracks -->
+  <div class="lineage-wrap">
+    <div class="sec-head" style="margin-bottom:2px;">
+      <div class="sec-title">二、四大核心业务流「原始采集/录入 → 加工清洗 → 数据库精确字段 → 小程序三端异构呈现」逐字段对照</div>
+      <div class="pill p-blue">完全对应 backend/app/routers/* 与 miniprogram/pages/* 现行代码</div>
+    </div>
+
+    <div class="lin-header-row">
+      <div>核心数据流</div>
+      <div>① 原始采集 / 录入源（物理规格或交互）</div>
+      <div>② 云端加工、红线判定与转译规则</div>
+      <div>③ 数据库落库表 &amp; 精确字段（冷热分层）</div>
+      <div>④ 小程序三端异构展示 &amp; 反向回写（同源不同面）</div>
+    </div>
+
+    <div class="lin-rows">
+      <!-- Track 1 -->
+      <div class="lin-row">
+        <div class="lin-name">
+          <span class="pill p-red">流 01 · 硬件传感</span>
+          <b>四通道吞咽监测与隐性误吸告警</b>
+        </div>
+        <div class="lin-cell">
+          <div>4G 颈环实采：<code>sEMG×2 1000Hz</code> + <code>PVDF 200Hz</code> + <code>INMP441 8000Hz</code>（或一代 SD 卡 CSV / 模拟上报 <code>/telemetry/ingest</code>）</div>
+        </div>
+        <div class="lin-cell">
+          <div>滤波提取 <code>EMD/PTT/对称度/HFR</code>；若高湿音(≥0.60)且无咳嗽触发 <b>IV 级一票否决</b>；截取异常前后 5s 降采样 <code>50Hz</code>（250点）</div>
+        </div>
+        <div class="lin-cell">
+          <div><b>冷存</b>：COS <code>raw_file_url</code><br/><b>热库</b>：<code>swallow_sessions</code> + <code>waveform_clips.channels_json</code> + <code>alerts(PENDING)</code></div>
+        </div>
+        <div class="tri-proj">
+          <div class="tri-card tc-p"><strong style="color:#15803D;">病患端 (21)</strong>禁红警/禁波形！仅播粤语安抚「喝水偏急先停两分钟」+ 一键呼女儿</div>
+          <div class="tri-card tc-f"><strong style="color:#075985;">家属端 (06/07/16/25)</strong>微信通知直达 07 黄金三步 + 防重拨抢单锁；确认安全回写 25 餐次轴</div>
+          <div class="tri-card tc-h"><strong style="color:#0F766E;">医护端 (09/10/11/32)</strong>09 高危置顶 → 10 四维子弹图 → 11 Canvas 2D 示波双签关闭/流转工单</div>
+        </div>
+      </div>
+
+      <!-- Track 2 -->
+      <div class="lin-row">
+        <div class="lin-name">
+          <span class="pill p-amber">流 02 · 硬件质控</span>
+          <b>五点接触阻抗与前颈静压红线</b>
+        </div>
+        <div class="lin-cell">
+          <div>开机及每 30s 上报 5 路干电极阻抗 <code>z1–z5(kΩ)</code> + 甲状软骨前静压 <code>pdt_pressure_kpa</code> + 4G <code>rssi/battery/缓存</code></div>
+        </div>
+        <div class="lin-cell">
+          <div><code>≥50kΩ</code> 判电极脱落阻断开测；<code>&gt;65kPa</code> 触发前颈痛觉熔断自动建告警；<code>&lt;15%</code> 低电静默推家属</div>
+        </div>
+        <div class="lin-cell">
+          <div><code>devices.z_ref..z_pdt</code> · <code>pdt_pressure_kpa</code> · <code>pending_sync_count</code><br/>异常自动写 <code>alerts(detach/over65kpa)</code></div>
+        </div>
+        <div class="tri-proj">
+          <div class="tri-card tc-p"><strong style="color:#15803D;">病患端 (03/05)</strong>仅显「颈环安静守护中」；不报 kPa 与低电焦虑，05 选过紧联动家属调松</div>
+          <div class="tri-card tc-f"><strong style="color:#075985;">公共/家属 (02/18/06/16)</strong>02 五点导通图 + 180° 静压表盘；异常跳 18 湿巾擦拭/磁吸扣外调一格</div>
+          <div class="tri-card tc-h"><strong style="color:#0F766E;">医护/Web (32/W01/W02)</strong>32 护师收脱落工单；Web 后台实时看多院区在线率与固件/寿命运维</div>
+        </div>
+      </div>
+
+      <!-- Track 3 -->
+      <div class="lin-row">
+        <div class="lin-name">
+          <span class="pill p-teal">流 03 · 临床下发</span>
+          <b>IDDSI 饮食与 CTAR 处方多端转译</b>
+        </div>
+        <div class="lin-cell">
+          <div>医护在 <code>31</code> 选定液体 <code>IDDSI 0–4</code>、食物 <code>3–7</code>、单口限量 mL、CTAR 组/次/秒与复诊日（或由 <code>30</code> V-VST 一键带入）</div>
+        </div>
+        <div class="lin-cell">
+          <div>生成递增 <code>version_id</code>；调用 <code>translation.py</code> 剥离全部英文缩写转为餐桌量具，同步重算 <code>100–300mL</code> 算勺系数</div>
+        </div>
+        <div class="lin-cell">
+          <div><code>prescriptions.iddsi_liquid_level</code> · <code>bolus_limit_ml</code> · <code>ctar_*</code> · <code>version_id</code> · <code>signed_by_doctor</code></div>
+        </div>
+        <div class="tri-proj">
+          <div class="tri-card tc-p"><strong style="color:#15803D;">病患端 (04/14)</strong>04 纯中文「浓米汤状 + 半平勺」三格量具图；14 自动更新跟练组数与读秒</div>
+          <div class="tri-card tc-f"><strong style="color:#075985;">家属端 (08/15/27/28)</strong>08 更新随访医嘱笺；15 锁挂勺标准；27 增稠粉算勺计算器自动锁最新等级</div>
+          <div class="tri-card tc-h"><strong style="color:#0F766E;">医护端 (29/31)</strong>31 签发前即见长辈/家属预览；29 完整归档历次版本化处方时间线</div>
+        </div>
+      </div>
+
+      <!-- Track 4 -->
+      <div class="lin-row">
+        <div class="lin-name">
+          <span class="pill p-sage">流 04 · 居家回传</span>
+          <b>量表自评、打卡与亲情/护师协同</b>
+        </div>
+        <div class="lin-cell">
+          <div>长辈录入 <code>05</code> 舒适度 / <code>24</code> EAT-10 / <code>23</code> 打卡；家属录入 <code>15</code> 粤语语音 / <code>28</code> 挂勺照咨询；医护录 <code>12/30</code> WST/FOIS</div>
+        </div>
+        <div class="lin-cell">
+          <div>EAT-10 自动算总分（≥3 标黄）但<b>对长辈端隐藏分数</b>；舒适度自动绑定同刻 <code>pdt_kpa</code>；科研导出强力洗去全量 PII</div>
+        </div>
+        <div class="lin-cell">
+          <div><code>clinical_scales(5类)</code> · <code>daily_checkins</code> · <code>care_messages(media_url, played_at)</code> · <code>patients.current_fois</code></div>
+        </div>
+        <div class="tri-proj">
+          <div class="tri-card tc-p"><strong style="color:#15803D;">病患端 (03/22/23/24)</strong>24 仅显安心回执；22 点亮 14 天绿星日历；03 听完女儿语音回传已听</div>
+          <div class="tri-card tc-f"><strong style="color:#075985;">家属端 (08/15/28)</strong>08 看 14 日舒适度均值与 EAT-10 变化；15 见「爸爸已收听」；28 收护师回复</div>
+          <div class="tri-card tc-h"><strong style="color:#0F766E;">医护/Web (29/32/W06)</strong>29 五量表全景轴 + 居家依从率；32/W06 一键导出 0-PII CSV/JSON 科研包</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

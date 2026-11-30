@@ -1,0 +1,153 @@
+# 咽安护 SwallowCare · 云端数据管理与安全中间层服务（Server Edition）
+
+本仓库是从多模态吞咽监测与分析系统总工程中抽离出的**独立云端服务器与 Web 管理后台仓库**（不含移动端 UI 设计稿、微信小程序前端与个人论文附件），供团队后端/云端成员独立开发、联调、容器化部署与 Fork 协作。
+
+---
+
+## 一、系统定位与 V1.0 架构红线
+
+```text
+[STM32 多模态采集终端] ──(USB-CDC / SD卡 .bin)──▶ [PC 上位机临床工作站]
+                                                    - 承担 100% 信号滤波与吞咽事件识别
+                                                    - 生成 64 位 SHA-256 校验码与结构化指标
+                                                    - 携带 X-Workstation-Key 单向 HTTPS 推送
+                                                               │
+                                                               ▼
+[微信小程序四域客户端] ◀──(HTTPS REST + JWT/RBAC)──▶ [本仓库：云端数据管理与安全中间层]
+                                                    - FastAPI + SQLAlchemy + MySQL 8 / SQLite
+                                                    - 强制 CLOUD_SIGNAL_ANALYSIS_ENABLED = False（只存不管算）
+                                                    - 64 位 SHA-256 逐位核验、幂等续传、冷存储归档与不可删改审计
+                                                    - 挂载 /web/「咽安护数据中心」多科室 Web 管理后台
+```
+
+---
+
+## 二、仓库目录结构
+
+```text
+swallowcare-cloud-server/
+├── start_server.sh                        # 本地一键环境初始化、启动服务、运行测试与模拟推送脚本
+├── README.md                              # 服务端工程总览与快速上手说明
+├── backend/                               # FastAPI 云端核心服务
+│   ├── app/
+│   │   ├── main.py                        # FastAPI 入口、/health、/api/v1/cloud-hub/summary 及 /web 挂载
+│   │   ├── config.py                      # 环境变量、安全红线阈值与零云端算法开关
+│   │   ├── database.py                    # SQLAlchemy 引擎（本地默认 SQLite，生产无缝切换 MySQL 8）
+│   │   ├── models.py                      # 16 张核心业务与审计表 ORM 模型
+│   │   ├── schemas.py                     # Pydantic v2 请求/响应数据契约
+│   │   ├── security.py                    # JWT 签发校验与密码/令牌安全工具
+│   │   ├── simulator.py                   # 开发环境演示种子数据自动初始化
+│   │   └── routers/                       # 模块化业务路由（workstation / admin / auth / devices / patient / family / hospital / v1_portal / streams）
+│   ├── sdk/
+│   │   └── cloud_uploader.py              # V1.0 PC 上位机单向断点续传与 SHA-256 校验客户端 SDK（零第三方依赖）
+│   ├── scripts/
+│   │   ├── simulate_workstation_push.py   # 模拟 PC 上位机上传原始数据+评估结果（支持防篡改 422 演练与拆分上传）
+│   │   └── simulate_4g_push.py            # V2.0 无线遥测演进接口模拟推送脚本
+│   ├── sql/
+│   │   └── schema.sql                     # 16 张共享核心表标准 SQL Schema（兼容 SQLite / MySQL 8 / PostgreSQL）
+│   ├── nginx/
+│   │   └── swallowcare.conf               # 生产环境 Nginx TLS 1.2/1.3 反向代理配置（64MB 上传限额）
+│   ├── tests/
+│   │   └── test_api_e2e.py                # 端到端契约、RBAC 权限隔离、SHA-256 防篡改与审计全量测试
+│   ├── Dockerfile                         # FastAPI 生产容器镜像定义
+│   ├── docker-compose.yml                 # MySQL 8.0 + FastAPI + Nginx 一键编排文件
+│   ├── DEPLOY_TENCENT_CLOUD.md            # 腾讯云轻量应用服务器 + SSL + 域名备案部署手册
+│   ├── .env.example                       # 环境变量配置模板
+│   └── requirements.txt                   # Python 依赖锁定清单
+├── cloud_web/                             # 「咽安护数据中心」云端多科室管理平台 Web 前端（挂载于 /web/）
+│   ├── index.html
+│   ├── styles.css
+│   ├── data.js
+│   └── app.js
+└── docs/                                  # 服务端协作规范、REST API 契约与数据库血缘图
+    ├── 01_云端架构与团队协作边界.md
+    ├── 02_REST_API契约与鉴权速查表.md
+    └── diagrams/
+        ├── 01_SwallowCare_EndToEnd_Data_Architecture.html
+        └── 02_SwallowCare_Data_Lineage_and_DB_Map.html
+```
+
+---
+
+## 三、3 分钟本地快速启动与自检
+
+### 方式 1：使用根目录一键脚本（推荐，macOS / Linux）
+
+```bash
+chmod +x ./start_server.sh
+
+# 1. 自动创建 backend/.venv 虚拟环境、安装依赖并启动服务（默认 127.0.0.1:8000）
+./start_server.sh
+
+# 2. 另开终端：运行全套端到端自动化测试（验证 RBAC 隔离、SHA-256 校验、跨端同步闭环）
+./start_server.sh --test
+
+# 3. 另开终端：模拟 PC 上位机向云端推送一次真实格式的原始文件与吞咽评估结果
+./start_server.sh --simulate
+```
+
+### 方式 2：手动在 `backend/` 下运行（跨平台通用）
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+
+# 运行自动化测试
+.venv/bin/pytest -v
+
+# 启动开发服务器（零配置默认使用本地 SQLite，首次启动自动注入演示种子数据）
+.venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+启动后可直接访问：
+- **云端数据管理后台 Web 端**：`http://127.0.0.1:8000/web/`
+- **Swagger / OpenAPI 交互文档**：`http://127.0.0.1:8000/docs`（JSON 契约导出：`http://127.0.0.1:8000/openapi.json`）
+- **云端汇总台账接口**：`http://127.0.0.1:8000/api/v1/cloud-hub/summary`
+- **系统健康与架构自检接口**：`http://127.0.0.1:8000/health`
+
+---
+
+## 四、模拟推送与安全红线演练命令
+
+服务启动后，可使用内置脚本独立验证全部核心链路（无需等待硬件或小程序前端）：
+
+```bash
+cd backend
+
+# 1. 推送标准平稳吞咽数据包（带模拟水印 is_simulated=true）
+.venv/bin/python scripts/simulate_workstation_push.py --scenario normal
+
+# 2. 推送需关注（吞咽延迟/高频湿音偏高）数据包
+.venv/bin/python scripts/simulate_workstation_push.py --scenario attention
+
+# 3. 推送标记为实机入库的数据（实时累加至 /web/ 与 /api/v1/cloud-hub/summary 台账计数）
+.venv/bin/python scripts/simulate_workstation_push.py --real-flag
+
+# 4. 演练传输篡改拦截：伪造 SHA-256 尾号，验证云端返回 HTTP 422 拒收并写入 audit_logs
+.venv/bin/python scripts/simulate_workstation_push.py --tamper-drill
+```
+
+---
+
+## 五、生产环境 Docker 一键部署（MySQL 8 + FastAPI + Nginx HTTPS）
+
+详见 [`backend/DEPLOY_TENCENT_CLOUD.md`](./backend/DEPLOY_TENCENT_CLOUD.md)：
+
+```bash
+cd backend
+cp .env.example .env
+# 修改 .env 中的 JWT_SECRET_KEY、WORKSTATION_API_KEY、MYSQL_PASSWORD 等生产密钥
+# 将 SSL 证书 fullchain.pem / privkey.pem 放入 backend/certs/，并更新 nginx/swallowcare.conf 域名
+docker compose up -d --build
+```
+
+---
+
+## 六、团队协作与 Git 同步约定
+
+1. **数据库向后兼容铁律**：`backend/sql/schema.sql` 与 `backend/app/models.py` 为跨端共享基座。新增字段请使用向后兼容方式（可空或带 `DEFAULT`），**严禁重命名或删除已有表/列**，以免破坏小程序端或上位机网关契约。
+2. **模块分工隔离**：
+   - 云端管理台与院级组织管理：聚焦 `cloud_web/`、`backend/app/routers/admin.py` 与 `/api/v1/cloud-hub/summary`；
+   - 小程序四域与上位机网关接口：聚焦 `backend/app/routers/{auth,devices,patient,family,hospital,workstation,v1_portal}.py`；
+3. **提交前必跑测试**：每次修改路由或模型后，请执行 `./start_server.sh --test` 确保全套 E2E 测试 100% 通过后再提交 PR / Push。
