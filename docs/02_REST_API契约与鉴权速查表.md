@@ -9,7 +9,7 @@
 ### 1. 两类独立身份凭证
 | 调用方 | HTTP 请求头 | 配置项 / 获取方式 | 适用路由范围 |
 | :--- | :--- | :--- | :--- |
-| **PC 上位机临床工作站** | `X-Workstation-Key: <key>` | 环境变量 `WORKSTATION_API_KEY`（开发默认 `swallowcare-pc-workstation-v1-key`） | `/api/v1/workstation/*` 上传与结果入库接口 |
+| **PC 上位机临床工作站** | `X-Workstation-Key: <key>` | 环境变量 `WORKSTATION_API_KEY`（开发有默认值，生产须配置独立密钥） | 工作站上传及结果接口、`/api/v1/streams` 的业务接口（算法契约公开）、`/api/v1/devices/telemetry/ingest` |
 | **小程序四域用户 / Web 管理员** | `Authorization: Bearer <jwt>` | 调用 `POST /api/v1/auth/wx-login` 换取 JWT（含 `role`: `patient` \| `family` \| `doctor` \| `slp` \| `nurse` \| `admin` \| `researcher`） | `/api/v1/auth/*`, `/devices/*`, `/patient/*`, `/family/*`, `/hospital/*`, `/admin/*`, `/portal/*` |
 
 ### 2. 标准 HTTP 响应码约定

@@ -44,22 +44,13 @@ from ..models import (
     WaveformClip,
 )
 from ..schemas import WorkstationRawFileUploadRequest, WorkstationResultIngestRequest
-from ..security import decode_access_token
+from ..security import decode_access_token, require_workstation_key
 
 router = APIRouter(prefix="/api/v1/workstation", tags=["V1.0 PC上位机核心数据网关（原始数据校验入库 · 上位机结果存储 · 零云端算法）"])
 
 VALID_UPLOAD_SOURCES = {"usb_realtime", "sd_offline_import"}
 VALID_SYNC_STATUSES = {"unsynced", "syncing", "synced"}
 VALID_DATA_ORIGINS = {"real_device", "simulated", "open_dataset", "sd_offline_import"}
-
-
-def require_workstation_key(
-    x_workstation_key: Optional[str] = Header(default=None, alias="X-Workstation-Key"),
-) -> str:
-    """校验 PC 上位机数据网关身份凭证（区分于小程序用户 wx.login）。"""
-    if not x_workstation_key or x_workstation_key != WORKSTATION_API_KEY:
-        raise HTTPException(status_code=401, detail="无效或缺失 PC 上位机网关凭证（X-Workstation-Key）")
-    return x_workstation_key
 
 
 def _write_audit(

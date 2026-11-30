@@ -13,7 +13,7 @@ from ..config import IMPEDANCE_DETACH_BLOCK_KOHM, PDT_FUSE_LIMIT_KPA
 from ..database import get_db
 from ..models import Alert, CareBinding, Device, Patient, Prescription, SwallowSession, User, WaveformClip
 from ..schemas import DeviceBindRequest, DeviceResetCheckRequest, DeviceTelemetryIngestRequest
-from ..security import get_current_user
+from ..security import get_current_user, require_workstation_key
 from ..simulator import generate_5s_four_channel_clip
 from ..translation import classify_swallow_grade, evaluate_device_self_check
 
@@ -208,7 +208,7 @@ def simulate_device_state(
     return {"device_sn": device.device_sn, "action": body.action, "self_check": check}
 
 
-@router.post("/telemetry/ingest")
+@router.post("/telemetry/ingest", dependencies=[Depends(require_workstation_key)])
 def ingest_4g_telemetry(body: DeviceTelemetryIngestRequest, db: Session = Depends(get_db)):
     """二代 4G Cat.1 颈环直连云端上报接口（支持幂等去重、离线补传标记与模拟数据水印）。"""
     sn = body.device_sn.strip().upper()

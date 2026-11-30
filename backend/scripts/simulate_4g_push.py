@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import urllib.request
 
 
@@ -80,6 +81,11 @@ def main() -> None:
     parser.add_argument("--api", default="http://127.0.0.1:8000", help="FastAPI 地址")
     parser.add_argument("--scenario", choices=list(SCENARIOS.keys()), default="choking", help="上报场景")
     parser.add_argument("--idempotency-key", default=None, help="可选：幂等去重键（重试不重复入库）")
+    parser.add_argument(
+        "--workstation-key",
+        default=os.environ.get("WORKSTATION_API_KEY", "swallowcare-pc-workstation-v1-key"),
+        help="X-Workstation-Key 网关密钥",
+    )
     args = parser.parse_args()
 
     payload = dict(SCENARIOS[args.scenario])
@@ -91,7 +97,7 @@ def main() -> None:
     req = urllib.request.Request(
         url=f"{args.api.rstrip('/')}/api/v1/devices/telemetry/ingest",
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "X-Workstation-Key": args.workstation_key},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=10) as resp:

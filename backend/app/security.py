@@ -6,15 +6,24 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from .config import JWT_ALGORITHM, JWT_EXPIRE_HOURS, JWT_SECRET_KEY
+from .config import JWT_ALGORITHM, JWT_EXPIRE_HOURS, JWT_SECRET_KEY, WORKSTATION_API_KEY
 from .database import get_db
 from .models import User
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def require_workstation_key(
+    x_workstation_key: Optional[str] = Header(default=None, alias="X-Workstation-Key"),
+) -> str:
+    """校验 PC 上位机数据网关身份凭证（区分于小程序用户 wx.login）。"""
+    if not x_workstation_key or x_workstation_key != WORKSTATION_API_KEY:
+        raise HTTPException(status_code=401, detail="无效或缺失 PC 上位机网关凭证（X-Workstation-Key）")
+    return x_workstation_key
 
 
 def mask_patient_name(full_name: str) -> str:

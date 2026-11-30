@@ -18,7 +18,10 @@ APP_ENV = os.getenv("SWALLOWCARE_ENV", "development")  # development | productio
 # 微信小程序只读取和展示云端数据。
 ARCHITECTURE_VERSION = "V1.0"
 CLOUD_SIGNAL_ANALYSIS_ENABLED = False
-WORKSTATION_API_KEY = os.getenv("WORKSTATION_API_KEY", "swallowcare-pc-workstation-v1-key")
+DEVELOPMENT_WORKSTATION_API_KEY = "swallowcare-pc-workstation-v1-key"
+WORKSTATION_API_KEY = os.getenv("WORKSTATION_API_KEY", DEVELOPMENT_WORKSTATION_API_KEY)
+if APP_ENV == "production" and WORKSTATION_API_KEY == DEVELOPMENT_WORKSTATION_API_KEY:
+    WORKSTATION_API_KEY = ""
 RAW_STORAGE_DIR = BASE_DIR / "storage" / "raw_files"
 
 # 本地默认 SQLite，部署腾讯云时通过环境变量无缝切换为 MySQL 8 / PostgreSQL

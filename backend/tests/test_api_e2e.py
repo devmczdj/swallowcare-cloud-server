@@ -22,7 +22,10 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.name}"
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import WORKSTATION_API_KEY
 from app.main import app
+
+WORKSTATION_HEADERS = {"X-Workstation-Key": WORKSTATION_API_KEY}
 
 
 @pytest.fixture(scope="module")
@@ -50,6 +53,22 @@ def test_health_and_zero_bluetooth_baseline(client: TestClient):
     assert data["cloud_signal_analysis_deployed"] is False
     assert data["workstation_is_primary_gateway"] is True
     assert "PC Workstation" in data["architecture"]
+
+
+def test_workstation_key_required_on_streams_and_telemetry(client: TestClient):
+    routes = [
+        ("POST", "/api/v1/streams/register"),
+        ("POST", "/api/v1/streams/example/markers"),
+        ("POST", "/api/v1/streams/example/sync-status"),
+        ("POST", "/api/v1/streams/example/analyze"),
+        ("GET", "/api/v1/streams/example"),
+        ("POST", "/api/v1/devices/telemetry/ingest"),
+    ]
+    for method, path in routes:
+        assert client.request(method, path, json={}).status_code == 401
+        assert client.request(
+            method, path, json={}, headers={"X-Workstation-Key": "incorrect"}
+        ).status_code == 401
 
 
 def test_rbac_strict_isolation(client: TestClient):
@@ -152,6 +171,7 @@ def test_loop3_4g_ingest_choking_alert_lock_and_mdt_waveform_review(client: Test
     # 4G Cat.1 direct telemetry ingest (no Bluetooth)
     ingest = client.post(
         "/api/v1/devices/telemetry/ingest",
+        headers=WORKSTATION_HEADERS,
         json={
             "device_sn": "NS-0108",
             "battery_pct": 82,
@@ -324,6 +344,7 @@ def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient):
     # 1. 注册一条起始于 STM32 32-bit 计数器接近溢出处的连续流
     reg = client.post(
         "/api/v1/streams/register",
+        headers=WORKSTATION_HEADERS,
         json={
             "device_sn": "NS-0108",
             "meal_slot": "bedside_test",
@@ -350,6 +371,7 @@ def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient):
     # 2. 写入 2 个上位机 Marker（其中 Marker #2 跨越 32-bit 回绕，并附带原始 int32 EMG + PVDF + Audio 帧）
     mk_resp = client.post(
         f"/api/v1/streams/{stream_code}/markers",
+        headers=WORKSTATION_HEADERS,
         json={
             "auto_slice_clips": True,
             "markers": [
@@ -393,7 +415,7 @@ def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient):
     assert mk_data["hw_ts_end_us"] > mk_data["hw_ts_start_us"]
 
     # 3. 查询流详情 & 验证医护示波接口回传 STM32 硬件时钟域与 CH1 舌骨上 / CH2 舌骨下标签
-    st = client.get(f"/api/v1/streams/{stream_code}").json()
+    st = client.get(f"/api/v1/streams/{stream_code}", headers=WORKSTATION_HEADERS).json()
     assert st["u32_wrap_count"] == 1
     assert len(st["markers"]) == 2
 
@@ -429,7 +451,7 @@ def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient
         "abnormal_shutdown": True,
         "hw_ts_start_raw_u32": 5_000_000,
     }
-    r1 = client.post("/api/v1/streams/register", json=reg_payload)
+    r1 = client.post("/api/v1/streams/register", headers=WORKSTATION_HEADERS, json=reg_payload)
     assert r1.status_code == 200, r1.text
     d1 = r1.json()
     assert d1["deduplicated"] is False
@@ -440,7 +462,7 @@ def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient
     assert d1["watermark_label"] == "[模拟数据 · 仅供联调演示]"
 
     # 重复重试注册 -> 必须命中幂等去重，返回同一 stream_code/session_id，不重复落库
-    r2 = client.post("/api/v1/streams/register", json=reg_payload)
+    r2 = client.post("/api/v1/streams/register", headers=WORKSTATION_HEADERS, json=reg_payload)
     assert r2.status_code == 200
     d2 = r2.json()
     assert d2["deduplicated"] is True
@@ -458,13 +480,13 @@ def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient
             {"raw_hw_ts_u32": 15_000_000, "rest_return_raw_u32": 19_000_000, "bolus_type": "water_5ml", "note": "离线吞咽 #2"},
         ],
     }
-    m1 = client.post(f"/api/v1/streams/{stream_code}/markers", json=mk_payload).json()
+    m1 = client.post(f"/api/v1/streams/{stream_code}/markers", headers=WORKSTATION_HEADERS, json=mk_payload).json()
     assert m1["ingested_markers"] == 2
     assert m1["deduplicated_markers"] == 0
     assert m1["generated_clips"] == 2
 
     # 模拟断网重传相同 Marker 批次 -> 0 新增、2 去重、0 重复切片
-    m2 = client.post(f"/api/v1/streams/{stream_code}/markers", json=mk_payload).json()
+    m2 = client.post(f"/api/v1/streams/{stream_code}/markers", headers=WORKSTATION_HEADERS, json=mk_payload).json()
     assert m2["ingested_markers"] == 0
     assert m2["deduplicated_markers"] == 2
     assert m2["generated_clips"] == 0
@@ -473,6 +495,7 @@ def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient
     # 3. 离线同步状态流转：unsynced -> syncing -> synced（递增 recompute_version，保留 abnormal_shutdown）
     s_ing = client.post(
         f"/api/v1/streams/{stream_code}/sync-status",
+        headers=WORKSTATION_HEADERS,
         json={"sync_status": "syncing", "note": "恢复 4G 信号开始断点续传"},
     ).json()
     assert s_ing["sync_status"] == "syncing"
@@ -480,6 +503,7 @@ def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient
 
     s_done = client.post(
         f"/api/v1/streams/{stream_code}/sync-status",
+        headers=WORKSTATION_HEADERS,
         json={"sync_status": "synced", "note": "续传完毕，保留异常断电标识提醒复核"},
     ).json()
     assert s_done["sync_status"] == "synced"
@@ -506,10 +530,10 @@ def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient
         "wet_voice_hfr": 0.15,
         "cough_detected": False,
     }
-    t1 = client.post("/api/v1/devices/telemetry/ingest", json=tel_payload).json()
+    t1 = client.post("/api/v1/devices/telemetry/ingest", headers=WORKSTATION_HEADERS, json=tel_payload).json()
     assert t1["deduplicated"] is False
     assert t1["is_simulated"] is False
-    t2 = client.post("/api/v1/devices/telemetry/ingest", json=tel_payload).json()
+    t2 = client.post("/api/v1/devices/telemetry/ingest", headers=WORKSTATION_HEADERS, json=tel_payload).json()
     assert t2["deduplicated"] is True
     assert t2["session_id"] == t1["session_id"]
     assert t2["triggered_alerts"] == []
@@ -551,6 +575,7 @@ def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient):
     # 2. 注册开源数据集开发验证流（自动打上 [开源数据集 · 仅作开发验证] 水印），录入 1 正常 + 1 单次延迟 Marker
     reg = client.post(
         "/api/v1/streams/register",
+        headers=WORKSTATION_HEADERS,
         json={
             "device_sn": "NS-0108",
             "idempotency_key": "NS-0108:OPEN-DS-VERIFY:1000",
@@ -568,6 +593,7 @@ def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient):
 
     client.post(
         f"/api/v1/streams/{stream_code}/markers",
+        headers=WORKSTATION_HEADERS,
         json={
             "auto_slice_clips": True,
             "markers": [
@@ -580,6 +606,7 @@ def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient):
     # 3. 运行内置规则插件 baseline_rule_v1 -> 单次延迟非高危，触发防报警疲劳抑制（不建强告警工单）
     an1 = client.post(
         f"/api/v1/streams/{stream_code}/analyze",
+        headers=WORKSTATION_HEADERS,
         json={"plugin_name": "baseline_rule_v1", "create_alerts": True},
     )
     assert an1.status_code == 200, an1.text
@@ -594,6 +621,7 @@ def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient):
     # 4. 零改动热插拔算法研究生外部模型（ml_tcn_grad_v2）回写连续 2 次疑似 + 高危湿音 -> 递增版本并放行告警
     an2 = client.post(
         f"/api/v1/streams/{stream_code}/analyze",
+        headers=WORKSTATION_HEADERS,
         json={
             "create_alerts": True,
             "external_result": {

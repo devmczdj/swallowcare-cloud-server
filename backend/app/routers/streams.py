@@ -48,6 +48,7 @@ from ..schemas import (
     StreamRegisterRequest,
     StreamSyncStatusUpdateRequest,
 )
+from ..security import require_workstation_key
 from ..simulator import generate_5s_four_channel_clip
 
 router = APIRouter(prefix="/api/v1/streams", tags=["硬件连续数据流 · STM32微秒时钟对齐、离线幂等与可插拔算法"])
@@ -93,7 +94,7 @@ def get_algorithm_plugin_contract():
     }
 
 
-@router.post("/register")
+@router.post("/register", dependencies=[Depends(require_workstation_key)])
 def register_recording_stream(body: StreamRegisterRequest, db: Session = Depends(get_db)):
     """注册一条新的连续采集数据流（支持 idempotency_key 幂等去重、离线状态与模拟数据水印）。"""
     if body.sync_status not in VALID_SYNC_STATUSES:
@@ -245,7 +246,7 @@ def register_recording_stream(body: StreamRegisterRequest, db: Session = Depends
     }
 
 
-@router.post("/{stream_code}/markers")
+@router.post("/{stream_code}/markers", dependencies=[Depends(require_workstation_key)])
 def ingest_stream_markers(
     stream_code: str,
     body: StreamMarkersBatchRequest,
@@ -433,7 +434,7 @@ def ingest_stream_markers(
     }
 
 
-@router.post("/{stream_code}/sync-status")
+@router.post("/{stream_code}/sync-status", dependencies=[Depends(require_workstation_key)])
 def update_stream_sync_status(
     stream_code: str,
     body: StreamSyncStatusUpdateRequest,
@@ -488,7 +489,7 @@ def update_stream_sync_status(
     }
 
 
-@router.post("/{stream_code}/analyze")
+@router.post("/{stream_code}/analyze", dependencies=[Depends(require_workstation_key)])
 def analyze_recording_stream(
     stream_code: str,
     body: StreamAnalyzeRequest,
@@ -686,7 +687,7 @@ def analyze_recording_stream(
     }
 
 
-@router.get("/{stream_code}")
+@router.get("/{stream_code}", dependencies=[Depends(require_workstation_key)])
 def get_recording_stream_detail(stream_code: str, db: Session = Depends(get_db)):
     """查询连续数据流硬件时钟域、32-bit 回绕次数、离线同步/异常断电状态、模拟水印及关联 Marker 切片。"""
     stream = db.query(RecordingStream).filter(RecordingStream.stream_code == stream_code).first()
