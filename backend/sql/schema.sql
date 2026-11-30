@@ -130,12 +130,12 @@ CREATE TABLE IF NOT EXISTS swallow_sessions (
     smooth_rate_pct     REAL NOT NULL DEFAULT 92.0,
     swallow_grade       VARCHAR(8) NOT NULL DEFAULT 'II',      -- I | II | III | IV（由上位机提供）
     safety_score        INTEGER NOT NULL DEFAULT 88,           -- 0-100 探索性参考分（由上位机提供）
-    latency_ms          REAL NOT NULL DEFAULT 350.0,           -- 咽期启动潜伏期 EMD (<380ms 正常)
-    total_duration_s    REAL NOT NULL DEFAULT 1.55,            -- 单次吞咽总时程 PTT (<1.90s 正常)
-    pvdf_peak_v         REAL NOT NULL DEFAULT 0.82,            -- 喉部机械振动/PVDF 峰值 (V)
+    latency_ms          REAL NOT NULL DEFAULT 350.0,           -- 咽期启动潜伏期 EMD（≥380 ms 为暂定关注阈值，待核实）
+    total_duration_s    REAL NOT NULL DEFAULT 1.55,            -- 单次吞咽总时程 PTT（≥1.90 s 为暂定关注阈值，待核实）
+    pvdf_peak_v         REAL NOT NULL DEFAULT 0.82,            -- 喉部机械振动/PVDF 峰值（V）；>0.75 V 为待核实的暂定参考值，未用于当前分级
     emg1_rms_uv         REAL NOT NULL DEFAULT 138.0,           -- 舌骨上肌群 SEMG-1 RMS 强度 (μV)
-    symmetry_pct        REAL NOT NULL DEFAULT 80.0,            -- 双侧 sEMG 对称度 (>75% 正常)
-    wet_voice_hfr       REAL NOT NULL DEFAULT 0.18,            -- 吞咽后高频湿音比 (<0.35 正常)
+    symmetry_pct        REAL NOT NULL DEFAULT 80.0,            -- 双侧 sEMG 对称度（≤75% 为暂定关注阈值，待核实）
+    wet_voice_hfr       REAL NOT NULL DEFAULT 0.18,            -- 吞咽后高频湿音比（0.35 为暂定关注阈值，待核实）
     silent_aspiration_flag BOOLEAN NOT NULL DEFAULT 0,         -- 疑似隐性误吸标记（上位机输出）
     iddsi_food_tag      VARCHAR(64) DEFAULT 'IDDSI 2 微稠 · 浓米汤状',
     timeline_events_json TEXT NOT NULL DEFAULT '[]',           -- 单餐通俗化事件流 JSON

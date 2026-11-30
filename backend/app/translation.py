@@ -235,7 +235,7 @@ def classify_swallow_grade(
     wet_voice_hfr: float,
     cough_detected: bool,
 ) -> Tuple[str, int, bool, str]:
-    """SwallowGrade I-IV 四级客观分级算法（含隐性误吸保守一票否决规则）。"""
+    """按项目暂定阈值生成探索性 I–IV 分级，阈值依据与适用范围待核实。"""
     # 隐性误吸一票否决：高湿音(>=0.60)且无保护性咳嗽 或 极高湿音(>=0.70 统一红标阈值)
     silent_aspiration = (wet_voice_hfr >= 0.60 and not cough_detected) or (wet_voice_hfr >= HFR_HIGH_RISK_THRESHOLD)
     if silent_aspiration:
@@ -243,7 +243,7 @@ def classify_swallow_grade(
             "IV",
             31,
             True,
-            "检出吞咽后高频湿音且缺乏保护性咳嗽，触发疑似隐性误吸高危一票否决（非临床诊断），建议立即复核 5s 波形并维持 IDDSI 2 以上增稠饮食。",
+            "按项目暂定湿音规则标记为 IV 级疑似待复核。规则依据待核实，请由医护结合原始记录复核。",
         )
 
     abnormal_dims = 0
@@ -257,10 +257,10 @@ def classify_swallow_grade(
         abnormal_dims += 1
 
     if abnormal_dims >= 3 or wet_voice_hfr >= 0.45:
-        return ("III", 58, False, "存在明显咽期启动延迟与中度湿音风险，建议调整一口量并复测 V-VST。")
+        return ("III", 58, False, "按项目暂定阈值标记为 III 级疑似待复核，规则依据待核实。")
     if abnormal_dims >= 1:
-        return ("II", 78, False, "吞咽节律轻度波动，整体安全可控，建议坚持餐前 CTAR 跟练与小口慢咽。")
-    return ("I", 94, False, "四维吞咽生物标志物均处于正常区间，吞咽协同平稳。")
+        return ("II", 78, False, "按项目暂定阈值标记为 II 级，供医护复核，规则依据待核实。")
+    return ("I", 94, False, "本次指标未触发项目暂定规则，分级依据待核实。")
 
 
 def score_kubota_wst(elapsed_sec: float, swallow_count: int, choking_level: str) -> Tuple[int, str]:

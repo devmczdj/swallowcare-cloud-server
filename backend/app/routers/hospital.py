@@ -200,15 +200,15 @@ def get_patient_assessment(
             else "吞咽功能处于可控随访状态，请结合床旁三量表综合调整方案。"
         ),
         "biomarkers": [
-            {"key": "latency_ms", "label": "咽期启动潜伏期", "value": sess.latency_ms, "unit": "ms", "normal_rule": "<380 ms", "abnormal": sess.latency_ms >= 380.0},
-            {"key": "total_duration_s", "label": "吞咽总时程", "value": sess.total_duration_s, "unit": "s", "normal_rule": "<1.90 s", "abnormal": sess.total_duration_s >= 1.90},
-            {"key": "symmetry_pct", "label": "双侧 sEMG 对称度", "value": sess.symmetry_pct, "unit": "%", "normal_rule": ">75%", "abnormal": sess.symmetry_pct <= 75.0},
+            {"key": "latency_ms", "label": "咽期启动潜伏期", "value": sess.latency_ms, "unit": "ms", "normal_rule": "<380 ms（暂定参考，待核实）", "abnormal": sess.latency_ms >= 380.0},
+            {"key": "total_duration_s", "label": "吞咽总时程", "value": sess.total_duration_s, "unit": "s", "normal_rule": "<1.90 s（暂定参考，待核实）", "abnormal": sess.total_duration_s >= 1.90},
+            {"key": "symmetry_pct", "label": "双侧 sEMG 对称度", "value": sess.symmetry_pct, "unit": "%", "normal_rule": ">75%（暂定参考，待核实）", "abnormal": sess.symmetry_pct <= 75.0},
             {
                 "key": "wet_voice_hfr",
                 "label": "吞咽后声门湿音比",
                 "value": sess.wet_voice_hfr,
                 "unit": "HFR",
-                "normal_rule": f"<{HFR_WARN_THRESHOLD:.2f} (≥{HFR_HIGH_RISK_THRESHOLD:.2f} 高危)",
+                "normal_rule": f"<{HFR_WARN_THRESHOLD:.2f} （≥{HFR_HIGH_RISK_THRESHOLD:.2f} 项目高危标记，暂定待核实）",
                 "abnormal": sess.wet_voice_hfr >= HFR_WARN_THRESHOLD,
             },
         ],
