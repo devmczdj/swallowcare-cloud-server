@@ -1,3 +1,5 @@
+import { loadFinal } from "./clinical-draft.js";
+
 const demoText = "演示／模拟数据，非真实临床记录";
 const riskOrder = { IV: 0, III: 1, II: 2, I: 3 };
 const statusNames = { red: "重点复核", yellow: "关注", normal: "常规" };
@@ -88,6 +90,7 @@ function reportHTML({ assessment: a, report, trends, user, demo, unavailable }) 
       : "本会话暂无疑似事件标记，建议结合 VFSS/FEES 复核";
   const meta = a.exploratory_score_meta;
   const archive = a.pdf_archive;
+  const final = loadFinal(user, a);
   return `
     <header class="report-heading">
       <div><p class="subtle kicker">普通版 · 单次会话</p><h1>医生结论单</h1>
@@ -125,6 +128,9 @@ function reportHTML({ assessment: a, report, trends, user, demo, unavailable }) 
       <p class="subtle">正式 PDF 归档由 V1.0 PC 上位机生成并上传，网页控制台展示归档结果并提供打印版式预览。</p>
       <dl class="signatures"><div><dt>当前复核人／工牌</dt><dd>${escape(user.display_name)} / ${escape(user.badge_no || "未登记")}</dd></div>
       <div><dt>复核时间（打印预览）</dt><dd data-review-date>待预览</dd></div><div><dt>手写签名</dt><dd class="signature-line"></dd></div></dl>
+      ${final ? `<details class="screen-only"><summary>查看本标签页复核定稿</summary>
+        <p>${escape(final.signedBy)} · ${escape(dateLabel(final.signedAt))}</p>
+        ${watermark(final.simulated)}<p class="signed-opinion">${escape(final.opinion || "未填写复核意见")}</p></details>` : ""}
       <button type="button" class="screen-only" data-action="preview">预览／打印一页报告</button>
     </section>`;
 }
@@ -172,7 +178,7 @@ export async function renderDoctor({ view, api, active, user, showStatus, profes
           api(`portal/trends?clinical_console=true&patient_id=${patient.patient_id}&days=14`),
         ]);
         if (!active() || request !== selection) return;
-        const demo = isDemo(assessment) || isDemo(session.value?.sync_and_provenance)
+        const demo = loadFinal(user, assessment)?.simulated || isDemo(assessment) || isDemo(session.value?.sync_and_provenance)
           || Boolean(patient.latest_is_simulated || patient.latest_watermark_label);
         showStatus(hasDemo || demo, `上位机至云端：${syncLabel(assessment)}`);
         report.innerHTML = reportHTML({

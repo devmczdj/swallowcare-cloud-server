@@ -60,6 +60,11 @@ router = APIRouter(prefix="/api/v1/hospital", tags=["09-12/29-32 医院医治护
 GRADE_PRIORITY = {"IV": 0, "III": 1, "II": 2, "I": 3}
 
 
+def _require_professional_role(clinician: User) -> None:
+    if clinician.role not in {"doctor", "slp"}:
+        raise HTTPException(status_code=403, detail="专业精读和改判仅向医生与言语治疗师开放")
+
+
 def _impedance(device: Optional[Device]) -> dict:
     return {
         name: getattr(device, f"z_{name}_kohm") if device else None
@@ -253,6 +258,7 @@ def get_mdt_triage(
 @router.get("/patients/{patient_id}/assessment")
 def get_patient_assessment(
     patient_id: int,
+    session_id: Optional[int] = Query(default=None),
     clinician: User = Depends(require_verified_clinician),
     db: Session = Depends(get_db),
 ):
@@ -261,12 +267,11 @@ def get_patient_assessment(
     if patient is None:
         raise HTTPException(status_code=404, detail="患者档案不存在")
 
-    sess = (
-        db.query(SwallowSession)
-        .filter(SwallowSession.patient_id == patient.id)
-        .order_by(SwallowSession.started_at.desc())
-        .first()
-    )
+    sessions = db.query(SwallowSession).filter(SwallowSession.patient_id == patient.id)
+    if session_id is not None:
+        _require_professional_role(clinician)
+        sessions = sessions.filter(SwallowSession.id == session_id)
+    sess = sessions.order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).first()
     if sess is None:
         raise HTTPException(status_code=404, detail="该患者暂无客观监测记录")
 
@@ -381,10 +386,13 @@ def get_patient_assessment(
 @router.get("/sessions/{session_id}/waveforms")
 def get_session_waveforms(
     session_id: int,
+    professional: bool = Query(default=False),
     clinician: User = Depends(require_verified_clinician),
     db: Session = Depends(get_db),
 ):
     """11 浅底四通道 5s 生理示波精读（降采样 50Hz / 250点，直接适配微信 Canvas 2D 高帧率绘制）。"""
+    if professional:
+        _require_professional_role(clinician)
     sess = db.query(SwallowSession).filter(SwallowSession.id == session_id).first()
     if sess is None:
         raise HTTPException(status_code=404, detail="监测会话不存在")
@@ -395,6 +403,16 @@ def get_session_waveforms(
         .order_by(WaveformClip.clip_index.asc())
         .all()
     )
+    events = _stored_report(sess).get("events", []) if professional else []
+    event_metrics = {
+        event["event_seq"]: {
+            key: event[key]
+            for key in ("emd_ms", "wet_voice_hfr", "onset_sec", "pvdf_peak_sec", "wet_voice_sec", "peak_vib_v")
+            if type(event.get(key)) in {int, float}
+        }
+        for event in events
+        if isinstance(event, dict) and type(event.get("event_seq")) is int
+    } if isinstance(events, list) else {}
     return {
         "session_id": sess.id,
         "session_code": sess.session_code,
@@ -411,6 +429,10 @@ def get_session_waveforms(
         "is_simulated": sess.is_simulated,
         "data_origin": sess.data_origin,
         "watermark_label": format_data_watermark(sess.is_simulated, sess.data_origin),
+        **({
+            "workstation_algo_version": sess.workstation_algo_version,
+            "upload_source": sess.source_mode,
+        } if professional else {}),
         "channel_specs": [
             {"key": "emg1_uv", "label": "SEMG-1 舌骨上肌群 sEMG", "calibration": "50μV (1kHz int32 ADC)", "color": "#0F766E"},
             {"key": "emg2_uv", "label": "SEMG-2 舌骨下肌群 sEMG", "calibration": "50μV (1kHz int32 ADC)", "color": "#0284C7"},
@@ -438,6 +460,7 @@ def get_session_waveforms(
                 "sample_rate_hz": c.sample_rate_hz,
                 "peak_pressure_kpa": c.peak_pressure_kpa,
                 "ai_category": c.ai_category,
+                **({"event_metrics": event_metrics.get(c.clip_index, {})} if professional else {}),
                 "ai_summary": c.ai_summary,
                 "review_status": c.review_status,
                 "reviewed_by_slp": c.reviewed_by_slp,
@@ -461,6 +484,8 @@ def review_waveform_clip(
     db: Session = Depends(get_db),
 ):
     """11 SLP / 医师双签复核（确认误吸高危 / 剔除说话伪影），联动流转 32 MDT 工单状态机。"""
+    if body.grade_code is not None:
+        _require_professional_role(clinician)
     if body.decision is None and body.grade_code is None:
         raise HTTPException(status_code=422, detail="请提供 decision 或 grade_code")
     if body.decision is not None and body.decision not in {"confirmed_high_risk", "artifact_dismissed"}:
@@ -525,9 +550,12 @@ def review_waveform_clip(
 @router.get("/sessions/{session_id}/review-audit")
 def get_review_audit(
     session_id: int,
+    professional: bool = Query(default=False),
     clinician: User = Depends(require_verified_clinician),
     db: Session = Depends(get_db),
 ):
+    if professional:
+        _require_professional_role(clinician)
     if db.get(SwallowSession, session_id) is None:
         raise HTTPException(status_code=404, detail="监测会话不存在")
     clip_codes = db.query(WaveformClip.clip_code).filter(WaveformClip.session_id == session_id)
@@ -851,12 +879,15 @@ def reply_mdt_ticket(
 
 @router.get("/research/export")
 def export_desensitized_research_data(
+    professional: bool = Query(default=False),
     fmt: str = Query(default="json", description="json | csv"),
     exclude_simulated: bool = Query(default=False, description="设为 true 时自动过滤 is_simulated 模拟数据，防污染科研集"),
     clinician: User = Depends(require_verified_clinician),
     db: Session = Depends(get_db),
 ):
     """32 课题组科研脱敏数据包导出（严格校验 0 明文 PII，含模拟水印/离线同步/异常断电溯源列）。"""
+    if professional:
+        _require_professional_role(clinician)
     q = db.query(SwallowSession).order_by(SwallowSession.started_at.desc())
     if exclude_simulated:
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
@@ -870,6 +901,8 @@ def export_desensitized_research_data(
             .order_by(ClinicalScale.created_at.desc())
             .first()
         )
+        if professional and exclude_simulated and s.data_origin == "simulated":
+            continue
         records.append({
             "patient_uuid": p.patient_uuid if p else "",
             "gender": p.gender if p else "",
@@ -901,6 +934,16 @@ def export_desensitized_research_data(
             "pdt_kpa_at_comfort": latest_comfort.pdt_kpa_at_record if latest_comfort else None,
         })
 
+    if professional:
+        fields = (
+            "patient_uuid", "birth_decade", "swallow_event_count", "avg_duration_s",
+            "avg_interval_s", "swallow_grade", "latency_ms", "total_duration_s",
+            "symmetry_pct", "wet_voice_hfr", "is_simulated", "watermark_label",
+        )
+        records = [{field: record[field] for field in fields} for record in records]
+        for record in records:
+            if record["swallow_grade"] not in GRADE_PRIORITY:
+                record["swallow_grade"] = None
     if fmt == "csv":
         buf = io.StringIO()
         fieldnames = list(records[0].keys()) if records else ["patient_uuid"]

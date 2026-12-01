@@ -1,4 +1,5 @@
 import { renderDoctor } from "./doctor.js";
+import { renderProfessional } from "./professional.js";
 import { renderNurse } from "./nurse.js";
 
 const byId = id => document.getElementById(id);
@@ -14,13 +15,14 @@ let disposePage;
 const context = { patientId: null, sessionId: null, clipId: null };
 const remember = next => Object.assign(context, next);
 
-async function api(path, { method = "GET", body } = {}) {
+async function api(path, { method = "GET", body, asText = false } = {}) {
   const headers = new Headers();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (body) headers.set("Content-Type", "application/json");
   const response = await fetch(`/api/v1/${path}`, {
     method, headers, body: body ? JSON.stringify(body) : undefined,
   });
+  if (asText && response.ok) return response.text();
   const data = await response.json();
   if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "请求失败，请检查输入后重试。");
   return data;
@@ -68,17 +70,14 @@ function renderPage(page) {
   showStatus(true);
   const props = {
     view, api, user, showStatus, active: () => pageVersion === version,
-    professional: () => renderPage("professional"), context, remember,
+    professional: () => renderPage("professional"), doctor: () => renderPage("doctor"), context, remember,
   };
   if (page === "doctor") return renderDoctor(props);
   if (page === "nurse") {
     disposePage = renderNurse(props);
     return;
   }
-  const panel = empty(pages[page], "四通道波形精读与事件改判将在 Batch 4 开放。");
-  if (context.patientId != null) {
-    panel.append(element("p", `已保留患者编号索引 ${context.patientId}／会话 ${context.sessionId ?? "—"}／切片 ${context.clipId ?? "—"}`));
-  }
+  disposePage = renderProfessional(props);
 }
 
 function verifyBadge() {

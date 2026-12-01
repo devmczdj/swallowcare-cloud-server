@@ -1126,3 +1126,54 @@ def test_batch3_nurse_workflow_closes_loop(client: TestClient):
     assert refreshed["workflow_stage"] == "CLOSED"
     with SessionLocal() as db:
         assert db.query(CareMessage).filter_by(patient_id=patient_id, content_text="Batch 3 演示回访").one().sender_role == "nurse"
+
+
+def test_batch4_professional_context_and_nurse_isolation(client: TestClient):
+    from app.database import SessionLocal
+    from app.models import SwallowSession
+
+    with SessionLocal() as db:
+        demo = db.query(SwallowSession).filter_by(session_code="SC-20261120-03").one()
+        patient_id, session_id = demo.patient_id, demo.id
+
+    doctor = _headers(_login(client, "doctor")["access_token"])
+    nurse = _headers(_login(client, "nurse")["access_token"])
+    slp = _headers(_login(client, "slp")["access_token"])
+    base = "/api/v1/hospital"
+    waveforms = f"{base}/sessions/{session_id}/waveforms"
+    audit = f"{base}/sessions/{session_id}/review-audit?professional=true"
+    assessment = f"{base}/patients/{patient_id}/assessment?session_id={session_id}"
+    assert client.get("/console/professional.js").status_code == 200
+    assert client.get(waveforms, headers=nurse).status_code == 200
+    for path in (assessment, audit, waveforms + "?professional=true", base + "/research/export?professional=true"):
+        assert client.get(path, headers=nurse).status_code == 403
+    assert client.get(assessment, headers=doctor).json()["session_id"] == session_id
+    assert client.get(assessment.replace(f"/patients/{patient_id}/", f"/patients/{patient_id + 1}/"), headers=doctor).status_code == 404
+    scope = client.get(waveforms + "?professional=true", headers=slp).json()
+    assert len(scope["clips"]) == 3 and scope["is_simulated"] is True
+    first = scope["clips"][0]
+    assert first["event_metrics"]["emd_ms"] == 590
+    assert first["event_metrics"]["wet_voice_sec"] == 3.30
+    review_path = f"{base}/waveforms/{first['clip_id']}/review"
+    data = {"grade_code": "wet_voice", "onset_sec": 1.234, "offset_sec": 3.567, "recomputed_ptt_s": 2.333, "reviewer_note": "专业页手工边界"}
+    assert client.post(review_path, headers=nurse, json=data).status_code == 403
+    result = client.post(review_path, headers=slp, json=data)
+    assert result.status_code == 200 and result.json()["review_status"] == "wet_voice"
+    item = client.get(audit, headers=doctor).json()[0]
+    assert item["clip_id"] == first["clip_id"] and item["to_status"] == "wet_voice"
+    assert (item["onset_sec"], item["offset_sec"], item["recomputed_ptt_s"]) == (1.234, 3.567, 2.333)
+
+
+def test_batch4_structured_research_exports(client: TestClient):
+    headers = _headers(_login(client, "doctor")["access_token"])
+    url = "/api/v1/hospital/research/export?professional=true"
+    response = client.get(url, headers=headers).json()
+    assert response["pii_scrubbed"] and response["records"]
+    blocked = {"full_name", "phone_masked", "openid", "patient_code", "diagnosis", "session_code", "workstation_id"}
+    assert not any(blocked.intersection(record) for record in response["records"])
+    filtered = client.get(url + "&exclude_simulated=true", headers=headers).json()
+    assert not any(record["is_simulated"] for record in filtered["records"])
+    csv = client.get(url + "&fmt=csv", headers=headers)
+    assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
+    assert "patient_uuid" in csv.text.splitlines()[0]
+    assert not any(field in csv.text.splitlines()[0].split(",") for field in blocked)

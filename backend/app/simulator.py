@@ -483,6 +483,12 @@ def seed_demo_data_if_empty(db: Session) -> None:
         wet_voice_hfr=0.74,
         silent_aspiration_flag=True,
         iddsi_food_tag="IDDSI 2 微稠 · 浓米汤状",
+        report_summary_json=json.dumps({"events": [
+            {"event_seq": 1, "emd_ms": 590, "wet_voice_hfr": 0.74,
+             "onset_sec": 1.85, "pvdf_peak_sec": 2.44, "wet_voice_sec": 3.30},
+            {"event_seq": 2, "emd_ms": 445, "wet_voice_hfr": 0.28,
+             "onset_sec": 1.85, "pvdf_peak_sec": 2.295},
+        ]}),
         timeline_events_json=json.dumps(lunch_timeline, ensure_ascii=False),
     )
     s_lin = SwallowSession(
