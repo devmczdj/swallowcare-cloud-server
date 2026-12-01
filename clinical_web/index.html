@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>咽安护 · 临床控制台</title>
+  <link rel="stylesheet" href="./icons.css">
   <link rel="stylesheet" href="./console.css">
   <link rel="stylesheet" href="./professional.css">
   <script type="module" src="./console.js"></script>
@@ -11,14 +12,14 @@
 <body>
   <header class="masthead">
     <div class="frame topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">＋</span><div><strong>咽安护</strong><small>临床控制台</small></div></div>
+      <div class="brand"><span class="brand-mark"><span class="icon icon-cross"></span></span><div><strong>咽安护</strong><small>临床控制台</small></div></div>
       <nav id="navigation" aria-label="临床页面" hidden></nav>
       <span id="identity">尚未登录</span>
     </div>
-    <div class="disclaimer"><div class="frame"><strong>非诊断声明</strong> 此页仅供筛查与复核。疑似信号建议结合 VFSS/FEES 复核。</div></div>
+    <div class="disclaimer"><div class="frame"><span class="icon icon-info"></span><strong>非诊断声明</strong> 此页仅供筛查与复核。疑似信号建议结合 VFSS/FEES 复核。</div></div>
     <div class="provenance"><div class="frame status-line">
-      <strong id="watermark" hidden>演示／模拟数据，非真实临床记录</strong>
-      <span>V1.0 上位机结果只读</span><span id="sync" role="status">云端同步待查询</span>
+      <strong id="watermark" hidden><span class="icon icon-flask-conical icon-sm"></span>演示／模拟数据，非真实临床记录</strong>
+      <span><span class="icon icon-lock icon-sm"></span>V1.0 上位机结果只读</span><span id="sync" role="status">云端同步待查询</span>
     </div></div>
   </header>
   <main class="frame">

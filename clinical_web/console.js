@@ -1,11 +1,22 @@
-import { renderDoctor } from "./doctor.js";
+import { escape, renderDoctor } from "./doctor.js";
+import { icon } from "./icons.js";
 import { renderProfessional } from "./professional.js";
 import { renderNurse } from "./nurse.js";
 
 const byId = id => document.getElementById(id);
-const roleNames = { doctor: "医生", slp: "言语治疗师", nurse: "护士", patient: "患者", family: "家属" };
+const roleNames = {
+  doctor: ["stethoscope", "医生"],
+  slp: ["speech", "言语治疗师"],
+  nurse: ["heart-pulse", "护士"],
+  patient: ["user-round", "患者"],
+  family: ["users-round", "家属"],
+};
 const clinicianRoles = new Set(["doctor", "slp", "nurse"]);
-const pages = { doctor: "医生结论页", nurse: "护士监测页", professional: "专业详情页" };
+const pages = {
+  doctor: ["file-text", "医生结论页"],
+  nurse: ["heart-pulse", "护士监测页"],
+  professional: ["audio-waveform", "专业详情页"],
+};
 const view = byId("view");
 let token;
 let user;
@@ -36,7 +47,8 @@ function element(tag, text, className) {
 }
 
 function button(label, run) {
-  const node = element("button", label);
+  const node = element("button");
+  node.innerHTML = label;
   node.type = "button";
   node.addEventListener("click", run);
   return node;
@@ -47,14 +59,16 @@ function notice(message = "") {
   byId("notice").hidden = !message;
 }
 
-function showStatus(simulated, syncText = "云端同步待查询") {
+function showStatus(simulated, syncText = "云端同步待查询", syncIcon = "cloud") {
   byId("watermark").hidden = !simulated;
-  byId("sync").textContent = syncText;
+  byId("sync").innerHTML = `${icon(syncIcon, "icon-sm")}${escape(syncText)}`;
 }
 
-function empty(title, message) {
+function empty(title, message, iconName = "info") {
   const section = element("section", undefined, "empty");
-  section.append(element("h1", title), element("p", message));
+  const heading = element("h1");
+  heading.innerHTML = `${icon(iconName)}${escape(title)}`;
+  section.append(heading, element("p", message));
   view.replaceChildren(section);
   return section;
 }
@@ -81,7 +95,7 @@ function renderPage(page) {
 }
 
 function verifyBadge() {
-  const panel = empty("核验执业工牌", "填写机构、工牌号与 MDT 组后提交核验。");
+  const panel = empty("核验执业工牌", "填写机构、工牌号与 MDT 组后提交核验。", "clipboard-check");
   const form = element("form", undefined, "fields");
   for (const [key, label] of [["hospital_name", "机构名称"], ["badge_no", "工牌号"], ["mdt_group", "MDT 组"]]) {
     const field = element("label", label);
@@ -116,20 +130,23 @@ function renderIdentity() {
   disposePage = undefined;
   ++pageVersion;
   document.body.classList.remove("print-preview");
-  byId("identity").textContent = user ? `${user.display_name} / ${roleNames[user.role]}` : "尚未登录";
+  byId("identity").innerHTML = user
+    ? `${icon(roleNames[user.role][0], "icon-sm")}<span>${escape(user.display_name)} / ${escape(roleNames[user.role][1])}</span>`
+    : `${icon("user-round", "icon-sm")}<span>尚未登录</span>`;
   const nav = byId("navigation");
   nav.replaceChildren();
   nav.hidden = true;
   showStatus(Boolean(user));
-  if (!user) return empty("临床工作台登录", "同意使用演示数据后，选择角色进入工作台。");
+  if (!user) return empty("临床工作台登录", "同意使用演示数据后，选择角色进入工作台。", "user-round");
   if (!clinicianRoles.has(user.role)) {
-    return empty("患者／家属权限", "患者/家属端仅看普通版，已物理剥离波形且无临床控制台访问权限。");
+    return empty("患者／家属权限", "患者/家属端仅看普通版，已物理剥离波形且无临床控制台访问权限。", "lock");
   }
   if (!user.badge_verified) return verifyBadge();
   nav.hidden = false;
   const available = user.role === "nurse" ? ["nurse"] : ["doctor", "nurse", "professional"];
   for (const page of available) {
-    const item = button(pages[page], () => renderPage(page));
+    const [iconName, label] = pages[page];
+    const item = button(`${icon(iconName, "icon-sm")} ${label}`, () => renderPage(page));
     item.dataset.page = page;
     nav.append(item);
   }
@@ -157,7 +174,7 @@ async function login(role) {
   }
 }
 
-for (const [role, label] of Object.entries(roleNames)) {
-  byId("roles").append(button(label, () => login(role)));
+for (const [role, [iconName, label]] of Object.entries(roleNames)) {
+  byId("roles").append(button(`${icon(iconName, "icon-sm")} ${label}`, () => login(role)));
 }
 renderIdentity();

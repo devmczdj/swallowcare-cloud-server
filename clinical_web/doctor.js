@@ -1,4 +1,5 @@
 import { loadFinal } from "./clinical-draft.js";
+import { icon } from "./icons.js";
 
 const demoText = "演示／模拟数据，非真实临床记录";
 const riskOrder = { IV: 0, III: 1, II: 2, I: 3 };
@@ -8,7 +9,7 @@ export const escape = value => String(value ?? "—").replace(/[&<>"']/g, char =
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[char]);
 export const isDemo = record => Boolean(record?.is_simulated || record?.watermark_label);
-export const watermark = visible => visible ? `<span class="demo-mark">${demoText}</span>` : "";
+export const watermark = visible => visible ? `<span class="demo-mark">${icon("flask-conical", "icon-sm")}${demoText}</span>` : "";
 export const fmt = (value, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) : "—";
 
 function dateLabel(value) {
@@ -26,17 +27,33 @@ export function syncLabel(record) {
   ].filter(Boolean).join(" / ");
 }
 
+export function syncKind(record) {
+  if (record?.abnormal_shutdown) return "power-off";
+  if (record?.is_offline_capture) return "wifi-off";
+  if (record?.sync_status === "synced") return "cloud-check";
+  if (record?.sync_status === "syncing") return "cloud-upload";
+  if (record?.sync_status === "unsynced") return "cloud-off";
+  return "cloud";
+}
+
+export function syncBadge(record, label = syncLabel(record)) {
+  const kind = syncKind(record);
+  const attention = ["power-off", "wifi-off", "cloud-off"].includes(kind);
+  return `<span class="sync-chip${attention ? " attention" : ""}">${icon(kind, "icon-sm")}${escape(label)}</span>`;
+}
+
 function patientButton(patient) {
   const risk = statusClass(patient.alert_level);
-  const status = patient.latest_session_id ? syncLabel({
+  const latest = {
     sync_status: patient.latest_sync_status,
     is_offline_capture: patient.latest_is_offline_capture,
     abnormal_shutdown: patient.latest_abnormal_shutdown,
-  }) : "暂无会话";
+  };
+  const riskIcon = risk === "normal" ? "clipboard-check" : "flag";
   return `<button class="patient-row" type="button" data-patient="${escape(patient.patient_id)}" aria-pressed="false">
-    <span class="patient-line"><strong>${escape(patient.masked_name)}</strong><span class="risk ${risk}">${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></span>
+    <span class="patient-line"><strong>${escape(patient.masked_name)}</strong><span class="risk ${risk}">${icon(riskIcon)}${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></span>
     <span class="subtle">${escape(patient.patient_code)} · ${escape(patient.diagnosis)}</span>
-    <span class="subtle">${status}</span>
+    ${patient.latest_session_id ? syncBadge(latest) : `<span class="sync-chip">${icon("cloud-off", "icon-sm")}暂无会话</span>`}
     ${watermark(patient.latest_is_simulated || patient.latest_watermark_label)}
   </button>`;
 }
@@ -76,7 +93,7 @@ function trendSummary(rows, simulated, unavailable) {
     <dl class="stats">${items.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
-function reportHTML({ assessment: a, report, trends, user, demo, unavailable }) {
+function reportHTML({ assessment: a, patient, report, trends, user, demo, unavailable }) {
   const q = a.quality_gate;
   const warnings = [
     q.electrode_detached && `电极阻抗 ${fmt(q.max_impedance_kohm, 1)} kΩ（≥50 kΩ）`,
@@ -91,39 +108,41 @@ function reportHTML({ assessment: a, report, trends, user, demo, unavailable }) 
   const meta = a.exploratory_score_meta;
   const archive = a.pdf_archive;
   const final = loadFinal(user, a);
+  const risk = statusClass(patient.alert_level);
   return `
     <header class="report-heading">
-      <div><p class="subtle kicker">普通版 · 单次会话</p><h1>医生结论单</h1>
-      <p class="subtle">${escape(a.masked_name)} · ${escape(a.patient_code)} / ${escape(a.session_code)}</p>
-      <p class="subtle">采集时间 ${escape(dateLabel(report?.sync_and_provenance?.started_at))} ／ ${syncLabel(a)}</p>
+      <div><h1>医生结论单 <span class="edition-badge">普通版 · 单次会话</span></h1>
+      <div class="patient-identity"><strong>${escape(a.masked_name)}</strong><span>${escape(a.patient_code)}</span>
+        <span class="risk ${risk}">${icon(risk === "normal" ? "clipboard-check" : "flag")}${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></div>
+      <div class="session-meta"><span>${escape(a.session_code)}</span><span>采集时间 ${escape(dateLabel(report?.sync_and_provenance?.started_at))}</span>${syncBadge(a)}</div>
       ${watermark(demo)}</div>
-      <button type="button" class="primary screen-only" data-action="professional">进入专业详情页（四通道波形与事件复核）</button>
+      <button type="button" class="primary screen-only" data-action="professional">${icon("audio-waveform", "icon-sm")}进入专业详情页（四通道波形与事件复核）</button>
     </header>
     <section class="conclusion">
-      <h2>${title}</h2>
+      <h2>${icon(a.suspected_count || a.silent_aspiration_flag ? "flag" : "clipboard-check", a.suspected_count || a.silent_aspiration_flag ? "attention-icon" : "")}${title}</h2>
       <dl class="stats"><div><dt>有效次数</dt><dd>${fmt(a.valid_count)}</dd></div>
       <div><dt>疑似次数</dt><dd>${fmt(a.suspected_count)}</dd></div>
       <div><dt>总吞咽次数</dt><dd>${fmt(a.total_swallows)}</dd></div></dl>
     </section>
     <section class="quality ${warnings.length ? "quality-warning" : ""}">
-      <strong>数据质量门控</strong>
+      <strong>${icon(warnings.length ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong>
       <span>${warnings.length ? warnings.join(" · ") : "未触发已记录的质量门控提示"}</span>
       ${warnings.length ? "<small>解释结论前请核对数据完整性。</small>" : ""}
     </section>
     <div class="interpretation">
-      <section><h2>探索性评分 · 未验证</h2><p class="score">${fmt(a.safety_score)} <small>/ 100</small></p>
+      <section><h2 class="icon-heading">${icon("gauge")}探索性评分 · 未验证</h2><p class="score">${fmt(a.safety_score)} <small>/ 100</small></p>
       <p class="subtle">建议权重 ${escape(meta.suggested_weights.join("/"))}，分段 ${escape(meta.suggested_cutoffs.join("/"))}，待临床确认。</p></section>
-      <section><h2>PAS / DIGEST 对照说明</h2><p>${escape(a.pas_digest_reference)}</p>
+      <section><h2 class="icon-heading">${icon("scale")}PAS / DIGEST 对照说明</h2><p>${escape(a.pas_digest_reference)}</p>
       <p class="subtle">PAS 1–2：未进入气道或浅渗入后排出；3–5：渗入；6–8：误吸。DIGEST 结合吞咽安全性与效率分级。</p>
       <p class="subtle"><a href="https://pubmed.ncbi.nlm.nih.gov/8721066/" target="_blank" rel="noopener">PAS 原始量表</a> · <a href="https://mdanderson.cloud-cme.com/assets/mdanderson/activities/36639/DIGEST_Manual_REVISE_2024.pdf" target="_blank" rel="noopener">DIGEST 手册</a></p></section>
     </div>
-    <section class="report-section"><h2>关键指标与规则命中说明</h2>
+    <section class="report-section"><h2 class="icon-heading">${icon("clipboard-list")}关键指标与规则命中说明</h2>
     ${unavailable.report ? '<p class="subtle">上位机会话报告暂不可用，当前显示评估单指标。</p>' : ""}
     <div class="table-scroll"><table><thead><tr><th scope="col">指标</th><th scope="col">记录值</th><th scope="col">项目门槛</th><th scope="col">规则标记</th></tr></thead>
     <tbody>${biomarkerRows(a, report)}</tbody></table></div></section>
-    <section class="report-section"><h2>近期顺畅率摘要</h2>
+    <section class="report-section"><h2 class="icon-heading">${icon("heart-pulse")}近期顺畅率摘要</h2>
     ${trendSummary(trends, demo, unavailable.trends)}</section>
-    <section class="report-section archive"><h2>报告归档与签名</h2>
+    <section class="report-section archive"><h2 class="icon-heading">${icon("file-text")}报告归档与签名</h2>
       <p><strong>${archive.status === "archived" ? "已归档" : "待上位机归档"}</strong> <span class="file-name">${escape(archive.filename)}</span></p>
       <p class="subtle">正式 PDF 归档由 V1.0 PC 上位机生成并上传，网页控制台展示归档结果并提供打印版式预览。</p>
       <dl class="signatures"><div><dt>当前复核人／工牌</dt><dd>${escape(user.display_name)} / ${escape(user.badge_no || "未登记")}</dd></div>
@@ -131,15 +150,15 @@ function reportHTML({ assessment: a, report, trends, user, demo, unavailable }) 
       ${final ? `<details class="screen-only"><summary>查看本标签页复核定稿</summary>
         <p>${escape(final.signedBy)} · ${escape(dateLabel(final.signedAt))}</p>
         ${watermark(final.simulated)}<p class="signed-opinion">${escape(final.opinion || "未填写复核意见")}</p></details>` : ""}
-      <button type="button" class="screen-only" data-action="preview">预览／打印一页报告</button>
+      <button type="button" class="screen-only" data-action="preview">${icon("file-text", "icon-sm")}预览／打印一页报告</button>
     </section>`;
 }
 
 export async function renderDoctor({ view, api, active, user, showStatus, professional, context, remember }) {
-  view.innerHTML = `<div class="doctor-layout"><aside class="patient-list"><h2>患者切换</h2><div data-patients></div></aside>
+  view.innerHTML = `<div class="doctor-layout"><aside class="patient-list"><h2>${icon("users-round")}患者切换</h2><div data-patients></div></aside>
     <article class="report-sheet" aria-live="polite"><p>正在读取患者列表…</p></article></div>
-    <div class="print-controls" hidden><button type="button" data-action="close">返回结论页</button>
-    <button type="button" class="primary" data-action="print">打开系统打印预览</button></div>`;
+    <div class="print-controls" hidden><button type="button" data-action="close">${icon("clipboard-list", "icon-sm")}返回结论页</button>
+    <button type="button" class="primary" data-action="print">${icon("file-text", "icon-sm")}打开系统打印预览</button></div>`;
   const report = view.querySelector(".report-sheet");
   const patientList = view.querySelector("[data-patients]");
   let selection = 0;
@@ -182,7 +201,7 @@ export async function renderDoctor({ view, api, active, user, showStatus, profes
           || Boolean(patient.latest_is_simulated || patient.latest_watermark_label);
         showStatus(hasDemo || demo, `上位机至云端：${syncLabel(assessment)}`);
         report.innerHTML = reportHTML({
-          assessment, report: session.value, trends: trend.value?.series ?? [], user, demo,
+          assessment, patient, report: session.value, trends: trend.value?.series ?? [], user, demo,
           unavailable: { report: session.status === "rejected", trends: trend.status === "rejected" },
         });
         report.querySelector('[data-action="professional"]').onclick = professional;

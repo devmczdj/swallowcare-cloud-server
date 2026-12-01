@@ -1,9 +1,11 @@
 import { escape, fmt, isDemo, syncLabel, watermark } from "./doctor.js";
+import { icon } from "./icons.js";
 import { channelsFor, drawEnvelopeSpectrum, drawWaveforms } from "./professional-waveform.js";
 import { loadFinal, storeFinal } from "./clinical-draft.js";
 
 const grades = [["normal", "正常"], ["delay", "疑似延迟"], ["wet_voice", "疑似湿音"], ["artifact", "伪影"]];
 const gradeLabels = Object.fromEntries(grades);
+const gradeIcons = { normal: "clipboard-check", delay: "heart-pulse", wet_voice: "flag", artifact: "power-off" };
 const snippets = [
   "存在疑似咽期启动延迟，建议结合 VFSS/FEES 复核。",
   "存在疑似吞咽后湿音，建议结合 VFSS/FEES 复核。",
@@ -46,7 +48,7 @@ function timeline(clips, selectedId) {
     laneEnds[lane] = percent;
     return `<button type="button" class="gram-mark ${activeClass(clip)}" style="--position:${percent}%;--lane:${lane}" data-select="${clip.clip_id}"
       aria-pressed="${clip.clip_id === selectedId}" title="${escape(clip.clip_code)} · ${escape(clip.trigger_time_label)} · ${gradeLabel(effectiveGrade(clip))}"
-      aria-label="时间轨 ${escape(clip.clip_code)}${pending(clip) ? "" : " 已复核"}">${pending(clip) ? "" : "✓"}</button>`;
+      aria-label="时间轨 ${escape(clip.clip_code)}${pending(clip) ? "" : " 已复核"}">${pending(clip) ? "" : icon("clipboard-check", "icon-xs")}</button>`;
   }).join("");
   return `<div class="gram-rail">${marks}</div><div class="gram-axis"><span>${relative ? "会话起点 +0 s" : "切片顺序"}</span><span>${relative ? `+${fmt(span, 1)} s` : `${clips.length} 个切片`}</span></div>`;
 }
@@ -76,7 +78,7 @@ function qualityLine(a) {
 function waveformPanel(clip) {
   const m = clip.event_metrics ?? {};
   const hfr = Number.isFinite(m.wet_voice_hfr) ? Math.min(1, Math.max(0, m.wet_voice_hfr)) : null;
-  return `<header class="pro-section-head"><div><h2>四通道同步示波</h2>
+  return `<header class="pro-section-head"><div><h2 class="icon-heading">${icon("heart-pulse")}四通道同步示波</h2>
     <p class="subtle">${escape(clip.clip_code)} · 5.0 s 窗 · 青底为事件前后各 2 s 的可见区间</p></div>
     ${watermark(isDemo(clip))}</header>
     <div class="scope-layout"><div class="scope-labels">${channelsFor(clip).map(([, label, unit]) => `<div><strong>${label}</strong><small>${unit}</small></div>`).join("")}</div>
@@ -96,7 +98,7 @@ function waveformPanel(clip) {
       <div><strong data-ptt></strong><small>医师手动边界校准 · 前端计算，无云端 DSP</small></div>
     </div>
     <p class="subtle">初始游标供定位。确认前请校准边界；波形各通道独立缩放。</p>
-    <details class="advanced" data-advanced><summary>科研／高级模式 · STFT 示意</summary>
+    <details class="advanced" data-advanced><summary>${icon("file-text", "icon-sm")}科研／高级模式 · STFT 示意</summary>
       <p>当前云端仅保存 50Hz 降采样预览包络，此处为前端示意视图；完整 8kHz 原始音频 STFT 请以 PC 上位机离线分析为准。</p>
       <canvas data-spectrum width="650" height="126" aria-label="降采样声学包络的时频能量图"></canvas><small data-spectrum-info></small>
     </details>`;
@@ -119,31 +121,42 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     <p data-quality class="quality" hidden></p><p class="pro-message" data-message role="status" hidden></p>
     <div class="pro-split" data-workspace hidden>
       <section class="pro-lane signal-lane" aria-label="波形与事件导航">
-        <section class="pro-block"><header class="pro-section-head"><h2>Swallowgram 会话导航</h2><button type="button" data-action="next" data-next>下一异常 <kbd>N</kbd></button></header>
-        <div data-timeline></div><p class="subtle gram-legend"><span class="normal">正常</span><span class="delay">延迟</span><span class="wet_voice">湿音</span><span class="artifact">伪影</span><span>✓ 已复核</span></p></section>
-        <section class="pro-block"><h2>事件列表</h2><div class="table-scroll"><table><thead><tr><th>切片</th><th>触发时间</th><th>规则分类</th><th>特征</th><th>复核状态</th></tr></thead><tbody data-events></tbody></table></div></section>
-        <section class="pro-block" data-waveform></section>
+        <section class="pro-workflow">
+          <header class="pro-workflow-head"><span class="step-badge">1</span><div><strong>定位与信号审阅</strong><small>时间轨、事件与五秒切片联动</small></div></header>
+          <section class="pro-block"><header class="pro-section-head"><h2 class="icon-heading">${icon("audio-waveform")}Swallowgram 会话导航</h2>
+            <button type="button" data-action="next" data-next>${icon("flag", "icon-sm")}下一异常 <kbd>N</kbd></button></header>
+            <div data-timeline></div><p class="subtle gram-legend"><span class="normal">正常</span><span class="delay">延迟</span><span class="wet_voice">湿音</span><span class="artifact">伪影</span><span>${icon("clipboard-check", "icon-xs")}已复核</span></p></section>
+          <section class="pro-block"><h2 class="icon-heading">${icon("clipboard-list")}事件列表</h2><div class="table-scroll"><table><thead><tr><th>切片</th><th>触发时间</th><th>规则分类</th><th>特征</th><th>复核状态</th></tr></thead><tbody data-events></tbody></table></div></section>
+          <section class="pro-block" data-waveform></section>
+        </section>
       </section>
       <section class="pro-lane review-lane" aria-label="复核与报告">
-        <section class="pro-block"><header class="pro-section-head"><h2>事件定级</h2><span class="subtle" data-current></span></header>
-          <div class="grade-buttons">${grades.map(([code,label],i)=>`<button type="button" data-grade="${code}" aria-pressed="false"><kbd>${i+1}</kbd> ${label}</button>`).join("")}</div>
-          <label>本次复核备注<textarea data-note rows="2" maxlength="500"></textarea></label>
-          <button type="button" class="primary" data-action="review" data-review disabled>确认定级 <kbd>Enter</kbd></button></section>
-        <section class="pro-block"><header class="pro-section-head"><h2>规则建议待办</h2><strong data-rule-count></strong></header>
-          <p class="subtle">核对规则命中依据。可点击接受或拒绝，也可按 Alt 悬停快速拒绝。</p><ul class="rule-list" data-rules></ul></section>
-        <section class="pro-block"><h2>复核报告草稿</h2><p class="subtle">🔒 上位机客观参数只读</p>
-          <div data-locked></div><p data-review-count class="subtle"></p>
-          <label>复核意见（输入 / 插入合规片段）<textarea data-draft rows="4" maxlength="3000" aria-controls="clinical-snippets"></textarea></label>
-          <div id="clinical-snippets" data-snippets class="snippet-menu" aria-label="合规片段" hidden></div>
-          <p class="subtle">正式 PDF 由 V1.0 PC 上位机生成并归档；此处定稿保留在当前浏览器标签页。</p>
-          <div class="pro-final-actions"><button type="button" class="primary" data-action="sign" data-sign disabled>Sign and Finish／签发定稿</button>
-          <button type="button" data-action="doctor">返回医生结论页</button></div><div data-final class="final-result" hidden></div></section>
-        <section class="pro-block"><header class="pro-section-head"><h2>复核审计历史</h2><button type="button" data-action="audit">刷新</button></header>
+        <section class="pro-workflow">
+          <header class="pro-workflow-head"><span class="step-badge">2</span><div><strong>事件定级与规则核验</strong><small>键盘定级、待办清零与审计留痕</small></div></header>
+          <section class="pro-block"><header class="pro-section-head"><h2 class="icon-heading">${icon("clipboard-check")}事件定级</h2><span class="subtle" data-current></span></header>
+            <div class="grade-buttons">${grades.map(([code,label],i)=>`<button type="button" data-grade="${code}" aria-pressed="false"><kbd>${i+1}</kbd>${icon(gradeIcons[code], "icon-sm")}${label}</button>`).join("")}</div>
+            <label>本次复核备注<textarea data-note rows="2" maxlength="500"></textarea></label>
+            <button type="button" class="primary" data-action="review" data-review disabled>${icon("clipboard-check", "icon-sm")}确认定级 <kbd>Enter</kbd></button></section>
+          <section class="pro-block"><header class="pro-section-head"><h2 class="icon-heading">${icon("flag")}规则建议待办</h2><strong data-rule-count></strong></header>
+            <p class="subtle">核对规则命中依据。可点击接受或拒绝，也可按 Alt 悬停快速拒绝。</p><ul class="rule-list" data-rules></ul></section>
+        </section>
+        <section class="pro-workflow">
+          <header class="pro-workflow-head"><span class="step-badge">3</span><div><strong>报告签发</strong><small>锁定客观参数，补齐意见后定稿</small></div></header>
+          <section class="pro-block"><h2 class="icon-heading">${icon("file-text")}复核报告草稿</h2><p class="subtle locked-note">${icon("lock", "icon-sm")}上位机客观参数只读</p>
+            <div data-locked></div><p data-review-count class="subtle"></p>
+            <label>复核意见（输入 / 插入合规片段）<textarea data-draft rows="4" maxlength="3000" aria-controls="clinical-snippets"></textarea></label>
+            <div id="clinical-snippets" data-snippets class="snippet-menu" aria-label="合规片段" hidden></div>
+            <p class="subtle">正式 PDF 由 V1.0 PC 上位机生成并归档；此处定稿保留在当前浏览器标签页。</p>
+            <div class="pro-final-actions"><button type="button" class="primary" data-action="sign" data-sign disabled>${icon("clipboard-check", "icon-sm")}Sign and Finish／签发定稿</button>
+            <button type="button" data-action="doctor">${icon("clipboard-list", "icon-sm")}返回医生结论页</button></div><div data-final class="final-result" hidden></div></section>
+        </section>
+        <h2 class="pro-group">记录与档案</h2>
+        <section class="pro-block pro-quiet"><header class="pro-section-head"><h2 class="icon-heading">${icon("clipboard-list")}复核审计历史</h2><button type="button" data-action="audit">${icon("refresh-cw", "icon-sm")}刷新</button></header>
           <div class="table-scroll"><table><thead><tr><th>复核人／时间</th><th>切片</th><th>原状态 → 新状态</th><th>校准 PTT／备注</th></tr></thead><tbody data-audit></tbody></table></div></section>
-        <details class="pro-block" data-profile><summary>患者全景档案</summary><div data-profile-content></div></details>
-        <section class="pro-block"><h2>科研脱敏导出</h2><p class="subtle">结构化科研数据，0 明文 PII。</p>
+        <details class="pro-block pro-quiet" data-profile><summary>${icon("user-round", "icon-sm")}患者全景档案</summary><div data-profile-content></div></details>
+        <section class="pro-block pro-quiet"><h2 class="icon-heading">${icon("cloud")}科研脱敏导出</h2><p class="subtle">结构化科研数据，0 明文 PII。</p>
           <label class="inline-check"><input data-filter-demo type="checkbox" checked> 过滤模拟数据</label>
-          <div class="pro-final-actions"><button type="button" data-export="json">下载 JSON</button><button type="button" data-export="csv">下载 CSV</button></div></section>
+          <div class="pro-final-actions"><button type="button" data-export="json">${icon("file-text", "icon-sm")}下载 JSON</button><button type="button" data-export="csv">${icon("file-text", "icon-sm")}下载 CSV</button></div></section>
       </section>
     </div></section>`;
   const root = view.firstElementChild;
@@ -190,8 +203,8 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
         <div><button type="button" class="text-button" data-select="${clip.clip_id}">${escape(clip.clip_code)}</button>
         <strong>${gradeLabel(ruleGrade(clip))}</strong> ${watermark(isDemo(clip))}
         <p class="subtle">${ruleGrade(clip) === "artifact" ? "伪影规则命中，核对信号是否可用。" : "已上传事件触发关注规则，建议结合 VFSS/FEES 复核。"}</p></div>
-        ${resolution ? `<span class="resolution">${resolution === "accept" ? "已接受" : "已拒绝"}</span>`
-        : `<div class="rule-buttons"><button type="button" data-rule="accept">👍 接受</button><button type="button" data-rule="reject">👎 拒绝</button></div>`}</li>`;
+        ${resolution ? `<span class="resolution">${icon(resolution === "accept" ? "clipboard-check" : "flag", "icon-sm")}${resolution === "accept" ? "已接受" : "已拒绝"}</span>`
+        : `<div class="rule-buttons"><button type="button" data-rule="accept">${icon("clipboard-check", "icon-sm")}接受</button><button type="button" data-rule="reject">${icon("flag", "icon-sm")}拒绝</button></div>`}</li>`;
     }).join("") || "<li>当前会话无待确认的规则命中项。</li>";
     paintControls();
   }
@@ -299,7 +312,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     if (!session.final) return;
     const result = session.final;
     get("final").hidden = false;
-    get("final").innerHTML = `<strong>浏览器标签页已定稿</strong><p>${escape(result.signedBy)} · ${escape(timeText(result.signedAt))}</p>
+    get("final").innerHTML = `<strong>${icon("clipboard-check", "icon-sm")}浏览器标签页已定稿</strong><p>${escape(result.signedBy)} · ${escape(timeText(result.signedAt))}</p>
       <p>${escape(result.filename)} · ${result.archiveStatus === "archived" ? "上位机已归档" : "待上位机 PDF 归档"}</p>`;
     paintRules(); paintWaveform();
   }
@@ -336,7 +349,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       const quality = qualityLine(a);
       get("quality").hidden = false;
       get("quality").classList.toggle("quality-warning", Boolean(quality));
-      get("quality").innerHTML = `<strong>数据质量门控</strong> ${quality || "未触发已记录的质量门控提示"} ${watermark(demo)}`;
+      get("quality").innerHTML = `<strong>${icon(quality ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong> ${quality || "未触发已记录的质量门控提示"} ${watermark(demo)}`;
       get("draft").value = final?.opinion ?? "";
       get("profile").open = false;
       get("profile-content").replaceChildren();
