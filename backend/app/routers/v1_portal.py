@@ -19,7 +19,7 @@ from ..algorithm_plugin import format_data_watermark
 from ..config import ARCHITECTURE_VERSION, CLOUD_SIGNAL_ANALYSIS_ENABLED, NON_DIAGNOSTIC_DISCLAIMER
 from ..database import get_db
 from ..models import Device, Organization, Patient, RawDataFile, SwallowSession, User, WaveformClip
-from ..security import get_current_user, mask_patient_name
+from ..security import get_current_user, mask_patient_name, require_verified_clinician
 
 router = APIRouter(prefix="/api/v1/portal", tags=["V1.0 微信小程序应用端（设备查看 · 监测记录 · 上位机结果与趋势只读展示）"])
 
@@ -213,10 +213,13 @@ def list_v1_monitoring_records(
 @router.get("/records/{session_id}/report")
 def get_v1_record_report(
     session_id: int,
+    clinical_console: bool = Query(default=False),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """V1.0 小程序「结果展示 / 报告详情」：读取云端存储的 PC 上位机分析报告、基础指标、事件列表与关联原始数据。"""
+    if clinical_console:
+        require_verified_clinician(current_user)
     sess = db.query(SwallowSession).filter(SwallowSession.id == session_id).first()
     if sess is None:
         raise HTTPException(status_code=404, detail="监测记录不存在")
@@ -302,6 +305,7 @@ def get_v1_record_report(
 
 @router.get("/trends")
 def get_v1_historical_trends(
+    clinical_console: bool = Query(default=False),
     device_sn: Optional[str] = Query(default=None),
     patient_id: Optional[int] = Query(default=None),
     days: int = Query(default=14, ge=1, le=90),
@@ -310,7 +314,9 @@ def get_v1_historical_trends(
     db: Session = Depends(get_db),
 ):
     """V1.0 小程序「历史趋势与报告」：直接聚合展示 PC 上位机上传的历史指标曲线。"""
-    q = db.query(SwallowSession).order_by(SwallowSession.started_at.asc())
+    if clinical_console:
+        require_verified_clinician(current_user)
+    q = db.query(SwallowSession)
     if device_sn:
         q = q.filter(SwallowSession.device_sn == device_sn.strip().upper())
     if patient_id:
@@ -318,7 +324,10 @@ def get_v1_historical_trends(
     if exclude_simulated:
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
 
-    rows = q.limit(days * 4).all()
+    if clinical_console:
+        rows = list(reversed(q.order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(days * 4).all()))
+    else:
+        rows = q.order_by(SwallowSession.started_at.asc()).limit(days * 4).all()
     return {
         "days": days,
         "point_count": len(rows),
@@ -333,6 +342,8 @@ def get_v1_historical_trends(
                 "avg_interval_s": s.avg_interval_s,
                 "smooth_rate_pct": s.smooth_rate_pct,
                 "is_simulated": s.is_simulated,
+                "data_origin": s.data_origin,
+                "watermark_label": format_data_watermark(s.is_simulated, s.data_origin),
             }
             for s in rows
         ],

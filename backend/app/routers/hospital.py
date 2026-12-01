@@ -11,6 +11,8 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
+from itertools import groupby
 from datetime import datetime
 from typing import Optional
 
@@ -19,16 +21,21 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from ..algorithm_plugin import format_data_watermark
-from ..config import HFR_HIGH_RISK_THRESHOLD, HFR_WARN_THRESHOLD, NON_DIAGNOSTIC_DISCLAIMER, PDT_FUSE_LIMIT_KPA
+from ..config import (
+    CONSECUTIVE_SUSPECT_ALERT_COUNT, HFR_HIGH_RISK_THRESHOLD, HFR_WARN_THRESHOLD,
+    IMPEDANCE_DETACH_BLOCK_KOHM, NON_DIAGNOSTIC_DISCLAIMER, PDT_FUSE_LIMIT_KPA,
+)
 from ..database import get_db
 from ..models import (
     Alert,
+    AuditLog,
     CareMessage,
     ClinicalScale,
     DailyCheckin,
     Device,
     Patient,
     Prescription,
+    StreamMarker,
     SwallowSession,
     User,
     WaveformClip,
@@ -54,6 +61,45 @@ router = APIRouter(prefix="/api/v1/hospital", tags=["09-12/29-32 医院医治护
 GRADE_PRIORITY = {"IV": 0, "III": 1, "II": 2, "I": 3}
 
 
+def _impedance(device: Optional[Device]) -> dict:
+    return {
+        name: getattr(device, f"z_{name}_kohm") if device else None
+        for name in ("ref", "emg1", "emg2", "mic", "pdt")
+    }
+
+
+def _stored_report(sess: SwallowSession) -> dict:
+    try:
+        report = json.loads(sess.report_summary_json or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return report if isinstance(report, dict) else {}
+
+
+def _alert_level(db: Session, sess: Optional[SwallowSession]) -> str:
+    if not sess:
+        return "normal"
+    if sess.silent_aspiration_flag or sess.wet_voice_hfr >= HFR_HIGH_RISK_THRESHOLD:
+        return "red"
+    report = _stored_report(sess)
+    streak = report.get("max_consecutive_suspected")
+    if not isinstance(streak, int) and sess.abnormal_event_count >= CONSECUTIVE_SUSPECT_ALERT_COUNT:
+        labels = (
+            db.query(WaveformClip.ai_category)
+            .filter(WaveformClip.session_id == sess.id, WaveformClip.stream_id.is_not(None))
+            .order_by(WaveformClip.clip_index, WaveformClip.id)
+        )
+        streak = max(
+            (sum(1 for _ in group) for suspected, group in groupby(
+                label in {"delay", "wet_cough", "wet_voice"} for label, in labels
+            ) if suspected),
+            default=0,
+        )
+    if isinstance(streak, int) and streak >= CONSECUTIVE_SUSPECT_ALERT_COUNT:
+        return "red"
+    return "yellow" if sess.abnormal_event_count or sess.wet_voice_hfr >= HFR_WARN_THRESHOLD else "normal"
+
+
 def _patient_masked_card(db: Session, p: Patient) -> dict:
     device = db.query(Device).filter(Device.patient_id == p.id).first()
     latest_sess = (
@@ -68,6 +114,8 @@ def _patient_masked_card(db: Session, p: Patient) -> dict:
         .count()
     )
     age = datetime.utcnow().year - p.birth_year
+    impedance = _impedance(device)
+    max_impedance = max((v for v in impedance.values() if v is not None), default=None)
     return {
         "patient_id": p.id,
         "patient_code": p.patient_code,
@@ -91,6 +139,14 @@ def _patient_masked_card(db: Session, p: Patient) -> dict:
         "latest_watermark_label": (
             format_data_watermark(latest_sess.is_simulated, latest_sess.data_origin) if latest_sess else ""
         ),
+        "max_impedance_kohm": max_impedance,
+        "electrode_detached": max_impedance is not None and max_impedance >= IMPEDANCE_DETACH_BLOCK_KOHM,
+        "device_impedance_detail": impedance,
+        "pending_sync_count": device.pending_sync_count if device else 0,
+        "latest_is_offline_capture": latest_sess.is_offline_capture if latest_sess else False,
+        "latest_total_swallows": latest_sess.total_swallows if latest_sess else None,
+        "latest_suspected_count": latest_sess.abnormal_event_count if latest_sess else None,
+        "alert_level": _alert_level(db, latest_sess),
         "latest_algorithm_plugin": latest_sess.algorithm_plugin if latest_sess else None,
     }
 
@@ -175,6 +231,32 @@ def get_patient_assessment(
     )
     liq = IDDSI_LIQUID_MAP.get(rx.iddsi_liquid_level if rx else 2, IDDSI_LIQUID_MAP[2])
 
+    report = _stored_report(sess)
+    device = db.query(Device).filter(Device.device_sn == sess.device_sn, Device.patient_id == patient.id).first()
+    max_impedance = max((v for v in _impedance(device).values() if v is not None), default=None)
+    quality = report.get("quality_gate")
+    missing_marker = (
+        report.get("missing_marker") is True
+        or isinstance(quality, dict) and quality.get("missing_marker") is True
+    )
+    if sess.source_mode == "host_stream" and sess.total_swallows:
+        marker_count = db.query(StreamMarker).filter(
+            StreamMarker.session_id == sess.id, StreamMarker.bolus_type != "rest_baseline"
+        ).count()
+        missing_marker = missing_marker or marker_count < sess.total_swallows
+    patient_file_code, session_file_code = (
+        re.sub(r"[^A-Za-z0-9_-]", "_", code) for code in (patient.patient_code, sess.session_code)
+    )
+    filename = f"SwallowCare_{patient_file_code}_{session_file_code}_v{sess.recompute_version}.pdf"
+    archive = report.get("pdf_archive")
+    archived = (
+        isinstance(archive, dict) and archive.get("status") == "archived"
+        and archive.get("filename") == filename
+    )
+    valid_count = report.get("valid_count")
+    if not isinstance(valid_count, int) or not 0 <= valid_count <= sess.total_swallows:
+        valid_count = max(0, sess.total_swallows - sess.abnormal_event_count)
+
     return {
         "session_id": sess.id,
         "session_code": sess.session_code,
@@ -212,6 +294,28 @@ def get_patient_assessment(
                 "abnormal": sess.wet_voice_hfr >= HFR_WARN_THRESHOLD,
             },
         ],
+        "total_swallows": sess.total_swallows,
+        "valid_count": valid_count,
+        "suspected_count": sess.abnormal_event_count,
+        "smooth_rate_pct": sess.smooth_rate_pct,
+        "exploratory_score_meta": {
+            "validated": False, "suggested_weights": [40, 25, 20, 15],
+            "suggested_cutoffs": [85, 70, 60],
+            "description": "探索性评分，未验证。权重及分段为建议值，待临床确认。",
+        },
+        "pas_digest_reference": "PAS / DIGEST 是 VFSS/FEES 临床量表对照，不直接等于传感器输出。",
+        "quality_gate": {
+            "max_impedance_kohm": max_impedance,
+            "electrode_detached": max_impedance is not None and max_impedance >= IMPEDANCE_DETACH_BLOCK_KOHM,
+            "abnormal_shutdown": sess.abnormal_shutdown,
+            "is_offline_capture": sess.is_offline_capture,
+            "unsynced": sess.sync_status != "synced",
+            "missing_marker": missing_marker,
+        },
+        "pdf_archive": {
+            "filename": filename, "status": "archived" if archived else "pending_workstation_pdf",
+            "description": "正式 PDF 归档由 V1.0 PC 上位机生成并上传。",
+        },
         "waveform_clip_count": len(clips),
         "recommended_prescription_preview": {
             "iddsi_liquid": liq["clinical_code"],
@@ -305,15 +409,26 @@ def review_waveform_clip(
     db: Session = Depends(get_db),
 ):
     """11 SLP / 医师双签复核（确认误吸高危 / 剔除说话伪影），联动流转 32 MDT 工单状态机。"""
-    if body.decision not in {"confirmed_high_risk", "artifact_dismissed"}:
+    if body.decision is None and body.grade_code is None:
+        raise HTTPException(status_code=422, detail="请提供 decision 或 grade_code")
+    if body.decision is not None and body.decision not in {"confirmed_high_risk", "artifact_dismissed"}:
         raise HTTPException(status_code=400, detail="decision 仅支持 confirmed_high_risk 或 artifact_dismissed")
 
-    clip = db.query(WaveformClip).filter(WaveformClip.id == clip_id).first()
+    clip = db.query(WaveformClip).filter(WaveformClip.id == clip_id).with_for_update().first()
     if clip is None:
         raise HTTPException(status_code=404, detail="波形切片不存在")
 
     now = datetime.utcnow()
-    clip.review_status = body.decision
+    if (
+        body.onset_sec is not None and body.offset_sec is not None
+        and body.offset_sec <= body.onset_sec
+    ):
+        raise HTTPException(status_code=422, detail="Offset 必须晚于 Onset")
+    from_status = clip.review_status
+    decision = body.decision
+    if decision is None and body.grade_code == "artifact":
+        decision = "artifact_dismissed"
+    clip.review_status = decision or body.grade_code
     if clinician.role == "slp":
         clip.reviewed_by_slp = clinician.display_name
     else:
@@ -323,8 +438,8 @@ def review_waveform_clip(
     # 同步关联的 MDT 工单状态机（32 屏）
     related_alert = db.query(Alert).filter(Alert.clip_id == clip.id).first()
     updated_ticket_status = None
-    if related_alert:
-        if body.decision == "artifact_dismissed":
+    if related_alert and decision:
+        if decision == "artifact_dismissed":
             related_alert.status = "ARTIFACT_DISMISSED"
             related_alert.workflow_stage = "CLOSED"
             related_alert.resolved_at = now
@@ -334,14 +449,48 @@ def review_waveform_clip(
             related_alert.resolution_note = body.reviewer_note or "示波确认高危误吸切片，建议签发或维持增稠随访处方。"
         updated_ticket_status = related_alert.status
 
+    detail = {
+        "session_id": clip.session_id, "clip_id": clip.id,
+        "from_status": from_status, "to_status": clip.review_status,
+        **body.model_dump(exclude={"decision"}),
+    }
+    db.add(AuditLog(
+        actor_type="user", actor_id=str(clinician.id), actor_name=clinician.display_name,
+        organization_id=clinician.organization_id, action="waveform_review",
+        resource_type="waveform_clip", resource_code=clip.clip_code,
+        detail_json=json.dumps(detail, ensure_ascii=False), created_at=now,
+    ))
     db.commit()
     return {
         "clip_id": clip.id,
         "review_status": clip.review_status,
         "reviewed_by": clinician.display_name,
         "updated_ticket_status": updated_ticket_status,
-        "next_screen": "31" if body.decision == "confirmed_high_risk" else "32",
+        "next_screen": "31" if decision == "confirmed_high_risk" else "32",
     }
+
+
+@router.get("/sessions/{session_id}/review-audit")
+def get_review_audit(
+    session_id: int,
+    clinician: User = Depends(require_verified_clinician),
+    db: Session = Depends(get_db),
+):
+    if db.get(SwallowSession, session_id) is None:
+        raise HTTPException(status_code=404, detail="监测会话不存在")
+    clip_codes = db.query(WaveformClip.clip_code).filter(WaveformClip.session_id == session_id)
+    entries = db.query(AuditLog).filter(
+        AuditLog.action == "waveform_review", AuditLog.resource_type == "waveform_clip",
+        AuditLog.resource_code.in_(clip_codes.statement),
+    ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    return [
+        {
+            "id": row.id, "reviewer_id": row.actor_id, "reviewer_name": row.actor_name,
+            "created_at": row.created_at.isoformat() + "Z", "clip_code": row.resource_code,
+            **json.loads(row.detail_json),
+        }
+        for row in entries
+    ]
 
 
 @router.post("/scales/wst")

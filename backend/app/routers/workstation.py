@@ -349,6 +349,7 @@ def ingest_workstation_analysis_result(
     report_payload.setdefault("avg_duration_s", body.avg_duration_s)
     report_payload.setdefault("avg_interval_s", body.avg_interval_s)
     report_payload.setdefault("raw_file_code", raw_file.file_code if raw_file else None)
+    report_payload["max_consecutive_suspected"] = body.max_consecutive_suspected
     report_payload.setdefault("events", [ev.model_dump(exclude={"preview_channels"}) for ev in body.events])
     report_payload.setdefault("non_diagnostic_disclaimer", NON_DIAGNOSTIC_DISCLAIMER)
 

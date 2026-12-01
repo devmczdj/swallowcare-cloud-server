@@ -6,7 +6,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from ..config import NON_DIAGNOSTIC_DISCLAIMER
+from ..config import APP_ENV, NON_DIAGNOSTIC_DISCLAIMER
 from ..database import get_db
 from ..models import CareBinding, Device, Patient, User
 from ..schemas import (
@@ -38,6 +38,8 @@ def wx_login(body: WechatLoginRequest, db: Session = Depends(get_db)):
 
     user = None
     if body.demo_role:
+        if APP_ENV == "production":
+            raise HTTPException(status_code=403, detail="生产环境不提供演示登录")
         openid = DEMO_OPENID_MAP.get(body.demo_role)
         if not openid:
             raise HTTPException(status_code=400, detail=f"不支持的演示角色: {body.demo_role}")
@@ -194,6 +196,11 @@ def clinician_verify(
     """19 医护执业工牌核验与 MDT 诊疗组绑定。"""
     if body.mdt_role not in {"doctor", "slp", "nurse"}:
         raise HTTPException(status_code=400, detail="MDT 角色仅支持 doctor / slp / nurse")
+
+    if current_user.role != body.mdt_role:
+        raise HTTPException(status_code=403, detail="工牌仅能核验已分配的医护角色")
+    if APP_ENV == "production":
+        raise HTTPException(status_code=403, detail="生产环境执业资质须由机构核验")
 
     current_user.hospital_name = body.hospital_name
     current_user.role = body.mdt_role

@@ -985,3 +985,67 @@ def test_cloud_hub_summary_and_static_web_mounts(client: TestClient):
     assert mp_probe.status_code == 200
     assert mp_probe.json()["cloud_signal_analysis_deployed"] is False
     assert mp_probe.json()["checksum_tail"] == "c409"
+
+
+def test_clinical_console_static_shell_and_permissions(client: TestClient):
+    assert "临床控制台" in client.get("/console/").text
+    assert client.get("/console/console.js").status_code == 200
+    assert client.get("/web/").status_code == 200
+    assert client.get("/api/v1/hospital/triage").status_code == 401
+    for role in ("patient", "family"):
+        headers = _headers(_login(client, role)["access_token"])
+        for path in (
+            "/hospital/triage", "/hospital/patients/1/assessment",
+            "/hospital/sessions/1/review-audit", "/portal/trends?clinical_console=true",
+            "/portal/records/1/report?clinical_console=true",
+        ):
+            assert client.get(f"/api/v1{path}", headers=headers).status_code == 403
+        assert client.post("/api/v1/auth/clinician-verify", headers=headers, json={
+            "mdt_role": "doctor", "hospital_name": "演示医院", "badge_no": "DEMO-1", "mdt_group": "演示组",
+        }).status_code == 403
+
+
+def test_clinical_console_assessment_additions(client: TestClient):
+    headers = _headers(_login(client, "doctor")["access_token"])
+    patient = client.get("/api/v1/hospital/triage", headers=headers).json()["patients"][0]
+    assert set(patient["device_impedance_detail"]) == {"ref", "emg1", "emg2", "mic", "pdt"}
+    assert patient["max_impedance_kohm"] == max(patient["device_impedance_detail"].values())
+    assert patient["electrode_detached"] == (patient["max_impedance_kohm"] >= 50)
+    assert patient["alert_level"] in {"red", "yellow", "normal"}
+    assessment = client.get(f"/api/v1/hospital/patients/{patient['patient_id']}/assessment", headers=headers).json()
+    assert patient["latest_total_swallows"] == assessment["total_swallows"]
+    assert patient["latest_suspected_count"] == assessment["suspected_count"]
+    assert patient["latest_is_offline_capture"] == assessment["quality_gate"]["is_offline_capture"]
+    assert assessment["exploratory_score_meta"]["validated"] is False
+    assert "不直接等于" in assessment["pas_digest_reference"]
+    assert assessment["pdf_archive"]["status"] == "pending_workstation_pdf"
+    assert assessment["pdf_archive"]["filename"].endswith(f"_v{assessment['recompute_version']}.pdf")
+
+
+def test_clinical_console_review_audit_records_manual_calibration(client: TestClient):
+    headers = _headers(_login(client, "doctor")["access_token"])
+    audit_url = "/api/v1/hospital/sessions/1/review-audit"
+    waveforms = client.get("/api/v1/hospital/sessions/1/waveforms", headers=headers).json()
+    if not waveforms["clips"]:
+        from app.database import SessionLocal
+        from app.models import WaveformClip
+
+        with SessionLocal() as db:
+            session_id = db.query(WaveformClip.session_id).order_by(WaveformClip.id).first()[0]
+        audit_url = f"/api/v1/hospital/sessions/{session_id}/review-audit"
+        waveforms = client.get(f"/api/v1/hospital/sessions/{session_id}/waveforms", headers=headers).json()
+    clip = waveforms["clips"][0]
+    review_url = f"/api/v1/hospital/waveforms/{clip['clip_id']}/review"
+    assert client.post(review_url, headers=headers, json={"decision": "confirmed_high_risk"}).status_code == 200
+    response = client.post(review_url, headers=headers, json={
+        "grade_code": "delay", "onset_sec": 1.25, "offset_sec": 2.125,
+        "recomputed_ptt_s": 0.875, "reviewer_note": "手动校准",
+    })
+    assert response.status_code == 200, response.text
+    first, second, *_ = client.get(audit_url, headers=headers).json()
+    assert first["id"] > second["id"]
+    assert first["from_status"] == second["to_status"] == "confirmed_high_risk"
+    assert first["grade_code"] == first["to_status"] == "delay"
+    assert first["clip_id"] == clip["clip_id"]
+    assert first["reviewer_note"] == "手动校准"
+    assert (first["onset_sec"], first["offset_sec"], first["recomputed_ptt_s"]) == (1.25, 2.125, 0.875)

@@ -571,6 +571,17 @@ def analyze_recording_stream(
     sess.wet_voice_hfr = summary.max_wet_voice_hfr
     sess.silent_aspiration_flag = summary.silent_aspiration_flag
     sess.algorithm_plugin = result.plugin_name
+    try:
+        report = json.loads(sess.report_summary_json or "{}")
+    except json.JSONDecodeError:
+        report = {}
+    if not isinstance(report, dict):
+        report = {}
+    report.update(
+        max_consecutive_suspected=summary.max_consecutive_suspected,
+        valid_count=summary.valid_count,
+    )
+    sess.report_summary_json = json.dumps(report, ensure_ascii=False)
     sess.recompute_version = stream.recompute_version
     sess.server_received_at = now
 

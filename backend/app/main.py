@@ -26,6 +26,7 @@ from .routers import admin, auth, devices, family, hospital, patient, streams, v
 from .simulator import seed_demo_data_if_empty
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CLINICAL_WEB_DIR = Path(os.getenv("CLINICAL_WEB_DIR", str(PROJECT_ROOT / "clinical_web")))
 CLOUD_WEB_DIR = Path(os.getenv("CLOUD_WEB_DIR", str(PROJECT_ROOT / "cloud_web")))
 
 V1_BASELINE_DEPARTMENTS = [
@@ -419,3 +420,6 @@ def health_check():
 
 if CLOUD_WEB_DIR.is_dir():
     app.mount("/web", StaticFiles(directory=str(CLOUD_WEB_DIR), html=True), name="cloud_web")
+
+if CLINICAL_WEB_DIR.is_dir():
+    app.mount("/console", StaticFiles(directory=CLINICAL_WEB_DIR, html=True), name="clinical_web")

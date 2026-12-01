@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 from .algorithm_plugin import AlgorithmOutputPayload
@@ -151,8 +151,12 @@ class CareCircleMemberRequest(BaseModel):
 # ---------- Hospital MDT Workbench (09 / 10 / 11 / 12 / 29 / 30 / 31 / 32) ----------
 
 class WaveformReviewRequest(BaseModel):
-    decision: str = Field(..., description="confirmed_high_risk | artifact_dismissed")
+    decision: Optional[str] = Field(default=None, description="confirmed_high_risk | artifact_dismissed")
     reviewer_note: str = Field(default="")
+    grade_code: Optional[Literal["normal", "delay", "wet_voice", "artifact"]] = None
+    onset_sec: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    offset_sec: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    recomputed_ptt_s: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class WstSubmitRequest(BaseModel):
