@@ -141,3 +141,74 @@ table small { display: block; color: var(--muted); }
   th, td { padding-block: 3px; }
   .signatures { margin-block: 5px; }
 }
+
+.masthead { position: sticky; top: 0; z-index: 3; }
+.nurse-page { display: grid; gap: 14px; padding-bottom: 32px; }
+.nurse-page h1, .nurse-page h2, .nurse-page h3 { margin: 0; line-height: 1.3; }
+.nurse-page h1 { font-size: clamp(24px, 3vw, 32px); }
+.nurse-page h2 { font-size: 19px; }
+.nurse-page h3 { font-size: 16px; }
+.nurse-page p { margin: 5px 0; }
+.nurse-heading, .queue-heading, .flow-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.nurse-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; }
+.nurse-kpis > div { display: grid; align-content: start; justify-items: start; gap: 4px; padding: 12px 15px; }
+.nurse-kpis > div + div { border-left: 1px solid var(--rule); }
+.nurse-kpis > div > strong { font-size: 26px; line-height: 1.1; color: var(--teal); }
+.nurse-kpis > div > .red, .attention-text { color: var(--red); }
+.nurse-kpis > div > .yellow { color: var(--warn); }
+.nurse-page .demo-mark { display: inline-block; font-size: 11px; }
+.nurse-filters, .flow-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.nurse-panel, .nurse-flow { background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; padding: 16px; min-width: 0; scroll-margin-top: 200px; }
+.nurse-patient { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1fr) max-content; align-items: start; gap: 14px; border-top: 1px solid var(--rule); padding: 11px 0; }
+.nurse-patient h3 { margin-bottom: 4px; }
+.nurse-patient h3 span { white-space: nowrap; }
+.nurse-patient .risk + .demo-mark { margin: 4px 0 0; }
+.nurse-actions { display: grid; gap: 6px; align-content: start; }
+.nurse-actions button, .nurse-filters button { font-size: 13px; }
+.daily-values { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 3px; font-size: 13px; }
+.daily-values .demo-mark { margin-bottom: 2px; }
+.electrodes { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0; font-size: 12px; }
+.electrodes dd { margin: 0; font-weight: 700; }
+.ticket { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px; border-top: 1px solid var(--rule); padding: 11px 0; }
+.ticket form { display: grid; gap: 6px; justify-items: start; }
+.ticket form > label:first-child { justify-self: stretch; display: grid; gap: 3px; }
+.ticket h3 { margin-top: 4px; }
+.nurse-flow { border-top: 4px solid var(--teal); }
+.flow-steps { padding: 0; margin: 12px 0; list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.flow-steps li { border-top: 3px solid var(--rule); padding: 5px 3px; font-size: 13px; color: var(--muted); }
+.flow-steps [aria-current="step"] { color: var(--teal); font-weight: 700; border-color: var(--teal); }
+[data-clock] { font-variant-numeric: tabular-nums; }
+.flow-nav { justify-content: end; margin-top: 12px; }
+.nurse-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; margin: 10px 0; }
+.nurse-form label { display: grid; gap: 3px; font-size: 13px; }
+.nurse-page :is(textarea, input:not([type="checkbox"]), select) { width: 100%; padding: 6px; border: 1px solid var(--rule); border-radius: 4px; color: var(--ink); background: var(--paper); font: inherit; }
+.nurse-page :is(textarea, select, summary):focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.nurse-page summary { cursor: pointer; }
+.clip-picker { display: inline-flex; align-items: center; gap: 8px; }
+.clip-picker select { width: auto; max-width: 100%; }
+.traces { background: var(--bg); padding: 8px; }
+.trace-row { font-size: 12px; display: grid; align-items: center; grid-template-columns: 95px minmax(0, 1fr); border-bottom: 1px solid var(--rule); }
+.trace-row canvas { display: block; width: 100%; height: 38px; }
+.scale-panel { margin-top: 12px; border-top: 1px solid var(--rule); padding-top: 9px; }
+.scale-panel h3 { margin-top: 12px; }
+.form-wide { grid-column: 1 / -1; }
+.receipt { border-left: 4px solid var(--teal); background: var(--tint); padding: 12px; }
+.receipt dl { display: grid; grid-template-columns: minmax(140px, auto) 1fr; gap: 4px 12px; }
+.receipt dd { margin: 0; }
+[data-message], [data-flow-message] { background: var(--tint); padding: 7px; }
+@media (max-width: 960px) {
+  .nurse-patient { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .nurse-actions { justify-items: start; }
+}
+@media (max-width: 620px) {
+  .nurse-kpis { grid-template-columns: 1fr 1fr; }
+  .nurse-kpis > div:nth-child(3) { border-left: 0; }
+  .nurse-kpis > div:nth-child(n+3) { border-top: 1px solid var(--rule); }
+  .ticket, .receipt dl { grid-template-columns: 1fr; }
+  .nurse-panel, .nurse-flow { padding: 10px; }
+  .nurse-page .nurse-form td { padding-inline: 3px; }
+}
+@media print {
+  .masthead { position: static; }
+  .report-sheet a { color: inherit; }
+}

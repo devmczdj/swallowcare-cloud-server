@@ -1,4 +1,5 @@
 import { renderDoctor } from "./doctor.js";
+import { renderNurse } from "./nurse.js";
 
 const byId = id => document.getElementById(id);
 const roleNames = { doctor: "医生", slp: "言语治疗师", nurse: "护士", patient: "患者", family: "家属" };
@@ -9,6 +10,9 @@ let token;
 let user;
 let generation = 0;
 let pageVersion = 0;
+let disposePage;
+const context = { patientId: null, sessionId: null, clipId: null };
+const remember = next => Object.assign(context, next);
 
 async function api(path, { method = "GET", body } = {}) {
   const headers = new Headers();
@@ -55,20 +59,26 @@ function empty(title, message) {
 
 function renderPage(page) {
   if (!user?.badge_verified || !clinicianRoles.has(user.role)) return;
-  if (user.role === "nurse" ? page !== "nurse" : page === "nurse") return;
+  if (user.role === "nurse" && page !== "nurse") return;
+  disposePage?.();
+  disposePage = undefined;
+  document.body.classList.remove("print-preview");
   for (const item of byId("navigation").children) item.setAttribute("aria-pressed", item.dataset.page === page);
   const version = ++pageVersion;
   showStatus(true);
-  if (page === "doctor") {
-    renderDoctor({
-      view, api, user, showStatus, active: () => pageVersion === version,
-      professional: () => renderPage("professional"),
-    });
+  const props = {
+    view, api, user, showStatus, active: () => pageVersion === version,
+    professional: () => renderPage("professional"), context, remember,
+  };
+  if (page === "doctor") return renderDoctor(props);
+  if (page === "nurse") {
+    disposePage = renderNurse(props);
     return;
   }
-  empty(pages[page], page === "professional"
-    ? "四通道波形与事件复核将在 Batch 4 开放。"
-    : "护士日常监测将在 Batch 3 开放。");
+  const panel = empty(pages[page], "四通道波形精读与事件改判将在 Batch 4 开放。");
+  if (context.patientId != null) {
+    panel.append(element("p", `已保留患者编号索引 ${context.patientId}／会话 ${context.sessionId ?? "—"}／切片 ${context.clipId ?? "—"}`));
+  }
 }
 
 function verifyBadge() {
@@ -103,6 +113,8 @@ function verifyBadge() {
 }
 
 function renderIdentity() {
+  disposePage?.();
+  disposePage = undefined;
   ++pageVersion;
   document.body.classList.remove("print-preview");
   byId("identity").textContent = user ? `${user.display_name} / ${roleNames[user.role]}` : "尚未登录";
@@ -116,7 +128,7 @@ function renderIdentity() {
   }
   if (!user.badge_verified) return verifyBadge();
   nav.hidden = false;
-  const available = user.role === "nurse" ? ["nurse"] : ["doctor", "professional"];
+  const available = user.role === "nurse" ? ["nurse"] : ["doctor", "nurse", "professional"];
   for (const page of available) {
     const item = button(pages[page], () => renderPage(page));
     item.dataset.page = page;
@@ -129,6 +141,7 @@ async function login(role) {
   if (!byId("consent").checked) return notice("请先勾选同意使用演示数据。");
   const request = ++generation;
   token = user = undefined;
+  remember({ patientId: null, sessionId: null, clipId: null });
   renderIdentity();
   notice("正在登录演示角色…");
   try {

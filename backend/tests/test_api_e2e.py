@@ -1049,3 +1049,80 @@ def test_clinical_console_review_audit_records_manual_calibration(client: TestCl
     assert first["clip_id"] == clip["clip_id"]
     assert first["reviewer_note"] == "手动校准"
     assert (first["onset_sec"], first["offset_sec"], first["recomputed_ptt_s"]) == (1.25, 2.125, 0.875)
+
+
+def test_batch3_legacy_suspected_count_and_archive_name(client: TestClient):
+    from app.database import SessionLocal
+    from app.models import Patient, SwallowSession
+
+    with SessionLocal() as db:
+        patient = db.query(Patient).filter_by(patient_code="#0108").one()
+        patient_id = patient.id
+        seed = db.query(SwallowSession).filter_by(session_code="SC-20261120-03").one()
+        latest_id = seed.id
+        # Keep this check independent of the other tests that create newer sessions.
+        old_started = seed.started_at
+        from datetime import datetime, timedelta
+        seed.started_at = datetime.utcnow() + timedelta(minutes=1)
+        db.commit()
+    headers = _headers(_login(client, "nurse")["access_token"])
+    try:
+        triage = client.get("/api/v1/hospital/triage?daily_monitoring=true", headers=headers).json()
+        card = next(p for p in triage["patients"] if p["patient_id"] == patient_id)
+        assessment = client.get(f"/api/v1/hospital/patients/{patient_id}/assessment", headers=headers).json()
+        assert triage["monitoring_timezone"] == "Asia/Shanghai"
+        assert card["daily_training"]
+        assert assessment["session_id"] == latest_id
+        assert card["latest_suspected_count"] == assessment["suspected_count"] == 2
+        assert assessment["valid_count"] + assessment["suspected_count"] == assessment["total_swallows"]
+        assert assessment["pdf_archive"]["filename"] == "SwallowCare_0108_SC-20261120-03_v1.pdf"
+    finally:
+        with SessionLocal() as db:
+            db.get(SwallowSession, latest_id).started_at = old_started
+            db.commit()
+
+
+def test_batch3_nurse_workflow_closes_loop(client: TestClient):
+    from app.database import SessionLocal
+    from app.models import CareMessage
+
+    headers = _headers(_login(client, "nurse")["access_token"])
+    queue = "/api/v1/hospital/mdt-tickets"
+    ticket = next(t for t in client.get(queue, headers=headers).json()["tickets"] if t["workflow_stage"] != "CLOSED")
+    patient_id = ticket["patient_id"]
+    assessment = client.get(f"/api/v1/hospital/patients/{patient_id}/assessment", headers=headers)
+    assert assessment.status_code == 200
+    session_id = assessment.json()["session_id"]
+    assert client.get(f"/api/v1/hospital/sessions/{session_id}/waveforms", headers=headers).status_code == 200
+
+    base = "/api/v1/hospital/"
+    wst = client.post(base + "scales/wst", headers=headers, json={
+        "patient_id": patient_id, "elapsed_sec": 4.8, "swallow_count": 1, "choking_level": "none",
+    })
+    assert wst.status_code == 200 and wst.json()["wst_grade"] == 1
+    vvst = client.post(base + "scales/vvst-fois", headers=headers, json={
+        "patient_id": patient_id, "matrix_results": {"5": {"iddsi2": {"safety_issue": False, "efficiency_issue": False}}},
+        "recommended_iddsi_liquid": 2, "recommended_bolus_ml": 5, "fois_level": 5,
+    })
+    assert vvst.status_code == 200 and vvst.json()["fois_level"] == 5
+    draft = vvst.json()["prescription_draft"]
+    last = client.get(f"{base}patients/{patient_id}/profile", headers=headers).json()["prescription_history"]
+    rx = client.post(base + "prescriptions", headers=headers, json={
+        "patient_id": patient_id, "iddsi_liquid_level": draft["iddsi_liquid_level"],
+        "bolus_limit_ml": draft["bolus_limit_ml"], "iddsi_food_level": 5, "ctar_sets_per_day": 3,
+        "ctar_reps_per_set": 5, "ctar_hold_sec": 5, "followup_date": "2027-01-15 09:00",
+        "doctor_note": "工作流测试签发",
+    })
+    assert rx.status_code == 200, rx.text
+    receipt = rx.json()
+    assert receipt["version_id"] == max([r["version_id"] for r in last], default=0) + 1
+    assert receipt["multi_terminal_preview"]["elderly_04_headline"]
+    assert receipt["multi_terminal_preview"]["family_27_200ml_scoops"]
+    reply = client.post(f"{queue}/{ticket['alert_id']}/reply", headers=headers, json={
+        "reply_text": "Batch 3 演示回访", "close_ticket": True,
+    })
+    assert reply.status_code == 200 and reply.json()["synced_to_family_28"]
+    refreshed = next(t for t in client.get(queue, headers=headers).json()["tickets"] if t["alert_id"] == ticket["alert_id"])
+    assert refreshed["workflow_stage"] == "CLOSED"
+    with SessionLocal() as db:
+        assert db.query(CareMessage).filter_by(patient_id=patient_id, content_text="Batch 3 演示回访").one().sender_role == "nurse"
