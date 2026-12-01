@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..algorithm_plugin import format_data_watermark
+from .. import config
 from ..config import IMPEDANCE_DETACH_BLOCK_KOHM, PDT_FUSE_LIMIT_KPA
 from ..database import get_db
 from ..models import Alert, CareBinding, Device, Patient, Prescription, SwallowSession, User, WaveformClip
@@ -208,9 +209,13 @@ def simulate_device_state(
     return {"device_sn": device.device_sn, "action": body.action, "self_check": check}
 
 
-@router.post("/telemetry/ingest", dependencies=[Depends(require_workstation_key)])
+@router.post("/telemetry/ingest", summary="V2.0 4G 遥测（默认关闭）", dependencies=[Depends(require_workstation_key)])
 def ingest_4g_telemetry(body: DeviceTelemetryIngestRequest, db: Session = Depends(get_db)):
-    """二代 4G Cat.1 颈环直连云端上报接口（支持幂等去重、离线补传标记与模拟数据水印）。"""
+    """V2.0 4G Cat.1 遥测。携带分级指标的请求还需显式启用云端分析。"""
+    if not config.V2_TELEMETRY_ENABLED:
+        raise HTTPException(status_code=403, detail="V2.0 4G 遥测接口已关闭")
+    if body.meal_slot and body.wet_voice_hfr is not None and not config.CLOUD_SIGNAL_ANALYSIS_ENABLED:
+        raise HTTPException(status_code=403, detail="云端分级已关闭，请使用上位机结果接口")
     sn = body.device_sn.strip().upper()
     device = db.query(Device).filter(Device.device_sn == sn).first()
     if device is None:
@@ -305,6 +310,7 @@ def ingest_4g_telemetry(body: DeviceTelemetryIngestRequest, db: Session = Depend
             device_sn=device.device_sn,
             meal_slot=body.meal_slot,
             meal_label=f"{body.meal_slot} · 4G 实时上报",
+            source_mode="4g_realtime",
             data_origin=body.data_origin,
             is_simulated=is_sim,
             sync_status=body.sync_status if body.sync_status in {"unsynced", "syncing", "synced"} else "synced",

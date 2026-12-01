@@ -22,6 +22,10 @@
 
 ---
 
+V1.0 默认关闭云端分析和 V2.0 遥测。上位机可直接回写计算结果。仅在联调需要时，为服务进程设定 `CLOUD_SIGNAL_ANALYSIS_ENABLED=true` 以启用内置插件，或设定 `V2_TELEMETRY_ENABLED=true` 以接收 4G 遥测，然后重启服务。演示 4G 吞咽分级需要同时启用两项。4G 脚本默认发送 normal 场景。
+
+已有 MySQL 库若用独立 SQL 脚本建表，可执行 `ALTER TABLE swallow_sessions ALTER COLUMN source_mode SET DEFAULT 'usb_realtime'` 对齐后续直接插入的默认来源。历史记录保留原值。
+
 ## 二、仓库目录结构
 
 ```text

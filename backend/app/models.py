@@ -123,7 +123,7 @@ class SwallowSession(Base):
     device_sn: Mapped[str] = mapped_column(String(32))
     meal_slot: Mapped[str] = mapped_column(String(24))
     meal_label: Mapped[str] = mapped_column(String(64))
-    source_mode: Mapped[str] = mapped_column(String(24), default="4g_realtime")
+    source_mode: Mapped[str] = mapped_column(String(24), default="usb_realtime")
     data_origin: Mapped[str] = mapped_column(String(24), default="real_device")
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=False)
     sync_status: Mapped[str] = mapped_column(String(24), default="synced")

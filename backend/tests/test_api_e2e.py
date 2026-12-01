@@ -23,6 +23,7 @@ os.environ["CORS_ALLOWED_ORIGINS"] = "http://localhost:8000"
 import pytest
 from fastapi.testclient import TestClient
 
+from app import config
 from app.config import WORKSTATION_API_KEY
 from app.main import app
 
@@ -173,13 +174,15 @@ def test_loop2_family_voice_push_and_played_receipt(client: TestClient):
     assert "爸爸已收听" in matched["receipt_label"]
 
 
-def test_loop3_4g_ingest_choking_alert_lock_and_mdt_waveform_review(client: TestClient):
+def test_loop3_4g_ingest_choking_alert_lock_and_mdt_waveform_review(client: TestClient, monkeypatch):
     """闭环 3：4G 直传湿音高危 -> 自动建告警与 5s 示波 -> 多家属防重拨抢单锁 -> 医护双签复核。"""
     fam1 = _login(client, "family")
     fam2 = _login(client, "collab_family")
     slp = _login(client, "slp")
     pid = fam1["user"]["default_patient_id"]
 
+    monkeypatch.setattr(config, "CLOUD_SIGNAL_ANALYSIS_ENABLED", True)
+    monkeypatch.setattr(config, "V2_TELEMETRY_ENABLED", True)
     # 4G Cat.1 direct telemetry ingest (no Bluetooth)
     ingest = client.post(
         "/api/v1/devices/telemetry/ingest",
@@ -352,7 +355,7 @@ def test_stm32_hw_clock_wraparound_and_int32_adc_alignment():
     assert abs(uv[2] + 100.0) < 0.1
 
 
-def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient):
+def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient, monkeypatch):
     """端到端校验：连续流注册（1kHz 2ch 舌骨上/舌骨下 int32 ADC）-> 上位机 Marker 跨溢出批录 -> 自动单次吞咽切片。"""
     doc = _login(client, "doctor")
     h = _headers(doc["access_token"])
@@ -460,6 +463,7 @@ def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient):
         },
     )
     assert pending_marker.status_code == 200, pending_marker.text
+    monkeypatch.setattr(config, "CLOUD_SIGNAL_ANALYSIS_ENABLED", True)
     analyzed = client.post(
         f"/api/v1/streams/{stream_code}/analyze",
         headers=WORKSTATION_HEADERS,
@@ -482,7 +486,7 @@ def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient):
             }
 
 
-def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient):
+def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient, monkeypatch):
     """工程加固 1/2/3：幂等去重键（流/Marker/4G遥测）+ 离线同步状态机 & 异常断电标 + 模拟数据水印与过滤。"""
     doc = _login(client, "doctor")
     adm = _login(client, "admin")
@@ -583,6 +587,13 @@ def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient
         "wet_voice_hfr": 0.15,
         "cough_detected": False,
     }
+    telemetry_url = "/api/v1/devices/telemetry/ingest"
+    disabled = client.post(telemetry_url, headers=WORKSTATION_HEADERS, json=tel_payload)
+    assert disabled.status_code == 403 and "V2.0" in disabled.json()["detail"]
+    monkeypatch.setattr(config, "V2_TELEMETRY_ENABLED", True)
+    disabled = client.post(telemetry_url, headers=WORKSTATION_HEADERS, json=tel_payload)
+    assert disabled.status_code == 403 and "云端分级" in disabled.json()["detail"]
+    monkeypatch.setattr(config, "CLOUD_SIGNAL_ANALYSIS_ENABLED", True)
     t1 = client.post("/api/v1/devices/telemetry/ingest", headers=WORKSTATION_HEADERS, json=tel_payload).json()
     assert t1["deduplicated"] is False
     assert t1["is_simulated"] is False
@@ -609,7 +620,7 @@ def test_idempotency_dedup_offline_sync_and_abnormal_shutdown(client: TestClient
     assert ov["abnormal_shutdown_sessions"] >= 1
 
 
-def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient):
+def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient, monkeypatch):
     """工程加固 4：可插拔算法标准 JSON 契约 + 防报警疲劳规则（单次不推强提醒）+ 算法研究生外部模型热插拔。"""
     doc = _login(client, "doctor")
     h_doc = _headers(doc["access_token"])
@@ -657,6 +668,9 @@ def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient):
     )
 
     # 3. 运行内置规则插件 baseline_rule_v1 -> 单次延迟非高危，触发防报警疲劳抑制（不建强告警工单）
+    disabled = client.post(f"/api/v1/streams/{stream_code}/analyze", headers=WORKSTATION_HEADERS, json={})
+    assert disabled.status_code == 403 and "云端分析" in disabled.json()["detail"]
+    monkeypatch.setattr(config, "CLOUD_SIGNAL_ANALYSIS_ENABLED", True)
     an1 = client.post(
         f"/api/v1/streams/{stream_code}/analyze",
         headers=WORKSTATION_HEADERS,
@@ -674,6 +688,7 @@ def test_pluggable_algorithm_contract_and_hot_swap(client: TestClient):
     assert a1_data["output"]["session_summary"]["max_consecutive_suspected"] == 1
 
     # 4. 零改动热插拔算法研究生外部模型（ml_tcn_grad_v2）回写连续 2 次疑似 + 高危湿音 -> 递增版本并放行告警
+    monkeypatch.setattr(config, "CLOUD_SIGNAL_ANALYSIS_ENABLED", False)
     an2 = client.post(
         f"/api/v1/streams/{stream_code}/analyze",
         headers=WORKSTATION_HEADERS,

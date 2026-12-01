@@ -79,7 +79,7 @@ SCENARIOS = {
 def main() -> None:
     parser = argparse.ArgumentParser(description="模拟 4G 颈环直传数据到 SwallowCare FastAPI（自动携带模拟数据水印）")
     parser.add_argument("--api", default="http://127.0.0.1:8000", help="FastAPI 地址")
-    parser.add_argument("--scenario", choices=list(SCENARIOS.keys()), default="choking", help="上报场景")
+    parser.add_argument("--scenario", choices=list(SCENARIOS.keys()), default="normal", help="上报场景")
     parser.add_argument("--idempotency-key", default=None, help="可选：幂等去重键（重试不重复入库）")
     parser.add_argument(
         "--workstation-key",

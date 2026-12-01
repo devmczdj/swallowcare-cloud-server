@@ -33,6 +33,7 @@ from ..algorithm_plugin import (
     format_data_watermark,
     run_algorithm_plugin,
 )
+from .. import config
 from ..config import (
     CONSECUTIVE_SUSPECT_ALERT_COUNT,
     HFR_HIGH_RISK_THRESHOLD,
@@ -496,7 +497,9 @@ def analyze_recording_stream(
     body: StreamAnalyzeRequest,
     db: Session = Depends(get_db),
 ):
-    """运行内置可插拔算法插件或接收外部算法微服务标准回写，刷新会话探索性评估并执行防疲劳告警策略。"""
+    """接收外部算法结果；内置插件仅供显式启用后的联调。"""
+    if body.external_result is None and not config.CLOUD_SIGNAL_ANALYSIS_ENABLED:
+        raise HTTPException(status_code=403, detail="云端分析已关闭，请提交上位机计算的 external_result")
     stream = db.query(RecordingStream).filter(RecordingStream.stream_code == stream_code).first()
     if stream is None:
         raise HTTPException(status_code=404, detail=f"连续采集流 {stream_code} 不存在")

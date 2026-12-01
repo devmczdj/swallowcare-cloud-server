@@ -23,7 +23,8 @@ CORS_ALLOWED_ORIGINS = [
 # 云端仅负责数据接收、完整性校验、存储、索引、组织权限管理与结果分发（不部署正式信号处理或识别算法），
 # 微信小程序只读取和展示云端数据。
 ARCHITECTURE_VERSION = "V1.0"
-CLOUD_SIGNAL_ANALYSIS_ENABLED = False
+CLOUD_SIGNAL_ANALYSIS_ENABLED = os.getenv("CLOUD_SIGNAL_ANALYSIS_ENABLED", "false").lower() == "true"
+V2_TELEMETRY_ENABLED = os.getenv("V2_TELEMETRY_ENABLED", "false").lower() == "true"
 DEVELOPMENT_WORKSTATION_API_KEY = "swallowcare-pc-workstation-v1-key"
 WORKSTATION_API_KEY = os.getenv("WORKSTATION_API_KEY", DEVELOPMENT_WORKSTATION_API_KEY)
 if APP_ENV == "production" and WORKSTATION_API_KEY == DEVELOPMENT_WORKSTATION_API_KEY:

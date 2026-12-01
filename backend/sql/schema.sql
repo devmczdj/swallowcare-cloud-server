@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS swallow_sessions (
     device_sn           VARCHAR(32) NOT NULL,
     meal_slot           VARCHAR(24) NOT NULL,                  -- breakfast | snack | lunch | dinner | bedside_test
     meal_label          VARCHAR(64) NOT NULL,                  -- 如 午餐喝汤
-    source_mode         VARCHAR(24) NOT NULL DEFAULT '4g_realtime', -- 4g_realtime | sd_offline_import | host_stream | mock_simulator
+    source_mode         VARCHAR(24) NOT NULL DEFAULT 'usb_realtime', -- usb_realtime | 4g_realtime | sd_offline_import | host_stream | mock_simulator
     data_origin         VARCHAR(24) NOT NULL DEFAULT 'real_device', -- real_device | simulated | open_dataset | sd_offline_import
     is_simulated        BOOLEAN NOT NULL DEFAULT 0,            -- 模拟/验证数据强制水印开关（严防混入真实临床统计）
     sync_status         VARCHAR(24) NOT NULL DEFAULT 'synced', -- unsynced | syncing | synced（会话级断网同步状态）
