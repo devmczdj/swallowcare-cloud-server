@@ -1,0 +1,205 @@
+const demoText = "演示／模拟数据，非真实临床记录";
+const riskOrder = { IV: 0, III: 1, II: 2, I: 3 };
+const statusNames = { red: "重点复核", yellow: "关注", normal: "常规" };
+const statusClass = value => Object.hasOwn(statusNames, value) ? value : "normal";
+const escape = value => String(value ?? "—").replace(/[&<>"']/g, char => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+})[char]);
+const isDemo = record => Boolean(record?.is_simulated || record?.watermark_label);
+const watermark = visible => visible ? `<span class="demo-mark">${demoText}</span>` : "";
+const fmt = (value, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) : "—";
+
+function dateLabel(value) {
+  if (!value) return "—";
+  const date = new Date(/(Z|[+-]\d\d:\d\d)$/.test(value) ? value : value + "Z");
+  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("zh-CN", {
+    dateStyle: "short", timeStyle: "short", hourCycle: "h23",
+  }).format(date);
+}
+
+function syncLabel(record) {
+  return [record.is_offline_capture && "离线采集",
+    ({ synced: "已同步", syncing: "同步中", unsynced: "未同步" })[record.sync_status] || "同步未知",
+    record.abnormal_shutdown && "异常断电",
+  ].filter(Boolean).join(" / ");
+}
+
+function patientButton(patient) {
+  const risk = statusClass(patient.alert_level);
+  const status = patient.latest_session_id ? syncLabel({
+    sync_status: patient.latest_sync_status,
+    is_offline_capture: patient.latest_is_offline_capture,
+    abnormal_shutdown: patient.latest_abnormal_shutdown,
+  }) : "暂无会话";
+  return `<button class="patient-row" type="button" data-patient="${escape(patient.patient_id)}" aria-pressed="false">
+    <span class="patient-line"><strong>${escape(patient.masked_name)}</strong><span class="risk ${risk}">${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></span>
+    <span class="subtle">${escape(patient.patient_code)} · ${escape(patient.diagnosis)}</span>
+    <span class="subtle">${status}</span>
+    ${watermark(patient.latest_is_simulated || patient.latest_watermark_label)}
+  </button>`;
+}
+
+const biomarkers = {
+  latency_ms: ["EMD 咽期启动潜伏期", "<380 ms", "avg_emd_ms", 0, "ms"],
+  total_duration_s: ["PTT 吞咽总时程", "<1.90 s", "avg_ptt_s", 2, "s"],
+  symmetry_pct: ["双侧 sEMG 对称度", ">75%", "avg_symmetry_pct", 1, "%"],
+  wet_voice_hfr: ["HFR 吞咽后声门湿音比", "≥0.35 关注（黄） / ≥0.70 高危（红）", "max_wet_voice_hfr", 2, ""],
+};
+
+function biomarkerRows(assessment, report) {
+  return Object.entries(biomarkers).map(([key, [label, threshold, reportKey, digits, unit]]) => {
+    const metric = assessment.biomarkers.find(item => item.key === key);
+    const value = metric?.value ?? report?.extended_metrics?.[reportKey];
+    const risk = !Number.isFinite(value) ? "normal" : key === "wet_voice_hfr"
+      ? (value >= 0.70 ? "red" : value >= 0.35 ? "yellow" : "normal")
+      : (metric?.abnormal ? "yellow" : "normal");
+    const match = !Number.isFinite(value) ? "缺测" : risk === "normal" ? "未命中" : statusNames[risk];
+    return `<tr><th scope="row">${label}</th><td class="metric">${fmt(value, digits)} ${unit}</td>
+      <td>${escape(threshold)}<small>暂定参考／待核实</small></td><td><span class="risk ${risk}">${match}</span></td></tr>`;
+  }).join("");
+}
+
+function trendSummary(rows, simulated, unavailable) {
+  // Do not aggregate demonstration entries with ordinary clinical entries.
+  const usable = rows.filter(row => isDemo(row) === simulated && Number.isFinite(row.smooth_rate_pct));
+  const scores = usable.map(row => row.smooth_rate_pct);
+  if (!scores.length) return `<p class="subtle">${unavailable ? "趋势暂不可用。" : "暂无同类来源的近期趋势。"} </p>`;
+  const change = scores.at(-1) - scores[0];
+  const items = [
+    ["最高", fmt(Math.max(...scores), 1) + "%"], ["最低", fmt(Math.min(...scores), 1) + "%"],
+    ["均值", fmt(scores.reduce((a, b) => a + b, 0) / scores.length, 1) + "%"],
+    ["首末变化", scores.length > 1 ? (change > 0 ? "+" : "") + fmt(change, 1) + " 百分点" : "—"],
+  ];
+  return `<p class="subtle">${scores.length} 次同类来源会话 · ${escape(dateLabel(usable[0].timestamp))} 至 ${escape(dateLabel(usable.at(-1).timestamp))}</p>
+    <dl class="stats">${items.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
+}
+
+function reportHTML({ assessment: a, report, trends, user, demo, unavailable }) {
+  const q = a.quality_gate;
+  const warnings = [
+    q.electrode_detached && `电极阻抗 ${fmt(q.max_impedance_kohm, 1)} kΩ（≥50 kΩ）`,
+    q.is_offline_capture && "离线采集", q.unsynced && "同步未完成",
+    q.abnormal_shutdown && "异常断电", q.missing_marker && "存在缺失 Marker 提示",
+  ].filter(Boolean);
+  const title = a.suspected_count
+    ? `疑似吞咽异常 ${fmt(a.suspected_count)} 次，建议结合 VFSS/FEES 复核`
+    : a.silent_aspiration_flag
+      ? "存在疑似误吸信号，建议结合 VFSS/FEES 复核"
+      : "本会话暂无疑似事件标记，建议结合 VFSS/FEES 复核";
+  const meta = a.exploratory_score_meta;
+  const archive = a.pdf_archive;
+  return `
+    <header class="report-heading">
+      <div><p class="subtle kicker">普通版 · 单次会话</p><h1>医生结论单</h1>
+      <p class="subtle">${escape(a.masked_name)} · ${escape(a.patient_code)} / ${escape(a.session_code)}</p>
+      <p class="subtle">采集时间 ${escape(dateLabel(report?.sync_and_provenance?.started_at))} ／ ${syncLabel(a)}</p>
+      ${watermark(demo)}</div>
+      <button type="button" class="primary screen-only" data-action="professional">进入专业详情页（四通道波形与事件复核）</button>
+    </header>
+    <section class="conclusion">
+      <h2>${title}</h2>
+      <dl class="stats"><div><dt>有效次数</dt><dd>${fmt(a.valid_count)}</dd></div>
+      <div><dt>疑似次数</dt><dd>${fmt(a.suspected_count)}</dd></div>
+      <div><dt>总吞咽次数</dt><dd>${fmt(a.total_swallows)}</dd></div></dl>
+    </section>
+    <section class="quality ${warnings.length ? "quality-warning" : ""}">
+      <strong>数据质量门控</strong>
+      <span>${warnings.length ? warnings.join(" · ") : "未触发已记录的质量门控提示"}</span>
+      ${warnings.length ? "<small>解释结论前请核对数据完整性。</small>" : ""}
+    </section>
+    <div class="interpretation">
+      <section><h2>探索性评分 · 未验证</h2><p class="score">${fmt(a.safety_score)} <small>/ 100</small></p>
+      <p class="subtle">建议权重 ${escape(meta.suggested_weights.join("/"))}，分段 ${escape(meta.suggested_cutoffs.join("/"))}，待临床确认。</p></section>
+      <section><h2>PAS / DIGEST 对照说明</h2><p>${escape(a.pas_digest_reference)}</p></section>
+    </div>
+    <section class="report-section"><h2>关键指标与规则命中说明</h2>
+    ${unavailable.report ? '<p class="subtle">上位机会话报告暂不可用，当前显示评估单指标。</p>' : ""}
+    <div class="table-scroll"><table><thead><tr><th scope="col">指标</th><th scope="col">记录值</th><th scope="col">项目门槛</th><th scope="col">规则标记</th></tr></thead>
+    <tbody>${biomarkerRows(a, report)}</tbody></table></div></section>
+    <section class="report-section"><h2>近期顺畅率摘要</h2>
+    ${trendSummary(trends, demo, unavailable.trends)}</section>
+    <section class="report-section archive"><h2>报告归档与签名</h2>
+      <p><strong>${archive.status === "archived" ? "已归档" : "待上位机归档"}</strong> <span class="file-name">${escape(archive.filename)}</span></p>
+      <p class="subtle">正式 PDF 归档由 V1.0 PC 上位机生成并上传，网页控制台展示归档结果并提供打印版式预览。</p>
+      <dl class="signatures"><div><dt>当前复核人／工牌</dt><dd>${escape(user.display_name)} / ${escape(user.badge_no || "未登记")}</dd></div>
+      <div><dt>复核时间（打印预览）</dt><dd data-review-date>待预览</dd></div><div><dt>手写签名</dt><dd class="signature-line"></dd></div></dl>
+      <button type="button" class="screen-only" data-action="preview">预览／打印一页报告</button>
+    </section>`;
+}
+
+export async function renderDoctor({ view, api, active, user, showStatus, professional }) {
+  view.innerHTML = `<div class="doctor-layout"><aside class="patient-list"><h2>患者切换</h2><div data-patients></div></aside>
+    <article class="report-sheet" aria-live="polite"><p>正在读取患者列表…</p></article></div>
+    <div class="print-controls" hidden><button type="button" data-action="close">返回结论页</button>
+    <button type="button" class="primary" data-action="print">打开系统打印预览</button></div>`;
+  const report = view.querySelector(".report-sheet");
+  const patientList = view.querySelector("[data-patients]");
+  let selection = 0;
+  try {
+    const { patients } = await api("hospital/triage");
+    if (!active()) return;
+    patients.sort((a, b) => (riskOrder[a.current_grade] ?? 9) - (riskOrder[b.current_grade] ?? 9));
+    const hasDemo = patients.some(p => p.latest_is_simulated || p.latest_watermark_label);
+    showStatus(hasDemo);
+    patientList.innerHTML = patients.map(patientButton).join("");
+    if (!patients.length) {
+      report.textContent = "当前没有可供复核的患者。";
+      return;
+    }
+    for (const [index, row] of [...patientList.children].entries()) {
+      row.addEventListener("click", () => select(patients[index], row));
+    }
+
+    async function select(patient, row) {
+      const request = ++selection;
+      for (const button of patientList.children) button.setAttribute("aria-pressed", button === row);
+      showStatus(hasDemo, "正在读取云端同步状态");
+      report.textContent = "正在读取评估单…";
+      if (!patient.latest_session_id) {
+        report.textContent = "暂无已上传的监测会话。";
+        showStatus(hasDemo, "暂无同步记录");
+        return;
+      }
+      try {
+        const assessment = await api(`hospital/patients/${patient.patient_id}/assessment`);
+        if (!active() || request !== selection) return;
+        const [session, trend] = await Promise.allSettled([
+          api(`portal/records/${assessment.session_id}/report?clinical_console=true`),
+          api(`portal/trends?clinical_console=true&patient_id=${patient.patient_id}&days=14`),
+        ]);
+        if (!active() || request !== selection) return;
+        const demo = isDemo(assessment) || isDemo(session.value?.sync_and_provenance)
+          || Boolean(patient.latest_is_simulated || patient.latest_watermark_label);
+        showStatus(hasDemo || demo, `上位机至云端：${syncLabel(assessment)}`);
+        report.innerHTML = reportHTML({
+          assessment, report: session.value, trends: trend.value?.series ?? [], user, demo,
+          unavailable: { report: session.status === "rejected", trends: trend.status === "rejected" },
+        });
+        report.querySelector('[data-action="professional"]').onclick = professional;
+        report.querySelector('[data-action="preview"]').onclick = () => {
+          report.querySelector("[data-review-date]").textContent = dateLabel(new Date().toISOString());
+          document.body.classList.add("print-preview");
+          view.querySelector(".print-controls").hidden = false;
+          view.querySelector('[data-action="close"]').focus();
+          window.scrollTo(0, 0);
+        };
+      } catch {
+        if (active() && request === selection) {
+          report.textContent = "评估单暂不可读。请重选患者重试。";
+          showStatus(hasDemo, "云端同步状态暂不可读");
+        }
+      }
+    }
+    await select(patients[0], patientList.firstElementChild);
+  } catch {
+    if (active()) report.textContent = "患者列表暂不可读。请重新登录后重试。";
+  }
+
+  if (!active()) return;
+  view.querySelector('[data-action="close"]').onclick = () => {
+    document.body.classList.remove("print-preview");
+    view.querySelector(".print-controls").hidden = true;
+    report.querySelector('[data-action="preview"]')?.focus();
+  };
+  view.querySelector('[data-action="print"]').onclick = () => window.print();
+}

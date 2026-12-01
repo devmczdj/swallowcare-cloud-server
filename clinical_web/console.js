@@ -1,3 +1,5 @@
+import { renderDoctor } from "./doctor.js";
+
 const byId = id => document.getElementById(id);
 const roleNames = { doctor: "医生", slp: "言语治疗师", nurse: "护士", patient: "患者", family: "家属" };
 const clinicianRoles = new Set(["doctor", "slp", "nurse"]);
@@ -6,6 +8,7 @@ const view = byId("view");
 let token;
 let user;
 let generation = 0;
+let pageVersion = 0;
 
 async function api(path, { method = "GET", body } = {}) {
   const headers = new Headers();
@@ -54,8 +57,18 @@ function renderPage(page) {
   if (!user?.badge_verified || !clinicianRoles.has(user.role)) return;
   if (user.role === "nurse" ? page !== "nurse" : page === "nurse") return;
   for (const item of byId("navigation").children) item.setAttribute("aria-pressed", item.dataset.page === page);
+  const version = ++pageVersion;
   showStatus(true);
-  empty(pages[page], "此页面将在后续批次开放。");
+  if (page === "doctor") {
+    renderDoctor({
+      view, api, user, showStatus, active: () => pageVersion === version,
+      professional: () => renderPage("professional"),
+    });
+    return;
+  }
+  empty(pages[page], page === "professional"
+    ? "四通道波形与事件复核将在 Batch 4 开放。"
+    : "护士日常监测将在 Batch 3 开放。");
 }
 
 function verifyBadge() {
@@ -90,6 +103,8 @@ function verifyBadge() {
 }
 
 function renderIdentity() {
+  ++pageVersion;
+  document.body.classList.remove("print-preview");
   byId("identity").textContent = user ? `${user.display_name} / ${roleNames[user.role]}` : "尚未登录";
   const nav = byId("navigation");
   nav.replaceChildren();

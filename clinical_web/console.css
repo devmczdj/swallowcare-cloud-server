@@ -49,3 +49,95 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--teal); outl
   .role-buttons, nav { flex-wrap: wrap; gap: 6px; }
   .consent { margin-inline-start: 0; }
 }
+
+.doctor-layout { display: grid; grid-template-columns: minmax(225px, 278px) minmax(0, 1fr); gap: 20px; align-items: start; padding-bottom: 36px; }
+.patient-list { background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+.patient-list h2 { padding: 15px 16px; margin: 0; font-size: 17px; }
+.patient-row { display: grid; gap: 4px; width: 100%; padding: 13px 16px; text-align: left; border: 0; border-top: 1px solid var(--rule); border-radius: 0; }
+.patient-row[aria-pressed="true"] { box-shadow: inset 3px 0 var(--teal); }
+.patient-line { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+.patient-row .demo-mark { justify-self: start; font-size: 11px; }
+.subtle { color: var(--muted); font-size: 13px; }
+.risk { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 12px; white-space: nowrap; }
+.risk.red { color: var(--red); background: #fdebed; }
+.risk.yellow { color: var(--warn); background: var(--warn-bg); }
+.risk.normal { color: #32665e; background: var(--tint); }
+.report-sheet { background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; padding: clamp(18px, 2.5vw, 34px); }
+.report-sheet h1 { font-size: 32px; margin: 0 0 4px; }
+.report-sheet h2 { font-size: 17px; margin: 0 0 8px; }
+.report-sheet p { margin: 4px 0 8px; }
+.report-heading { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 18px; }
+.report-heading .kicker { color: var(--teal); font-weight: 700; }
+.report-heading .primary { font-size: 13px; }
+.conclusion { border-left: 4px solid var(--teal); background: var(--tint); padding: 15px 18px; }
+.conclusion h2 { font-size: clamp(17px, 2vw, 22px); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(85px, 1fr)); gap: 8px; margin: 10px 0 0; }
+.stats dt, .signatures dt { color: var(--muted); font-size: 12px; }
+.stats dd, .signatures dd { margin: 1px 0 0; }
+.stats dd { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.quality { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; margin-block: 12px; padding: 9px 12px; background: var(--bg); font-size: 13px; }
+.quality-warning { color: var(--warn); background: var(--warn-bg); }
+.interpretation { display: grid; grid-template-columns: 1fr 1fr; border-block: 1px solid var(--rule); }
+.interpretation section { padding: 13px 12px 10px; }
+.interpretation section + section { border-left: 1px solid var(--rule); }
+.interpretation .score { color: var(--teal); font-size: 30px; font-weight: 720; line-height: 1.2; }
+.score small { font-size: 14px; color: var(--muted); }
+.report-section { padding-top: 16px; }
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+th, td { padding: 7px 8px; border-bottom: 1px solid var(--rule); }
+thead { background: var(--bg); }
+table small { display: block; color: var(--muted); }
+.metric { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.archive { margin-top: 14px; border-top: 1px solid var(--rule); }
+.file-name { overflow-wrap: anywhere; }
+.signatures { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 10px; font-size: 13px; }
+.signature-line { min-height: 20px; border-bottom: 1px solid var(--muted); }
+.print-controls { display: flex; gap: 8px; justify-content: end; position: sticky; bottom: 0; padding: 10px 0; background: var(--bg); }
+.print-preview :is(.patient-list, .role-bar, .screen-only, nav) { display: none; }
+.print-preview .doctor-layout { display: block; max-width: 820px; margin: 14px auto 0; padding-bottom: 0; }
+.print-preview .print-controls { max-width: 820px; margin: auto; }
+@media (max-width: 780px) {
+  .doctor-layout { grid-template-columns: 1fr; }
+  .patient-list [data-patients] { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .patient-line { flex-wrap: wrap; }
+}
+@media (max-width: 470px) {
+  .interpretation, .signatures { grid-template-columns: 1fr; }
+  .interpretation section + section { border-left: 0; border-top: 1px solid var(--rule); }
+}
+@page { size: A4; margin: 11mm; }
+@media print {
+  :root { font-size: 10pt; }
+  body { background: white; print-color-adjust: exact; }
+  .frame { width: auto; max-width: none; }
+  .topbar { min-height: 0; padding-bottom: 4px; }
+  .masthead { position: static; }
+  :is(nav, .role-bar, .patient-list, .screen-only, .print-controls, #notice) { display: none !important; }
+  .doctor-layout, .print-preview .doctor-layout { display: block; max-width: none; margin: 0; padding: 0; }
+  .report-sheet { border: 0; padding: 8px 0 0; }
+  .report-sheet h1 { font-size: 21pt; }
+  .report-heading { margin-bottom: 7px; }
+  .report-section { padding-top: 8px; }
+  .conclusion { padding: 7px 10px; }
+  .conclusion h2 { font-size: 14pt; }
+  .quality { margin-block: 6px; padding: 4px 7px; }
+  .interpretation section { padding-block: 6px; }
+  .archive { margin-top: 8px; }
+  .report-sheet section, tr { break-inside: avoid; }
+}
+
+@media print {
+  body { line-height: 1.35; }
+  .disclaimer, .status-line { padding-block: 3px; }
+  .status-line { min-height: 0; }
+  .brand-mark { padding: 2px 6px; font-size: 13pt; }
+  .brand strong { font-size: 12pt; }
+  .report-sheet p { margin: 2px 0 4px; }
+  .report-sheet h2 { font-size: 11pt; margin-bottom: 3px; }
+  .stats { margin-top: 3px; }
+  .stats dd, .interpretation .score { font-size: 13pt; }
+  :is(.subtle, table, .quality, .signatures, .stats dt, .signatures dt) { font-size: 9pt; }
+  th, td { padding-block: 3px; }
+  .signatures { margin-block: 5px; }
+}
