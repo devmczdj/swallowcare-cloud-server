@@ -9,8 +9,8 @@ Strictly aligns with the V1.0 4-module Mini-Program spec:
 
 from __future__ import annotations
 
-import json
 import math
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -265,12 +265,7 @@ def get_v1_record_report(
     rf = scope_raw_files(db.query(RawDataFile), db, current_user).filter(RawDataFile.session_id == sess.id).first()
     event_clip_count = db.query(WaveformClip).filter(WaveformClip.session_id == sess.id).count()
 
-    try:
-        report_obj = json.loads(sess.report_summary_json or "{}")
-    except json.JSONDecodeError:
-        report_obj = {}
-    if not isinstance(report_obj, dict):
-        report_obj = {}
+    report_obj = sess.workstation_report()
     if not (current_user.role == "admin" or (current_user.role in {"doctor", "slp"} and current_user.badge_verified)):
         report_obj = _public_workstation_report(report_obj)
 
@@ -361,10 +356,11 @@ def get_v1_historical_trends(
     if exclude_simulated:
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
 
-    if clinical_console:
-        rows = list(reversed(q.order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(days * 4).all()))
-    else:
-        rows = q.order_by(SwallowSession.started_at.asc()).limit(days * 4).all()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    rows = list(reversed(q.filter(
+        SwallowSession.started_at >= now - timedelta(days=days),
+        SwallowSession.started_at <= now,
+    ).order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(days * 4).all()))
     return {
         "days": days,
         "point_count": len(rows),

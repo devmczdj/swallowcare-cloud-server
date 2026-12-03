@@ -17,6 +17,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from ..algorithm_plugin import format_data_watermark
@@ -78,14 +79,6 @@ def _impedance(device: Optional[Device]) -> dict:
     }
 
 
-def _stored_report(sess: SwallowSession) -> dict:
-    try:
-        report = json.loads(sess.report_summary_json or "{}")
-    except json.JSONDecodeError:
-        return {}
-    return report if isinstance(report, dict) else {}
-
-
 SUSPECTED_CATEGORIES = {"delay", "wet_cough", "wet_voice"}
 REVIEWED_SUSPECTED = {"confirmed_high_risk", "delay", "wet_voice"}
 REVIEWED_NON_SUSPECTED = {"artifact_dismissed", "artifact", "normal"}
@@ -124,25 +117,29 @@ def _daily_training(db: Session, day_sessions: list[SwallowSession]) -> list[dic
         group = groups.setdefault((is_simulated, watermark), {
             "session_count": 0, "total_swallows": 0, "suspected_count": 0,
             "is_simulated": is_simulated, "watermark_label": watermark,
-            "sync_attention_count": 0, "weighted_smooth": 0.0,
+            "sync_attention_count": 0, "weighted_smooth": 0.0, "measured_swallows": 0,
         })
         group["session_count"] += 1
         group["total_swallows"] += sess.total_swallows
         group["suspected_count"] += _suspected_count(db, sess)
         group["sync_attention_count"] += _needs_sync_attention(sess)
-        group["weighted_smooth"] += sess.smooth_rate_pct * sess.total_swallows
+        if sess.smooth_rate_pct is not None:
+            group["weighted_smooth"] += sess.smooth_rate_pct * sess.total_swallows
+            group["measured_swallows"] += sess.total_swallows
     for group in groups.values():
         smooth = group.pop("weighted_smooth")
-        group["smooth_rate_pct"] = round(smooth / group["total_swallows"], 1) if group["total_swallows"] else None
+        measured_swallows = group.pop("measured_swallows")
+        group["smooth_rate_pct"] = round(smooth / measured_swallows, 1) if measured_swallows else None
     return list(groups.values())
 
 
 def _alert_level(db: Session, sess: Optional[SwallowSession]) -> str:
     if not sess:
         return "normal"
-    if sess.silent_aspiration_flag or sess.wet_voice_hfr >= HFR_HIGH_RISK_THRESHOLD:
+    hfr = sess.wet_voice_hfr
+    if sess.silent_aspiration_flag or (hfr is not None and hfr >= HFR_HIGH_RISK_THRESHOLD):
         return "red"
-    report = _stored_report(sess)
+    report = sess.workstation_report()
     streak = report.get("max_consecutive_suspected")
     suspected_count = _suspected_count(db, sess)
     if not isinstance(streak, int) and suspected_count >= CONSECUTIVE_SUSPECT_ALERT_COUNT:
@@ -159,7 +156,16 @@ def _alert_level(db: Session, sess: Optional[SwallowSession]) -> str:
             previous = index
     if isinstance(streak, int) and streak >= CONSECUTIVE_SUSPECT_ALERT_COUNT:
         return "red"
-    return "yellow" if suspected_count or sess.wet_voice_hfr >= HFR_WARN_THRESHOLD else "normal"
+    return "yellow" if suspected_count or (hfr is not None and hfr >= HFR_WARN_THRESHOLD) else "normal"
+
+
+def _csv_cell(value):
+    if isinstance(value, str):
+        stripped = value.lstrip()
+        leading = value[:len(value) - len(stripped)]
+        if stripped.startswith(("=", "+", "-", "@")) or "\t" in leading or "\r" in leading:
+            return "'" + value
+    return value
 
 
 def _patient_masked_card(db: Session, p: Patient) -> dict:
@@ -305,15 +311,10 @@ def get_patient_assessment(
         .order_by(WaveformClip.clip_index.asc())
         .all()
     )
-    rx = (
-        db.query(Prescription)
-        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
-        .order_by(Prescription.version_id.desc())
-        .first()
-    )
-    liq = IDDSI_LIQUID_MAP.get(rx.iddsi_liquid_level if rx else 2, IDDSI_LIQUID_MAP[2])
+    rx = Prescription.active_for_patient(db, patient.id)
+    liq = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
 
-    report = _stored_report(sess)
+    report = sess.workstation_report()
     device = db.query(Device).filter(Device.device_sn == sess.device_sn, Device.patient_id == patient.id).first()
     max_impedance = max((v for v in _impedance(device).values() if v is not None), default=None)
     quality = report.get("quality_gate")
@@ -366,16 +367,16 @@ def get_patient_assessment(
             else "当前无疑似事件标记，建议结合 VFSS/FEES 复核。"
         ),
         "biomarkers": [
-            {"key": "latency_ms", "label": "咽期启动潜伏期", "value": sess.latency_ms, "unit": "ms", "normal_rule": "<380 ms（暂定参考，待核实）", "abnormal": sess.latency_ms >= 380.0},
-            {"key": "total_duration_s", "label": "吞咽总时程", "value": sess.total_duration_s, "unit": "s", "normal_rule": "<1.90 s（暂定参考，待核实）", "abnormal": sess.total_duration_s >= 1.90},
-            {"key": "symmetry_pct", "label": "双侧 sEMG 对称度", "value": sess.symmetry_pct, "unit": "%", "normal_rule": ">75%（暂定参考，待核实）", "abnormal": sess.symmetry_pct <= 75.0},
+            {"key": "latency_ms", "label": "咽期启动潜伏期", "value": sess.latency_ms, "unit": "ms", "normal_rule": "<380 ms（暂定参考，待核实）", "abnormal": None if sess.latency_ms is None else sess.latency_ms >= 380.0},
+            {"key": "total_duration_s", "label": "吞咽总时程", "value": sess.total_duration_s, "unit": "s", "normal_rule": "<1.90 s（暂定参考，待核实）", "abnormal": None if sess.total_duration_s is None else sess.total_duration_s >= 1.90},
+            {"key": "symmetry_pct", "label": "双侧 sEMG 对称度", "value": sess.symmetry_pct, "unit": "%", "normal_rule": ">75%（暂定参考，待核实）", "abnormal": None if sess.symmetry_pct is None else sess.symmetry_pct <= 75.0},
             {
                 "key": "wet_voice_hfr",
                 "label": "吞咽后声门湿音比",
                 "value": sess.wet_voice_hfr,
                 "unit": "HFR",
                 "normal_rule": f"<{HFR_WARN_THRESHOLD:.2f} （≥{HFR_HIGH_RISK_THRESHOLD:.2f} 项目高危标记，暂定待核实）",
-                "abnormal": sess.wet_voice_hfr >= HFR_WARN_THRESHOLD,
+                "abnormal": None if sess.wet_voice_hfr is None else sess.wet_voice_hfr >= HFR_WARN_THRESHOLD,
             },
         ],
         "total_swallows": sess.total_swallows,
@@ -402,11 +403,12 @@ def get_patient_assessment(
             "description": "正式 PDF 归档由 V1.0 PC 上位机生成并上传。",
         },
         "waveform_clip_count": len(clips),
+        "has_active_prescription": rx is not None,
         "recommended_prescription_preview": {
             "iddsi_liquid": liq["clinical_code"],
-            "bolus_limit_ml": rx.bolus_limit_ml if rx else 5,
-            "ctar_summary": f"每日 {rx.ctar_sets_per_day} 组 × {rx.ctar_reps_per_set} 次（保持 {rx.ctar_hold_sec}s）" if rx else "每日 3 组 × 5 次",
-        },
+            "bolus_limit_ml": rx.bolus_limit_ml,
+            "ctar_summary": f"每日 {rx.ctar_sets_per_day} 组 × {rx.ctar_reps_per_set} 次（保持 {rx.ctar_hold_sec}s）",
+        } if rx else None,
         "non_diagnostic_disclaimer": NON_DIAGNOSTIC_DISCLAIMER,
     }
 
@@ -431,7 +433,7 @@ def get_session_waveforms(
         .order_by(WaveformClip.clip_index.asc())
         .all()
     )
-    events = _stored_report(sess).get("events", []) if professional else []
+    events = sess.workstation_report().get("events", []) if professional else []
     event_metrics = {
         event["event_seq"]: {
             key: event[key]
@@ -771,10 +773,12 @@ def issue_prescription(
     """31 临床 IDDSI 饮食与 CTAR 康复处方签发器（闭环 1：实时同步至长辈 04/14 与家属 08/15/27）。"""
     patient = get_accessible_patient(db, clinician, body.patient_id, "患者不存在")
 
+    db.execute(update(Patient).where(Patient.id == patient.id).values(id=Patient.id))
     existing = (
         db.query(Prescription)
         .filter(Prescription.patient_id == patient.id)
         .order_by(Prescription.version_id.desc())
+        .with_for_update()
         .all()
     )
     next_version = (existing[0].version_id + 1) if existing else 1
@@ -793,7 +797,8 @@ def issue_prescription(
         voice_pack=body.voice_pack,
         followup_date=body.followup_date,
         doctor_note=body.doctor_note,
-        signed_by_doctor=clinician.display_name,
+        signed_by_doctor=clinician.display_name if clinician.role != "slp" else "",
+        signed_by_slp=clinician.display_name if clinician.role == "slp" else "",
         is_active=True,
     )
     db.add(rx)
@@ -814,7 +819,7 @@ def issue_prescription(
         "issued": True,
         "prescription_id": rx.id,
         "version_id": rx.version_id,
-        "signed_by": rx.signed_by_doctor,
+        "signed_by": rx.signed_by_doctor or rx.signed_by_slp,
         "multi_terminal_preview": {
             "elderly_04_headline": elder_preview["headline"],
             "elderly_04_formula": elder_preview["formula_steps"],
@@ -831,13 +836,28 @@ def list_mdt_tickets(
     db: Session = Depends(get_db),
 ):
     """32 MDT 多学科异常工单队列与延续护师回访待办。"""
-    q = db.query(Alert).order_by(Alert.created_at.desc())
+    q = db.query(Alert)
     allowed = accessible_patient_ids(db, clinician, require_medical=True)
     if allowed is not None:
         q = q.filter(Alert.patient_id.in_(allowed))
+    open_alerts = q.filter(
+        Alert.workflow_stage != "CLOSED", Alert.status.in_(["PENDING", "CLAIMED"]),
+    )
+    pending_total = open_alerts.count()
+    risk_by_session = {}
+
+    def high_risk(alert: Alert) -> bool:
+        if alert.severity == "high":
+            return True
+        if alert.session_id not in risk_by_session:
+            session = db.get(SwallowSession, alert.session_id) if alert.session_id else None
+            risk_by_session[alert.session_id] = _alert_level(db, session) == "red"
+        return risk_by_session[alert.session_id]
+
+    pending_high_risk = sum(high_risk(alert) for alert in open_alerts.filter(Alert.alert_type == "wet_voice_aspiration"))
     if stage:
         q = q.filter(Alert.workflow_stage == stage)
-    rows = q.limit(30).all()
+    rows = q.order_by(Alert.created_at.desc(), Alert.id.desc()).limit(30).all()
 
     items = []
     for a in rows:
@@ -848,7 +868,7 @@ def list_mdt_tickets(
                           if (label := format_data_watermark(item.is_simulated, item.data_origin))), "")
         review_alert_level = None
         if a.alert_type == "wet_voice_aspiration":
-            review_alert_level = "red" if a.severity == "high" or _alert_level(db, sess) == "red" else "yellow"
+            review_alert_level = "red" if high_risk(a) else "yellow"
         items.append({
             "alert_id": a.id,
             "watermark_label": watermark,
@@ -870,7 +890,7 @@ def list_mdt_tickets(
             "resolution_note": a.resolution_note,
             "created_at": a.created_at.isoformat(),
         })
-    return {"total": len(items), "tickets": items}
+    return {"total": len(items), "tickets": items, "pending_total": pending_total, "pending_high_risk": pending_high_risk}
 
 
 @router.post("/mdt-tickets/{alert_id}/reply")
@@ -984,7 +1004,7 @@ def export_desensitized_research_data(
         fieldnames = list(records[0].keys()) if records else ["patient_uuid"]
         writer = csv.DictWriter(buf, fieldnames=fieldnames)
         writer.writeheader()
-        writer.writerows(records)
+        writer.writerows({key: _csv_cell(value) for key, value in row.items()} for row in records)
         return PlainTextResponse(content=buf.getvalue(), media_type="text/csv; charset=utf-8")
 
     return {

@@ -12,7 +12,7 @@ from ..algorithm_plugin import format_data_watermark
 from .. import config
 from ..config import IMPEDANCE_DETACH_BLOCK_KOHM, PDT_FUSE_LIMIT_KPA
 from ..database import get_db
-from ..models import Alert, CareBinding, Device, Patient, Prescription, SwallowSession, User, WaveformClip
+from ..models import Alert, CareBinding, Device, Patient, SwallowSession, User, WaveformClip
 from ..schemas import DeviceBindRequest, DeviceResetCheckRequest, DeviceTelemetryIngestRequest
 from ..config import APP_ENV
 from ..security import get_accessible_device, get_current_user, require_workstation_key
@@ -42,6 +42,7 @@ def bind_device(
     patient = Patient(
         patient_uuid=str(uuid.uuid4()),
         patient_code=f"#0{next_num}",
+        organization_id=device.organization_id,
         full_name=body.patient_full_name.strip(),
         call_name=body.patient_call_name.strip(),
         gender=body.gender,
@@ -68,21 +69,6 @@ def bind_device(
             relation_label=body.relation_label,
             alert_priority=1,
             can_view_medical=True,
-        )
-    )
-    db.add(
-        Prescription(
-            patient_id=patient.id,
-            version_id=1,
-            iddsi_liquid_level=2,
-            iddsi_food_level=5,
-            bolus_limit_ml=5,
-            ctar_sets_per_day=3,
-            ctar_reps_per_set=5,
-            ctar_hold_sec=5,
-            voice_pack=body.preferred_dialect,
-            doctor_note="入组初始默认饮食与吞咽跟练方案，待首次门诊/床旁量表复核调整。",
-            is_active=True,
         )
     )
     db.commit()
@@ -433,10 +419,13 @@ def unbind_device(
 ):
     """20 安全解绑颈环（历史随访病历保留归档，不删除临床记录）。"""
     device = get_accessible_device(db, current_user, device_sn)
+    if device.lifecycle_status == "retired":
+        raise HTTPException(status_code=409, detail="已报废设备不能解除绑定或恢复登记")
 
     removed = db.query(CareBinding).filter(
         CareBinding.user_id == current_user.id,
         CareBinding.device_sn == device.device_sn,
+        CareBinding.patient_id == device.patient_id,
     ).delete()
     if removed == 0 and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="你与该设备没有绑定关系，无法解绑")
@@ -444,12 +433,14 @@ def unbind_device(
     remaining = (
         db.query(CareBinding)
         .join(User, User.id == CareBinding.user_id)
-        .filter(CareBinding.device_sn == device.device_sn, User.role.in_(["patient", "family"]))
+        .filter(CareBinding.device_sn == device.device_sn, CareBinding.patient_id == device.patient_id,
+                User.role.in_(["patient", "family"]))
         .count()
     )
     if remaining == 0 or current_user.role == "admin":
         device.patient_id = None
         device.lifecycle_status = "registered"
+        device.online_status = "offline"
     db.commit()
 
     return {

@@ -126,34 +126,25 @@ def get_patient_diet_guide(
 ):
     """04 这顿怎么吃配餐图解（闭环 1：实时承接 31 医师处方并彻底去英文转译）。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
-    rx = (
-        db.query(Prescription)
-        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
-        .order_by(Prescription.version_id.desc())
-        .first()
-    )
+    rx = Prescription.active_for_patient(db, patient.id)
     if rx is None:
-        translated = translate_prescription_for_elderly(2, 5, 5, 3, 5, 5)
-        version_id = 1
-        doctor_label = "康复科医生"
-    else:
-        translated = translate_prescription_for_elderly(
-            rx.iddsi_liquid_level,
-            rx.iddsi_food_level,
-            rx.bolus_limit_ml,
-            rx.ctar_sets_per_day,
-            rx.ctar_reps_per_set,
-            rx.ctar_hold_sec,
-        )
-        version_id = rx.version_id
-        doctor_label = rx.signed_by_doctor
+        return {
+            "patient_id": patient.id, "call_name": patient.call_name,
+            "has_active_prescription": False, "prescription_version": None, "version_id": None,
+            "updated_by": None, "diet_guide": None, "message": "请等待医护签发饮食方案。",
+        }
 
     return {
         "patient_id": patient.id,
         "call_name": patient.call_name,
-        "prescription_version": version_id,
-        "updated_by": doctor_label,
-        "diet_guide": translated,
+        "has_active_prescription": True,
+        "prescription_version": rx.version_id,
+        "version_id": rx.version_id,
+        "updated_by": rx.signed_by_doctor or rx.signed_by_slp,
+        "diet_guide": translate_prescription_for_elderly(
+            rx.iddsi_liquid_level, rx.iddsi_food_level, rx.bolus_limit_ml,
+            rx.ctar_sets_per_day, rx.ctar_reps_per_set, rx.ctar_hold_sec,
+        ),
     }
 
 
@@ -165,12 +156,13 @@ def get_patient_ctar_plan(
 ):
     """14 餐前吞咽操语音跟练 & 22 14 天坚持星星日历。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
-    rx = (
-        db.query(Prescription)
-        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
-        .order_by(Prescription.version_id.desc())
-        .first()
-    )
+    rx = Prescription.active_for_patient(db, patient.id)
+    if rx is None:
+        return {
+            "patient_id": patient.id, "has_active_prescription": False,
+            "version_id": None, "sets_target": None, "reps_per_set": None, "hold_sec": None,
+            "calendar_14d": [], "message": "请等待医护签发跟练方案。",
+        }
     checkin = _get_or_create_today_checkin(db, patient.id)
     recent_days = (
         db.query(DailyCheckin)
@@ -179,9 +171,7 @@ def get_patient_ctar_plan(
         .limit(14)
         .all()
     )
-    sets_target = rx.ctar_sets_per_day if rx else 3
-    reps_target = rx.ctar_reps_per_set if rx else 5
-    hold_sec = rx.ctar_hold_sec if rx else 5
+    sets_target = rx.ctar_sets_per_day
 
     calendar_14d = [
         {
@@ -195,13 +185,15 @@ def get_patient_ctar_plan(
 
     return {
         "patient_id": patient.id,
+        "has_active_prescription": True,
+        "version_id": rx.version_id,
         "title": "餐前吞咽热身小练习",
         "cue_headline": "下巴轻轻往下收，顶住软球",
         "voice_mode": "粤语慢速节拍" if patient.preferred_dialect == "cantonese" else "普通话慢速节拍",
         "sets_target": sets_target,
         "sets_completed_today": checkin.ctar_sets_completed,
-        "reps_per_set": reps_target,
-        "hold_sec": hold_sec,
+        "reps_per_set": rx.ctar_reps_per_set,
+        "hold_sec": rx.ctar_hold_sec,
         "streak_days": streak_days,
         "calendar_14d": calendar_14d,
     }
@@ -215,13 +207,10 @@ def complete_ctar_set(
 ):
     """14 -> 22 完成一组餐前跟练，达标后返回温暖赞许语与星星日历。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
-    rx = (
-        db.query(Prescription)
-        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
-        .order_by(Prescription.version_id.desc())
-        .first()
-    )
-    target = rx.ctar_sets_per_day if rx else 3
+    rx = Prescription.active_for_patient(db, patient.id)
+    if rx is None:
+        raise HTTPException(status_code=409, detail="请等待医护签发跟练方案。")
+    target = rx.ctar_sets_per_day
     checkin = _get_or_create_today_checkin(db, patient.id)
     checkin.ctar_sets_completed = min(10, checkin.ctar_sets_completed + 1)
     checkin.updated_at = datetime.utcnow()

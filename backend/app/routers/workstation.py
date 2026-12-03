@@ -10,14 +10,19 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
+import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..algorithm_plugin import format_data_watermark
@@ -27,6 +32,7 @@ from ..config import (
     CONSECUTIVE_SUSPECT_ALERT_COUNT,
     HFR_HIGH_RISK_THRESHOLD,
     HFR_WARN_THRESHOLD,
+    MAX_RAW_UPLOAD_BYTES,
     NON_DIAGNOSTIC_DISCLAIMER,
     RAW_STORAGE_DIR,
 )
@@ -50,6 +56,31 @@ router = APIRouter(prefix="/api/v1/workstation", tags=["V1.0 PC上位机核心�
 VALID_UPLOAD_SOURCES = {"usb_realtime", "sd_offline_import"}
 VALID_SYNC_STATUSES = {"unsynced", "syncing", "synced"}
 VALID_DATA_ORIGINS = {"real_device", "simulated", "open_dataset", "sd_offline_import"}
+
+
+def raw_archive_path(raw_file: RawDataFile) -> Path:
+    return RAW_STORAGE_DIR / f"{raw_file.file_code}.{raw_file.file_format}"
+
+
+def _deduplicated_upload(db: Session, existing: RawDataFile, body: WorkstationRawFileUploadRequest) -> dict:
+    if (
+        existing.device_sn != body.device_sn.strip().upper()
+        or existing.sha256_checksum.lower() != body.expected_sha256.strip().lower()
+    ):
+        raise HTTPException(status_code=409, detail="幂等键已用于其他设备或摘要不同的文件")
+    _write_audit(
+        db, actor_type="workstation", actor_id=body.workstation_id, actor_name=body.workstation_id,
+        organization_id=existing.organization_id, action="raw_file_upload", resource_type="raw_data_file",
+        resource_code=existing.file_code, status="deduplicated", detail={"idempotency_key": existing.idempotency_key},
+    )
+    db.commit()
+    return {
+        "uploaded": True, "deduplicated": True,
+        "file_code": existing.file_code, "file_id": existing.id,
+        "sha256_checksum": existing.sha256_checksum, "integrity_verified": existing.integrity_verified,
+        "file_size_bytes": existing.file_size_bytes, "storage_uri": existing.storage_uri,
+        "download_url": f"/api/v1/workstation/raw-files/{existing.file_code}/download",
+    }
 
 
 def _write_audit(
@@ -127,41 +158,23 @@ def upload_raw_data_file(
         raise HTTPException(status_code=404, detail=f"未注册的监测终端 SN: {sn}")
 
     idem_key = body.idempotency_key.strip()
+    expected_sha256 = body.expected_sha256.strip().lower()
     existing = db.query(RawDataFile).filter(RawDataFile.idempotency_key == idem_key).first()
-    if existing is not None:
-        _write_audit(
-            db,
-            actor_type="workstation",
-            actor_id=body.workstation_id,
-            actor_name=body.workstation_id,
-            organization_id=existing.organization_id,
-            action="raw_file_upload",
-            resource_type="raw_data_file",
-            resource_code=existing.file_code,
-            status="deduplicated",
-            detail={"idempotency_key": idem_key},
-        )
-        db.commit()
-        return {
-            "uploaded": True,
-            "deduplicated": True,
-            "file_code": existing.file_code,
-            "file_id": existing.id,
-            "sha256_checksum": existing.sha256_checksum,
-            "integrity_verified": existing.integrity_verified,
-            "file_size_bytes": existing.file_size_bytes,
-            "storage_uri": existing.storage_uri,
-            "download_url": f"/api/v1/workstation/raw-files/{existing.file_code}/download",
-        }
+    if existing is not None and (
+        existing.device_sn != sn or existing.sha256_checksum.lower() != expected_sha256
+    ):
+        raise HTTPException(status_code=409, detail="幂等键已用于其他设备或摘要不同的文件")
 
-    # Decode & verify SHA-256 integrity
+    if len(body.content_base64) > 4 * ((MAX_RAW_UPLOAD_BYTES + 2) // 3):
+        raise HTTPException(status_code=413, detail="原始文件超过允许的上传大小")
     try:
         raw_bytes = base64.b64decode(body.content_base64, validate=True)
-    except Exception as exc:
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"content_base64 解码失败: {exc}") from exc
+    if len(raw_bytes) > MAX_RAW_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="原始文件超过允许的上传大小")
 
     computed_sha256 = hashlib.sha256(raw_bytes).hexdigest().lower()
-    expected_sha256 = body.expected_sha256.strip().lower()
     if computed_sha256 != expected_sha256:
         _write_audit(
             db,
@@ -180,14 +193,15 @@ def upload_raw_data_file(
             status_code=422,
             detail=f"SHA-256 完整性校验失败（期望 {expected_sha256[:12]}...，实算 {computed_sha256[:12]}...），已拒收并记入审计日志",
         )
+    if existing is not None:
+        return _deduplicated_upload(db, existing, body)
 
     now = datetime.utcnow()
-    safe_ext = "".join(ch for ch in body.file_format.lower() if ch.isalnum())[:8] or "bin"
-    file_code = f"RAW-{now.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
+    safe_ext = re.sub(r"[^a-z0-9]", "", body.file_format.lower())[:8] or "bin"
+    file_code = f"RAW-{now.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:12].upper()}"
 
     RAW_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     disk_path = RAW_STORAGE_DIR / f"{file_code}.{safe_ext}"
-    disk_path.write_bytes(raw_bytes)
     storage_uri = f"local://storage/raw_files/{file_code}.{safe_ext}"
 
     stream_id = None
@@ -227,7 +241,6 @@ def upload_raw_data_file(
     device.last_workstation_id = body.workstation_id
     device.last_heartbeat_at = now
     db.add(rf)
-    db.flush()
 
     _write_audit(
         db,
@@ -246,7 +259,28 @@ def upload_raw_data_file(
             "sha256": computed_sha256,
         },
     )
-    db.commit()
+    temp_path = None
+    moved = False
+    try:
+        db.flush()
+        with NamedTemporaryFile(dir=RAW_STORAGE_DIR, prefix=".upload-", delete=False) as output:
+            temp_path = Path(output.name)
+            output.write(raw_bytes)
+        temp_path.replace(disk_path)
+        moved = True
+        db.commit()
+    except Exception as error:
+        db.rollback()
+        if moved:
+            disk_path.unlink(missing_ok=True)
+        if isinstance(error, IntegrityError):
+            existing = db.query(RawDataFile).filter_by(idempotency_key=idem_key).first()
+            if existing is not None:
+                return _deduplicated_upload(db, existing, body)
+        raise
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
     return {
         "uploaded": True,
@@ -340,7 +374,9 @@ def ingest_workstation_analysis_result(
     started_at = now
     if body.started_at_iso:
         try:
-            started_at = datetime.fromisoformat(body.started_at_iso.replace("Z", "+00:00")).replace(tzinfo=None)
+            started_at = datetime.fromisoformat(body.started_at_iso.replace("Z", "+00:00"))
+            if started_at.tzinfo is not None:
+                started_at = started_at.astimezone(timezone.utc).replace(tzinfo=None)
         except ValueError:
             started_at = now
 
@@ -356,6 +392,10 @@ def ingest_workstation_analysis_result(
     report_payload.setdefault("swallow_event_count", body.swallow_event_count)
     report_payload.setdefault("avg_duration_s", body.avg_duration_s)
     report_payload.setdefault("avg_interval_s", body.avg_interval_s)
+    if body.max_duration_s is not None:
+        report_payload["max_duration_s"] = body.max_duration_s
+    if body.status is not None:
+        report_payload["status"] = body.status
     report_payload.setdefault("raw_file_code", raw_file.file_code if raw_file else None)
     report_payload["max_consecutive_suspected"] = body.max_consecutive_suspected
     report_payload.setdefault("events", [ev.model_dump(exclude={"preview_channels"}) for ev in body.events])
@@ -442,7 +482,7 @@ def ingest_workstation_analysis_result(
                 is_simulated=is_sim,
                 data_origin=body.data_origin,
                 plugin_name=body.workstation_algo_version,
-                peak_pressure_kpa=ev.peak_vib_v,
+                peak_pressure_kpa=None,
                 ai_category=ev.label,
                 ai_summary=ev.summary or f"PC上位机({body.workstation_id})识别事件 #{ev.event_seq}，时长 {ev.duration_s:.2f}s。",
                 review_status="pending",
@@ -545,13 +585,16 @@ def download_raw_data_file(
     if user is not None and scope_raw_files(files, db, user).first() is None:
         raise HTTPException(status_code=403, detail="当前账号无权下载该原始数据文件")
 
-    # Resolve stored bytes on disk
-    disk_file = RAW_STORAGE_DIR / f"{rf.file_code}.{rf.file_format}"
-    if disk_file.exists():
-        content = disk_file.read_bytes()
-    else:
-        # Fallback for seeded demo metadata record
-        content = f"# Seeded V1.0 raw archive placeholder for {rf.file_code} ({rf.device_sn})\n".encode("utf-8")
+    failure = None
+    try:
+        content = raw_archive_path(rf).read_bytes()
+    except (FileNotFoundError, IsADirectoryError):
+        content = b""
+        failure = ("missing_file", 404, "归档原件不存在")
+    if failure is None and not hmac.compare_digest(
+        hashlib.sha256(content).hexdigest().encode("ascii"), rf.sha256_checksum.lower().encode("utf-8")
+    ):
+        failure = ("integrity_mismatch", 409, "归档原件的校验摘要不一致")
 
     _write_audit(
         db,
@@ -562,16 +605,23 @@ def download_raw_data_file(
         action="raw_file_download",
         resource_type="raw_data_file",
         resource_code=rf.file_code,
-        status="success",
+        status=failure[0] if failure else "success",
         detail={"file_name": rf.file_name, "bytes": len(content)},
     )
     db.commit()
+    if failure:
+        raise HTTPException(status_code=failure[1], detail=failure[2])
 
+    filename = re.sub(r"[\x00-\x1f\x7f]", "_", rf.file_name.replace("\\", "/").rsplit("/", 1)[-1]).strip()
+    ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "_", filename)
+    if not ascii_name.strip("._ -"):
+        ascii_name = f"{rf.file_code}.{rf.file_format}"
+    encoded_name = quote(filename or ascii_name, safe="")
     return Response(
         content=content,
         media_type="application/octet-stream",
         headers={
-            "Content-Disposition": f'attachment; filename="{rf.file_name}"',
+            "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{encoded_name}",
             "X-File-Code": rf.file_code,
             "X-Content-SHA256": rf.sha256_checksum,
         },

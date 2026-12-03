@@ -10,7 +10,9 @@ DEFAULT_SQLITE_PATH = BASE_DIR / "swallowcare_dev.db"
 
 APP_NAME = os.getenv("SWALLOWCARE_APP_NAME", "多模态吞咽监测与分析系统 · 云端数据管理与存储平台 (V1.0)")
 APP_VERSION = os.getenv("SWALLOWCARE_APP_VERSION", "1.0.0-v1")
-APP_ENV = os.getenv("SWALLOWCARE_ENV", "development")  # development | production
+APP_ENV = os.getenv("SWALLOWCARE_ENV", "development").strip().lower()
+if APP_ENV not in {"development", "production", "test"}:
+    raise RuntimeError("SWALLOWCARE_ENV 必须为 development、production 或 test")
 DEFAULT_CORS_ORIGINS = "" if APP_ENV == "production" else "http://127.0.0.1:8000,http://localhost:8000"
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
@@ -25,11 +27,14 @@ CORS_ALLOWED_ORIGINS = [
 ARCHITECTURE_VERSION = "V1.0"
 CLOUD_SIGNAL_ANALYSIS_ENABLED = os.getenv("CLOUD_SIGNAL_ANALYSIS_ENABLED", "false").lower() == "true"
 V2_TELEMETRY_ENABLED = os.getenv("V2_TELEMETRY_ENABLED", "false").lower() == "true"
+if APP_ENV == "production" and (CLOUD_SIGNAL_ANALYSIS_ENABLED or V2_TELEMETRY_ENABLED):
+    raise RuntimeError("生产环境 V1.0 禁止启用 CLOUD_SIGNAL_ANALYSIS_ENABLED 或 V2_TELEMETRY_ENABLED")
 DEVELOPMENT_WORKSTATION_API_KEY = "swallowcare-pc-workstation-v1-key"
 WORKSTATION_API_KEY = os.getenv("WORKSTATION_API_KEY", DEVELOPMENT_WORKSTATION_API_KEY)
 if APP_ENV == "production" and WORKSTATION_API_KEY == DEVELOPMENT_WORKSTATION_API_KEY:
     WORKSTATION_API_KEY = ""
 RAW_STORAGE_DIR = BASE_DIR / "storage" / "raw_files"
+MAX_RAW_UPLOAD_BYTES = 32 * 1024 * 1024
 
 # 本地默认 SQLite，部署腾讯云时通过环境变量无缝切换为 MySQL 8 / PostgreSQL
 # 例: mysql+pymysql://swallow:pass@127.0.0.1:3306/swallowcare?charset=utf8mb4

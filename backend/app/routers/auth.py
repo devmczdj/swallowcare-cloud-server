@@ -75,7 +75,11 @@ def wx_login(body: WechatLoginRequest, db: Session = Depends(get_db)):
 
     bindings = db.query(CareBinding).filter(CareBinding.user_id == user.id).all()
     default_patient_id = bindings[0].patient_id if bindings else None
-    default_device_sn = bindings[0].device_sn if bindings else None
+    default_device = db.query(Device).join(CareBinding, CareBinding.device_sn == Device.device_sn).filter(
+        CareBinding.user_id == user.id, CareBinding.patient_id == Device.patient_id,
+        Device.patient_id == default_patient_id, Device.lifecycle_status != "retired",
+    ).first() if default_patient_id else None
+    default_device_sn = default_device.device_sn if default_device else None
     token = create_access_token(user_id=user.id, role=user.role, openid=user.openid)
 
     # 决定登录后首跳落地页（对齐 v13.0 导航拓扑）
@@ -116,12 +120,14 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
     linked_items = []
     for b in bindings:
         p = db.query(Patient).filter(Patient.id == b.patient_id).first()
-        d = db.query(Device).filter(Device.device_sn == b.device_sn).first()
+        d = db.query(Device).filter(
+            Device.device_sn == b.device_sn, Device.patient_id == b.patient_id, Device.lifecycle_status != "retired",
+        ).first()
         linked_items.append({
             "patient_id": b.patient_id,
             "patient_code": p.patient_code if p else "",
             "call_name": p.call_name if p else "",
-            "device_sn": b.device_sn,
+            "device_sn": d.device_sn if d else None,
             "device_online": d.online_status if d else "offline",
             "relation_role": b.relation_role,
             "relation_label": b.relation_label,

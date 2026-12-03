@@ -127,17 +127,17 @@ CREATE TABLE IF NOT EXISTS swallow_sessions (
     avg_duration_s      REAL NOT NULL DEFAULT 0.92,            -- V1.0 核心指标：平均单次吞咽时长 (s)
     avg_interval_s      REAL NOT NULL DEFAULT 6.34,            -- V1.0 核心指标：平均吞咽事件间隔 (s)
     abnormal_event_count INTEGER NOT NULL DEFAULT 0,           -- 本次会话异常吞咽事件计数
-    smooth_rate_pct     REAL NOT NULL DEFAULT 92.0,
-    swallow_grade       VARCHAR(8) NOT NULL DEFAULT 'II',      -- I | II | III | IV（由上位机提供）
-    safety_score        INTEGER NOT NULL DEFAULT 88,           -- 0-100 探索性参考分（由上位机提供）
-    latency_ms          REAL NOT NULL DEFAULT 350.0,           -- 咽期启动潜伏期 EMD（≥380 ms 为暂定关注阈值，待核实）
-    total_duration_s    REAL NOT NULL DEFAULT 1.55,            -- 单次吞咽总时程 PTT（≥1.90 s 为暂定关注阈值，待核实）
-    pvdf_peak_v         REAL NOT NULL DEFAULT 0.82,            -- 喉部机械振动/PVDF 峰值（V）；>0.75 V 为待核实的暂定参考值，未用于当前分级
-    emg1_rms_uv         REAL NOT NULL DEFAULT 138.0,           -- 舌骨上肌群 SEMG-1 RMS 强度 (μV)
-    symmetry_pct        REAL NOT NULL DEFAULT 80.0,            -- 双侧 sEMG 对称度（≤75% 为暂定关注阈值，待核实）
-    wet_voice_hfr       REAL NOT NULL DEFAULT 0.18,            -- 吞咽后高频湿音比（0.35 为暂定关注阈值，待核实）
+    smooth_rate_pct     REAL NULL,
+    swallow_grade       VARCHAR(8) NULL,                       -- I | II | III | IV（由上位机提供）
+    safety_score        INTEGER NULL,                          -- 0-100 探索性参考分（由上位机提供）
+    latency_ms          REAL NULL,                             -- 咽期启动潜伏期 EMD（≥380 ms 为暂定关注阈值，待核实）
+    total_duration_s    REAL NULL,                             -- 单次吞咽总时程 PTT（≥1.90 s 为暂定关注阈值，待核实）
+    pvdf_peak_v         REAL NULL,                             -- 喉部机械振动/PVDF 峰值（V）
+    emg1_rms_uv         REAL NULL,                             -- 舌骨上肌群 SEMG-1 RMS 强度 (μV)
+    symmetry_pct        REAL NULL,                             -- 双侧 sEMG 对称度（≤75% 为暂定关注阈值，待核实）
+    wet_voice_hfr       REAL NULL,                             -- 吞咽后高频湿音比（0.35 为暂定关注阈值，待核实）
     silent_aspiration_flag BOOLEAN NOT NULL DEFAULT 0,         -- 疑似隐性误吸标记（上位机输出）
-    iddsi_food_tag      VARCHAR(64) DEFAULT 'IDDSI 2 微稠 · 浓米汤状',
+    iddsi_food_tag      VARCHAR(64) NULL,
     timeline_events_json TEXT NOT NULL DEFAULT '[]',           -- 单餐通俗化事件流 JSON
     report_summary_json TEXT NOT NULL DEFAULT '{}',            -- 上位机生成的完整结构化分析报告 JSON（云端原样存储分发）
     created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -200,7 +200,7 @@ CREATE TABLE IF NOT EXISTS waveform_clips (
     is_simulated        BOOLEAN NOT NULL DEFAULT 0,            -- 模拟数据水印标记
     data_origin         VARCHAR(24) NOT NULL DEFAULT 'real_device',
     plugin_name         VARCHAR(64) NOT NULL DEFAULT 'baseline_rule_v1', -- 产出该切片判定的算法插件名
-    peak_pressure_kpa   REAL NOT NULL DEFAULT 39.0,
+    peak_pressure_kpa   REAL NULL,
     ai_category         VARCHAR(24) NOT NULL DEFAULT 'wet_cough', -- normal | delay | wet_cough | artifact
     ai_summary          TEXT NOT NULL,
     review_status       VARCHAR(32) NOT NULL DEFAULT 'pending', -- pending | confirmed_high_risk | artifact_dismissed
@@ -272,8 +272,8 @@ CREATE TABLE IF NOT EXISTS prescriptions (
     voice_pack          VARCHAR(16) NOT NULL DEFAULT 'cantonese',
     followup_date       VARCHAR(32) DEFAULT '2026-11-27 09:00',
     doctor_note         TEXT DEFAULT '',
-    signed_by_doctor    VARCHAR(64) NOT NULL DEFAULT '李哲康主任医师',
-    signed_by_slp       VARCHAR(64) DEFAULT '陈思涵 SLP',
+    signed_by_doctor    VARCHAR(64) NOT NULL DEFAULT '',
+    signed_by_slp       VARCHAR(64) NOT NULL DEFAULT '',
     is_active           BOOLEAN NOT NULL DEFAULT 1,
     created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (patient_id) REFERENCES patients(id)

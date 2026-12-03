@@ -387,7 +387,8 @@ def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient, monke
     assert reg_data["semg_spec"]["sample_rate_hz"] == 1000
     assert reg_data["semg_spec"]["format"] == "int32_adc"
 
-    # 2. 写入 2 个上位机 Marker（其中 Marker #2 跨越 32-bit 回绕，并附带原始 int32 EMG + PVDF + Audio 帧）
+    # 2. 显式开启分析，只有附带真实帧的 Marker 可以生成实测切片
+    monkeypatch.setattr(config, "CLOUD_SIGNAL_ANALYSIS_ENABLED", True)
     mk_resp = client.post(
         f"/api/v1/streams/{stream_code}/markers",
         headers=WORKSTATION_HEADERS,
@@ -430,7 +431,8 @@ def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient, monke
     mk_data = mk_resp.json()
     assert mk_data["u32_wrap_count"] == 1
     assert mk_data["ingested_markers"] == 2
-    assert mk_data["generated_clips"] == 2
+    assert mk_data["generated_clips"] == 1
+    assert mk_data["markers"][0]["clip_id"] is None
     assert mk_data["hw_ts_end_us"] > mk_data["hw_ts_start_us"]
 
     # 3. 查询流详情 & 验证医护示波接口回传 STM32 硬件时钟域与 CH1 舌骨上 / CH2 舌骨下标签
@@ -442,16 +444,13 @@ def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient, monke
     assert wf["clock_domain"] == "stm32_hw_u32_us"
     assert "舌骨上肌群" in wf["channel_specs"][0]["label"]
     assert "舌骨下肌群" in wf["channel_specs"][1]["label"]
-    assert len(wf["clips"]) == 2
-    assert wf["clips"][1]["raw_emg_format"] == "int32_adc"
-    assert wf["clips"][1]["peak_pressure_kpa"] > 30.0
-    assert "emg1_adc_int32" in wf["clips"][1]["channels"]
+    assert len(wf["clips"]) == 1
+    assert wf["clips"][0]["raw_emg_format"] == "int32_adc"
+    assert wf["clips"][0]["peak_pressure_kpa"] > 30.0
+    assert "emg1_adc_int32" in wf["clips"][0]["channels"]
     assert wf["data_origin"] == "real_device"
-    assert wf["clips"][0]["is_simulated"] is True
-    assert wf["clips"][0]["data_origin"] == "simulated"
-    assert "_provenance" not in wf["clips"][0]["channels"]
-    assert wf["clips"][1]["is_simulated"] is False
-    assert wf["clips"][1]["data_origin"] == "real_device"
+    assert wf["clips"][0]["is_simulated"] is False
+    assert wf["clips"][0]["data_origin"] == "real_device"
 
     # A marker without automatic slicing forces analysis to generate a new clip.
     pending_marker = client.post(
@@ -463,7 +462,6 @@ def test_continuous_stream_and_host_marker_slicing_e2e(client: TestClient, monke
         },
     )
     assert pending_marker.status_code == 200, pending_marker.text
-    monkeypatch.setattr(config, "CLOUD_SIGNAL_ANALYSIS_ENABLED", True)
     analyzed = client.post(
         f"/api/v1/streams/{stream_code}/analyze",
         headers=WORKSTATION_HEADERS,
@@ -1565,3 +1563,388 @@ def test_phase1_review_signatures_and_calibration(client, phase1_scope):
         for clip_id in (suspect_id, normal_id):
             clip = db.get(WaveformClip, clip_id)
             assert (clip.reviewed_by_slp, clip.reviewed_by_doctor) == ("测试治疗师", "测试医师")
+
+
+def test_phase2_workstation_missing_measurements_and_report_metadata(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import SwallowSession
+
+    (org_id, patient_id, device_sn), _ = phase1_scope
+    body = {"device_sn": device_sn, "idempotency_key": f"{device_sn}-no-metrics",
+            "swallow_event_count": 0, "avg_duration_s": 0}
+    url = "/api/v1/workstation/results/ingest"
+    response = client.post(url, headers=WORKSTATION_HEADERS, json=body)
+    assert response.status_code == 200, response.text
+    session_id = response.json()["session_id"]
+    with SessionLocal() as db:
+        session = db.get(SwallowSession, session_id)
+        for name in ("smooth_rate_pct", "swallow_grade", "safety_score", "latency_ms",
+                     "total_duration_s", "symmetry_pct", "wet_voice_hfr"):
+            assert getattr(session, name) is None
+    doctor = _phase1_user("doctor", org_id=org_id, badge=True)
+    assessment = client.get(f"/api/v1/hospital/patients/{patient_id}/assessment", headers=doctor).json()
+    assert assessment["safety_score"] is None
+    assert all(metric["value"] is None and metric["abnormal"] is None for metric in assessment["biomarkers"])
+    portal = client.get(f"/api/v1/portal/records/{session_id}/report", headers=doctor).json()
+    assert all(value is None for value in portal["extended_metrics"].values())
+    assert portal["v1_core_metrics"]["avg_duration_s"] == 0
+    admin = _headers(_login(client, "admin")["access_token"])
+    summaries = "/api/v1/cloud-hub/summary"
+    result = client.get(summaries, headers=admin)
+    report = next(row for row in result.json()["recent_reports"] if row["reportId"] == response.json()["session_code"])
+    assert report["rawFileAvailable"] is False
+    for name in ("rawId", "checksum", "rawSizeMB", "status", "maxDurationSec", "muscleResponseSec", "residueSound"):
+        assert report[name] is None
+    assert report["swallowCount"] == report["avgDurationSec"] == 0
+
+    reported = client.post(url, headers=WORKSTATION_HEADERS, json={
+        **body, "idempotency_key": f"{device_sn}-with-metrics", "avg_emd_ms": 0, "smooth_rate_pct": 0,
+        "max_duration_s": 1.25, "status": "attention", "avg_ptt_s": 9.0,
+    })
+    assert reported.status_code == 200, reported.text
+    listed = client.get(summaries, headers=admin).json()["recent_reports"]
+    report = next(row for row in listed if row["reportId"] == reported.json()["session_code"])
+    assert (report["status"], report["maxDurationSec"], report["muscleResponseSec"]) == ("attention", 1.25, 0)
+
+
+def test_phase2_unsigned_prescription_is_pending_and_concurrent_issues_serialize(client, phase1_scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.database import SessionLocal
+    from app.models import Prescription
+
+    (org_id, patient_id, device_sn), _ = phase1_scope
+    family = _phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=True)
+    doctor = _phase1_user("doctor", org_id=org_id, badge=True, display_name="签发测试")
+    with SessionLocal() as db:
+        unsigned = Prescription(patient_id=patient_id, version_id=1, is_active=True)
+        db.add(unsigned)
+        db.commit()
+        assert unsigned.signed_by_doctor == unsigned.signed_by_slp == ""
+    diet = f"/api/v1/patient/{patient_id}/diet-guide"
+    before = client.get(diet, headers=family).json()
+    assert before["has_active_prescription"] is False and before["version_id"] is None
+    assert before["diet_guide"] is None and "等待" in before["message"]
+    ctar = client.get(f"/api/v1/patient/{patient_id}/ctar-plan", headers=family).json()
+    assert ctar["sets_target"] is None and ctar["hold_sec"] is None
+    assert client.post(f"/api/v1/patient/{patient_id}/ctar-complete", headers=family).status_code == 409
+    family_calc = client.get(f"/api/v1/family/{patient_id}/thickener-calculator", headers=family).json()
+    assert family_calc["locked_prescription_version"] is None and family_calc["calculator"] is None
+
+    gate = Barrier(2, timeout=5)
+    payload = {
+        "patient_id": patient_id, "iddsi_liquid_level": 2, "iddsi_food_level": 5, "bolus_limit_ml": 5,
+        "ctar_sets_per_day": 3, "ctar_reps_per_set": 5, "ctar_hold_sec": 5, "followup_date": "2027-01-15 09:00",
+    }
+
+    def issue():
+        gate.wait()
+        response = client.post("/api/v1/hospital/prescriptions", headers=doctor, json=payload)
+        assert response.status_code == 200, response.text
+        return response.json()["version_id"]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = [executor.submit(issue) for _ in range(2)]
+        assert sorted(result.result() for result in results) == [2, 3]
+    with SessionLocal() as db:
+        active = db.query(Prescription).filter_by(patient_id=patient_id, is_active=True).one()
+        assert (active.version_id, active.signed_by_doctor) == (3, "签发测试")
+    after = client.get(diet, headers=family).json()
+    assert after["has_active_prescription"] is True and after["version_id"] == 3 and after["diet_guide"]
+
+
+def test_phase2_archive_retries_missing_bytes_integrity_and_filename(client, phase1_scope, tmp_path, monkeypatch):
+    from base64 import b64encode
+    from hashlib import sha256
+    from urllib.parse import quote
+
+    from app.database import SessionLocal
+    from app.models import AuditLog
+    from app.routers import workstation
+
+    (_, _, device_sn), (_, _, other_sn) = phase1_scope
+    monkeypatch.setattr(workstation, "RAW_STORAGE_DIR", tmp_path)
+    content, other_content = b"raw-archive", b"another-file"
+    filename = "采集\r\n记录.csv"
+    body = {"device_sn": device_sn, "idempotency_key": f"{device_sn}-raw", "file_format": "csv",
+            "file_name": filename, "expected_sha256": sha256(content).hexdigest(),
+            "content_base64": b64encode(content).decode()}
+
+    def upload(**changes):
+        return client.post("/api/v1/workstation/raw-files/upload", json={**body, **changes}, headers=WORKSTATION_HEADERS)
+
+    stored = upload()
+    assert stored.status_code == 200, stored.text
+    code = stored.json()["file_code"]
+    assert upload().json()["deduplicated"] is True
+    assert upload(device_sn=other_sn).status_code == 409
+    assert upload(expected_sha256=sha256(other_content).hexdigest(),
+                  content_base64=b64encode(other_content).decode()).status_code == 409
+    assert upload(content_base64=b64encode(other_content).decode()).status_code == 422
+    download = f"/api/v1/workstation/raw-files/{code}/download"
+    response = client.get(download, headers=WORKSTATION_HEADERS)
+    assert response.status_code == 200 and response.content == content
+    header = response.headers["content-disposition"]
+    assert f"filename*=UTF-8''{quote('采集__记录.csv')}" in header
+    assert 'filename="' in header and header.isascii() and "\r" not in header and "\n" not in header
+    assert response.headers["x-content-sha256"] == sha256(content).hexdigest()
+
+    archive = tmp_path / f"{code}.csv"
+    archive.write_bytes(other_content)
+    assert client.get(download, headers=WORKSTATION_HEADERS).status_code == 409
+    archive.unlink()
+    assert client.get(download, headers=WORKSTATION_HEADERS).status_code == 404
+    with SessionLocal() as db:
+        audits = db.query(AuditLog).filter_by(action="raw_file_download", resource_code=code).order_by(AuditLog.id).all()
+        assert [record.status for record in audits] == ["success", "integrity_mismatch", "missing_file"]
+
+    monkeypatch.setattr(workstation, "MAX_RAW_UPLOAD_BYTES", 2)
+    assert upload(idempotency_key=f"{device_sn}-large", expected_sha256=sha256(b"abc").hexdigest(),
+                  content_base64="YWJj").status_code == 413
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_phase2_archive_cleans_files_when_commit_fails(client, phase1_scope, tmp_path, monkeypatch):
+    from base64 import b64encode
+    from hashlib import sha256
+
+    from sqlalchemy import event
+
+    from app.database import SessionLocal
+    from app.models import RawDataFile
+    from app.routers import workstation
+
+    (_, _, device_sn), _ = phase1_scope
+    monkeypatch.setattr(workstation, "RAW_STORAGE_DIR", tmp_path)
+    key, content = f"{device_sn}-reject-commit", b"test cleanup"
+
+    def fail_commit(session):
+        assert any(tmp_path.glob("RAW-*"))
+        raise RuntimeError("test commit failure")
+
+    event.listen(SessionLocal.class_, "before_commit", fail_commit)
+    try:
+        with pytest.raises(RuntimeError, match="test commit failure"):
+            client.post("/api/v1/workstation/raw-files/upload", headers=WORKSTATION_HEADERS, json={
+                "device_sn": device_sn, "idempotency_key": key, "file_name": "capture.bin",
+                "expected_sha256": sha256(content).hexdigest(), "content_base64": b64encode(content).decode(),
+            })
+    finally:
+        event.remove(SessionLocal.class_, "before_commit", fail_commit)
+    assert list(tmp_path.iterdir()) == []
+    with SessionLocal() as db:
+        assert db.query(RawDataFile).filter_by(idempotency_key=key).first() is None
+
+
+def test_phase2_environment_and_production_empty_database(tmp_path):
+    import subprocess
+    import sys
+
+    env = {
+        **os.environ, "JWT_SECRET_KEY": "x" * 48, "SWALLOWCARE_ENV": " Production ",
+        "CLOUD_SIGNAL_ANALYSIS_ENABLED": "false", "V2_TELEMETRY_ENABLED": "false",
+        "DATABASE_URL": f"sqlite:///{tmp_path / 'production.db'}",
+    }
+    for updates, message in (
+        ({"SWALLOWCARE_ENV": "unknown"}, "SWALLOWCARE_ENV"),
+        ({"CLOUD_SIGNAL_ANALYSIS_ENABLED": "true"}, "CLOUD_SIGNAL_ANALYSIS_ENABLED"),
+        ({"V2_TELEMETRY_ENABLED": "true"}, "V2_TELEMETRY_ENABLED"),
+    ):
+        result = subprocess.run([sys.executable, "-c", "import app.config"],
+                                env={**env, **updates}, capture_output=True, text=True, timeout=15)
+        assert result.returncode != 0 and message in result.stderr
+    result = subprocess.run([sys.executable, "-c", """
+from fastapi.testclient import TestClient
+from app.database import SessionLocal
+from app.main import app
+from app.models import User, SwallowSession
+with TestClient(app) as client, SessionLocal() as db:
+    assert client.get('/health').status_code == 200
+    assert db.query(User).count() == db.query(SwallowSession).count() == 0
+"""], env=env, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import Patient
+
+    (org_id, original_patient, device_sn), _ = phase1_scope
+    scoped_family = _phase1_user("family", patient_id=original_patient, device_sn=device_sn, medical=True)
+    admin = _headers(_login(client, "admin")["access_token"])
+    self_check = f"/api/v1/devices/{device_sn}/self-check"
+    assert client.get(self_check, headers=scoped_family).status_code == 200
+    assert client.post(f"/api/v1/devices/{device_sn}/unbind", headers=admin).status_code == 200
+    assert client.get(self_check, headers=scoped_family).status_code == 403
+    new_family = _phase1_user("family")
+    bound = client.post("/api/v1/devices/bind", headers=new_family, json={
+        "device_sn": device_sn, "patient_full_name": "测试新患者", "patient_call_name": "测试",
+        "gender": "男", "birth_year": 1960, "diagnosis": "测试",
+    })
+    assert bound.status_code == 200, bound.text
+    patient_id = bound.json()["patient"]["id"]
+    assert patient_id != original_patient
+    with SessionLocal() as db:
+        assert db.get(Patient, patient_id).organization_id == org_id
+    assert client.get(self_check, headers=new_family).status_code == 200
+    assert client.get(self_check, headers=scoped_family).status_code == 403
+    linked = client.get("/api/v1/auth/me", headers=scoped_family).json()["linked_patients"][0]
+    assert linked["device_sn"] is None and linked["device_online"] == "offline"
+    assert client.patch(f"/api/v1/admin/devices/{device_sn}/lifecycle", headers=admin,
+                        json={"lifecycle_status": "retired"}).status_code == 200
+    assert client.get(self_check, headers=new_family).status_code == 403
+
+
+def test_phase2_alert_claim_atomic_terminal_and_unpaginated_counts(client, phase1_scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timedelta
+    from threading import Barrier
+
+    from app.database import SessionLocal
+    from app.models import Alert
+
+    (org_id, patient_id, device_sn), (_, other_id, other_sn) = phase1_scope
+    with SessionLocal() as db:
+        def alert(index, **fields):
+            return Alert(alert_code=f"ALT-{phase1_scope[0][1]}-{index}", patient_id=patient_id,
+                         device_sn=device_sn, title_family="测试", title_doctor="测试", detail_text="", **fields)
+
+        oldest = alert("old", alert_type="wet_voice_aspiration", severity="high",
+                       created_at=datetime.now() - timedelta(days=5))
+        terminal = alert("terminal", alert_type="wet_voice_aspiration", severity="high", status="ARTIFACT_DISMISSED")
+        db.add_all([oldest, terminal] + [alert(i, alert_type="electrode_detached", severity="high") for i in range(33)])
+        db.add(Alert(alert_code=f"OUTSIDE-{other_id}", patient_id=other_id, device_sn=other_sn,
+                     title_family="测试", title_doctor="测试", detail_text="",
+                     alert_type="wet_voice_aspiration", severity="high"))
+        db.commit()
+        alert_id, terminal_id = oldest.id, terminal.id
+    nurse = _phase1_user("nurse", org_id=org_id, badge=True)
+    board = client.get("/api/v1/hospital/mdt-tickets", headers=nurse).json()
+    assert board["total"] == 30 and board["pending_total"] == 34 and board["pending_high_risk"] == 1
+    assert alert_id not in {item["alert_id"] for item in board["tickets"]}
+
+    family = [_phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=True,
+                           display_name=f"测试照护人{i}") for i in range(2)]
+    gate = Barrier(2, timeout=5)
+    url = f"/api/v1/family/alerts/{alert_id}/action"
+
+    def claim(headers):
+        gate.wait()
+        result = client.post(url, headers=headers, json={"action": "claim"})
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(claim, headers) for headers in family]
+        claims = [future.result() for future in futures]
+    assert sorted(item["locked_by_other"] for item in claims) == [False, True]
+    assert claims[0]["claimed_by_name"] == claims[1]["claimed_by_name"]
+    winning_headers = family[0 if not claims[0]["locked_by_other"] else 1]
+    assert client.post(url, headers=winning_headers, json={"action": "resolve"}).json()["resolved"] is True
+    for target in (url, f"/api/v1/family/alerts/{terminal_id}/action"):
+        assert client.post(target, headers=winning_headers, json={"action": "claim"}).status_code == 409
+    assert client.get("/api/v1/hospital/mdt-tickets", headers=nurse).json()["pending_high_risk"] == 0
+
+
+def test_phase2_clinical_day_window_and_csv_text_escaping(client, phase1_scope):
+    import csv
+    import io
+    from datetime import datetime, timedelta, timezone
+
+    from app.database import SessionLocal
+    from app.models import Patient
+
+    (org_id, patient_id, device_sn), _ = phase1_scope
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    offset = timedelta(hours=8)
+    midnight = (now + offset).replace(hour=0, minute=0, second=0, microsecond=0) - offset
+    with SessionLocal() as db:
+        db.get(Patient, patient_id).patient_uuid = "  =测试文本"
+        _phase1_session(db, patient_id, device_sn, "yesterday", started_at=midnight - timedelta(seconds=1),
+                        total_swallows=7, smooth_rate_pct=77)
+        _phase1_session(db, patient_id, device_sn, "old", started_at=now - timedelta(days=15),
+                        total_swallows=8, smooth_rate_pct=55)
+        recent = _phase1_session(db, patient_id, device_sn, "today", started_at=midnight,
+                                 total_swallows=2, smooth_rate_pct=0, latency_ms=-1.25, swallow_grade="\t测试文本")
+        recent_id = recent.id
+        db.commit()
+    family = _phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=True)
+    dashboard = client.get(f"/api/v1/family/{patient_id}/dashboard", headers=family).json()
+    assert dashboard["kpi"]["total_swallows_today"] == 2
+    assert dashboard["kpi"]["smooth_rate_pct"] == 0
+    assert [item["session_id"] for item in dashboard["meal_timeline"]] == [recent_id]
+    series = client.get("/api/v1/portal/trends?days=14", headers=family).json()["series"]
+    assert len(series) == 2 and series[-1]["session_id"] == recent_id
+    doctor = _phase1_user("doctor", org_id=org_id, badge=True)
+    response = client.get("/api/v1/hospital/research/export?fmt=csv", headers=doctor)
+    assert response.status_code == 200
+    rows = list(csv.DictReader(io.StringIO(response.text)))
+    row = next(row for row in rows if row["swallow_event_count"] == "2")
+    assert row["patient_uuid"] == "'  =测试文本"
+    assert row["swallow_grade"] == "'\t测试文本"
+    assert row["latency_ms"] == "-1.25"
+
+
+def test_phase2_real_markers_only_slice_explicitly_and_preserve_missing_channels(client, phase1_scope, monkeypatch):
+    (_, _, device_sn), _ = phase1_scope
+    stream = client.post("/api/v1/streams/register", headers=WORKSTATION_HEADERS, json={
+        "device_sn": device_sn, "meal_slot": "bedside_test", "meal_label": "通道测试", "hw_ts_start_raw_u32": 0,
+    })
+    assert stream.status_code == 200, stream.text
+    url = f"/api/v1/streams/{stream.json()['stream_code']}/markers"
+    source = {"bolus_type": "water_5ml", "emg_frames": [
+        {"hw_ts_u32": 1000000, "ch1_adc_int32": 20, "ch2_adc_int32": 10},
+        {"hw_ts_u32": 1100000, "ch1_adc_int32": 24, "ch2_adc_int32": 12},
+    ]}
+    monkeypatch.setattr(config, "CLOUD_SIGNAL_ANALYSIS_ENABLED", False)
+    pending = client.post(url, headers=WORKSTATION_HEADERS, json={
+        "auto_slice_clips": True, "markers": [{**source, "raw_hw_ts_u32": 1000000}],
+    }).json()
+    assert pending["ingested_markers"] == 1 and pending["generated_clips"] == 0
+    monkeypatch.setattr(config, "CLOUD_SIGNAL_ANALYSIS_ENABLED", True)
+    sliced = client.post(url, headers=WORKSTATION_HEADERS, json={
+        "auto_slice_clips": True, "markers": [{**source, "raw_hw_ts_u32": 2000000}],
+    }).json()
+    assert sliced["generated_clips"] == 1
+    admin = _headers(_login(client, "admin")["access_token"])
+    waveform = client.get(f"/api/v1/hospital/sessions/{stream.json()['session_id']}/waveforms", headers=admin).json()
+    clip = waveform["clips"][0]
+    assert clip["peak_pressure_kpa"] is None
+    assert clip["channels"]["pressure_kpa"] == clip["channels"]["audio_db"] == []
+    assert clip["channels"]["emg1_uv"]
+
+
+def test_phase2_sqlite_migration_preserves_existing_rows_references_and_indexes(tmp_path):
+    from sqlalchemy import create_engine, inspect
+
+    from app.phase2_migration import upgrade
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    with engine.begin() as connection:
+        for ddl in (
+            "CREATE TABLE swallow_sessions (\n id INTEGER PRIMARY KEY AUTOINCREMENT,\n smooth_rate_pct FLOAT NOT NULL DEFAULT 92.0\n)",
+            "CREATE TABLE waveform_clips (\n id INTEGER PRIMARY KEY,\n session_id INTEGER REFERENCES swallow_sessions(id),\n peak_pressure_kpa FLOAT NOT NULL DEFAULT 39.0\n)",
+            "CREATE TABLE prescriptions (\n id INTEGER PRIMARY KEY,\n signed_by_doctor VARCHAR(64) NOT NULL DEFAULT '演示',\n signed_by_slp VARCHAR(64) DEFAULT '演示'\n)",
+            "CREATE INDEX clip_session_index ON waveform_clips(session_id)",
+            "INSERT INTO swallow_sessions VALUES (1, 52.0), (3, 85.0)",
+            "DELETE FROM swallow_sessions WHERE id=3",
+            "INSERT INTO waveform_clips VALUES (2, 1, 34.0)",
+            "INSERT INTO prescriptions VALUES (4, '既有签名', '')",
+        ):
+            connection.exec_driver_sql(ddl)
+    try:
+        upgrade(engine)
+        upgrade(engine)
+        with engine.begin() as connection:
+            assert connection.exec_driver_sql("SELECT * FROM swallow_sessions").one() == (1, 52.0)
+            assert connection.exec_driver_sql("SELECT * FROM waveform_clips").one() == (2, 1, 34.0)
+            assert connection.exec_driver_sql("SELECT * FROM prescriptions").one() == (4, "既有签名", "")
+            connection.exec_driver_sql("INSERT INTO swallow_sessions DEFAULT VALUES")
+            connection.exec_driver_sql("INSERT INTO prescriptions (id) VALUES (5)")
+            assert connection.exec_driver_sql("SELECT * FROM swallow_sessions WHERE id > 1").one() == (4, None)
+            assert connection.exec_driver_sql("SELECT * FROM prescriptions WHERE id=5").one() == (5, "", "")
+            assert connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall() == []
+            assert inspect(connection).get_indexes("waveform_clips")[0]["name"] == "clip_session_index"
+    finally:
+        engine.dispose()

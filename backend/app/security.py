@@ -191,13 +191,8 @@ def scope_raw_files(query, db: Session, user: User):
 def can_access_device(db: Session, user: User, device: Device) -> bool:
     if user.role == "admin":
         return True
-    bound = (
-        db.query(CareBinding.id)
-        .filter(CareBinding.user_id == user.id, CareBinding.device_sn == device.device_sn)
-        .first()
-    )
-    if bound is not None:
-        return True
+    if device.lifecycle_status == "retired":
+        return False
     if device.patient_id:
         patient = db.query(Patient).filter(Patient.id == device.patient_id).first()
         if patient is not None and can_access_patient(db, user, patient):

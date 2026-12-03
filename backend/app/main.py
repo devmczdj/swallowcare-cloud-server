@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
+from .algorithm_plugin import format_data_watermark
 from .config import (
     APP_ENV,
     APP_NAME,
@@ -126,6 +129,8 @@ V1_BENCHMARK_REPORT = {
     "muscleResponseSec": 0.41,
     "residueSound": 0.74,
     "status": "normal",
+    "isSimulated": True,
+    "rawFileAvailable": False,
     "reportSizeMB": 0.4,
     "rawSizeMB": 11.2,
     "totalSizeMB": 11.6,
@@ -198,11 +203,9 @@ def _format_audit_log_for_cloud_web(row: AuditLog) -> dict | None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        seed_demo_data_if_empty(db)
-    finally:
-        db.close()
+    if APP_ENV != "production":
+        with SessionLocal() as db:
+            seed_demo_data_if_empty(db)
     yield
 
 
@@ -246,6 +249,7 @@ def get_cloud_hub_summary(
         .filter(
             SwallowSession.is_simulated == False,  # noqa: E712
             SwallowSession.source_mode.in_(["usb_realtime", "sd_offline_import"]),
+            SwallowSession.data_origin.in_(["real_device", "sd_offline_import"]),
         )
         .order_by(SwallowSession.started_at.desc())
         .limit(20)
@@ -259,46 +263,49 @@ def get_cloud_hub_summary(
 
     for sess in live_ws_sessions:
         rf = db.query(RawDataFile).filter(RawDataFile.session_id == sess.id).first()
-        pat = db.query(Patient).filter(Patient.id == sess.patient_id).first()
-        checksum = (
-            rf.sha256_checksum
-            if rf and rf.sha256_checksum
-            else "8f1a3c90b72d44e19a05c1187f62d3049c82e412d607b1935a84c20e719bc409"
-        )
-        raw_mb = round(max(0.1, (rf.file_size_bytes / (1024.0 * 1024.0))) if rf and rf.file_size_bytes else 11.2, 1)
-        rep_mb = 0.4
-        is_attention = bool(sess.abnormal_event_count > 0 or sess.wet_voice_hfr > 0.80 or sess.avg_duration_s > 1.00)
-        if is_attention:
-            live_attention_added += 1
-        else:
-            live_normal_added += 1
-        live_raw_mb_added += raw_mb
+        pat = db.get(Patient, sess.patient_id)
+        checksum = (rf.sha256_checksum or None) if rf else None
+        raw_mb = rf.file_size_bytes / (1024 * 1024) if rf else None
+        report = sess.workstation_report()
+        status = report.get("status")
+        if status not in ("attention", "normal"):
+            status = None
+        max_duration = report.get("max_duration_s", report.get("maxDurationSec"))
+        if type(max_duration) not in (float, int) or not 0 <= max_duration < math.inf:
+            max_duration = None
+        live_attention_added += status == "attention"
+        live_normal_added += status == "normal"
+        live_raw_mb_added += raw_mb if raw_mb is not None else 0
 
         recent_reports.append(
             {
                 "reportId": sess.session_code,
-                "rawId": rf.file_code if rf else f"RAW-{sess.session_code[-8:]}",
+                "rawId": rf.file_code if rf else None,
+                "rawFileAvailable": bool(rf and checksum and rf.integrity_verified and workstation.raw_archive_path(rf).is_file()),
+                "isSimulated": sess.is_simulated,
+                "dataOrigin": sess.data_origin,
+                "watermarkLabel": format_data_watermark(sess.is_simulated, sess.data_origin),
                 "subjectName": mask_patient_name(pat.full_name) if pat else "***",
-                "gender": pat.gender if pat else "男",
-                "age": (2026 - pat.birth_year) if (pat and pat.birth_year) else 68,
+                "gender": pat.gender if pat else None,
+                "age": datetime.now(timezone.utc).year - pat.birth_year if pat and pat.birth_year else None,
                 "collectedAt": sess.started_at.strftime("%Y-%m-%d %H:%M"),
                 "deptId": "dept-scut",
                 "deptName": "华南理工康复实验室",
                 "deviceId": sess.device_sn,
-                "operator": sess.workstation_id or "林志远",
+                "operator": sess.workstation_id,
                 "swallowCount": sess.total_swallows,
-                "avgDurationSec": round(float(sess.avg_duration_s), 2),
-                "maxDurationSec": round(float(max(sess.avg_duration_s, sess.total_duration_s)), 2),
-                "muscleResponseSec": round(float(sess.latency_ms) / 1000.0, 2),
-                "residueSound": round(float(sess.wet_voice_hfr), 2),
-                "status": "attention" if is_attention else "normal",
-                "reportSizeMB": rep_mb,
+                "avgDurationSec": sess.avg_duration_s,
+                "maxDurationSec": max_duration,
+                "muscleResponseSec": sess.latency_ms / 1000 if sess.latency_ms is not None else None,
+                "residueSound": sess.wet_voice_hfr,
+                "status": status,
+                "reportSizeMB": None,
                 "rawSizeMB": raw_mb,
-                "totalSizeMB": round(rep_mb + raw_mb, 1),
+                "totalSizeMB": None,
                 "checksum": checksum,
-                "checksumTail": checksum[-4:],
+                "checksumTail": checksum[-4:] if checksum else None,
                 "hasPowerCutMark": bool(sess.abnormal_shutdown),
-                "summaryNote": f"由上位机 {sess.workstation_id} 完成信号预处理与识别后单向加密归档（{sess.meal_label}）。",
+                "summaryNote": report.get("summary") if isinstance(report.get("summary"), str) else None,
             }
         )
 
@@ -344,6 +351,7 @@ def get_cloud_hub_summary(
             "users_total": db_users_total,
         },
         "summary": {
+            "baseline_is_simulated": True,
             "department_count": 4,
             "device_total": 18,
             "device_active": 15,

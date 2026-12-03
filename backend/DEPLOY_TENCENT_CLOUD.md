@@ -11,6 +11,12 @@ cd backend
 - 健康检查：`http://127.0.0.1:8000/health`
 - 运行全量端到端测试：`.venv/bin/pytest -v tests/test_api_e2e.py`
 
+### 现有数据库升级至 Phase 2
+
+暂停旧服务并备份数据库。使用服务的同一 `DATABASE_URL`，在 `backend/` 下运行 `.venv/bin/python -m app.phase2_migration`，再启动新版本。容器环境可用 `docker compose run --rm --no-deps api python -m app.phase2_migration`，并保持数据库服务运行。
+
+此步骤仅修改缺测字段的可空性及签名字段的默认值，保留既有记录。旧版本上线前若要回退，可恢复升级前备份。已升级的 SQLite、MySQL 或 PostgreSQL 库可重复运行该命令。新建库通过模型直接使用新结构。
+
 ---
 
 ## 2. 腾讯云部署前必须提前启动的 3 件事（防卡脖子）

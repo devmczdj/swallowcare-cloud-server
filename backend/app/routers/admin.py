@@ -137,7 +137,7 @@ def update_device_lifecycle(
     if dev is None:
         raise HTTPException(status_code=404, detail="设备不存在")
     dev.lifecycle_status = body.lifecycle_status
-    if body.lifecycle_status == "retired":
+    if body.lifecycle_status in {"registered", "retired"}:
         dev.patient_id = None
         dev.online_status = "offline"
     db.commit()

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -33,6 +35,27 @@ from ..translation import IDDSI_LIQUID_MAP, compute_thickener_recipe
 router = APIRouter(prefix="/api/v1/family", tags=["06-08/15/25-28 照护家人远程看护端"])
 
 
+CLINICAL_OFFSET = timedelta(hours=8)
+
+
+def _clinical_sessions(db: Session, patient_id: int, days: int, now: datetime) -> list[SwallowSession]:
+    today = (now + CLINICAL_OFFSET).replace(hour=0, minute=0, second=0, microsecond=0) - CLINICAL_OFFSET
+    return db.query(SwallowSession).filter(
+        SwallowSession.patient_id == patient_id,
+        SwallowSession.started_at >= today - timedelta(days=days - 1),
+        SwallowSession.started_at <= now,
+    ).order_by(SwallowSession.started_at.asc(), SwallowSession.id.asc()).all()
+
+
+def _smooth_trajectory(sessions: list[SwallowSession]) -> list[dict]:
+    groups = defaultdict(list)
+    for session in sessions:
+        if session.smooth_rate_pct is not None:
+            date = (session.started_at + CLINICAL_OFFSET).date().isoformat()
+            groups[date].append(session.smooth_rate_pct)
+    return [{"day": date, "smooth_pct": round(sum(values) / len(values), 1)} for date, values in groups.items()]
+
+
 def _get_patient_or_404(db: Session, patient_id: int, user: User, *, require_medical: bool = False) -> Patient:
     return get_accessible_patient(db, user, patient_id, "未找到受监护长辈档案", require_medical=require_medical)
 
@@ -46,13 +69,11 @@ def get_family_dashboard(
     """06 远程在线看护首页。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
-    sessions = (
-        db.query(SwallowSession)
-        .filter(SwallowSession.patient_id == patient.id)
-        .order_by(SwallowSession.started_at.desc())
-        .limit(6)
-        .all()
-    )
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    today = (now + CLINICAL_OFFSET).date().isoformat()
+    week = _clinical_sessions(db, patient.id, 7, now)
+    sessions = [s for s in week if (s.started_at + CLINICAL_OFFSET).date().isoformat() == today]
+    trajectory = _smooth_trajectory(week)
     active_alert = (
         db.query(Alert)
         .filter(Alert.patient_id == patient.id, Alert.status.in_(["PENDING", "CLAIMED"]))
@@ -61,13 +82,12 @@ def get_family_dashboard(
     )
     checkin = (
         db.query(DailyCheckin)
-        .filter(DailyCheckin.patient_id == patient.id)
-        .order_by(DailyCheckin.checkin_date.desc())
+        .filter(DailyCheckin.patient_id == patient.id, DailyCheckin.checkin_date == today)
         .first()
     )
 
-    smooth_avg = round(sum(s.smooth_rate_pct for s in sessions) / len(sessions), 1) if sessions else 94.0
-    total_swallows = sum(s.total_swallows for s in sessions[:4])
+    smooth_avg = trajectory[-1]["smooth_pct"] if trajectory and trajectory[-1]["day"] == today else None
+    total_swallows = sum(s.total_swallows for s in sessions)
 
     return {
         "patient": {
@@ -101,21 +121,13 @@ def get_family_dashboard(
                 "session_id": s.id,
                 "meal_slot": s.meal_slot,
                 "meal_label": s.meal_label,
-                "time_str": s.started_at.strftime("%H:%M"),
+                "time_str": (s.started_at + CLINICAL_OFFSET).strftime("%H:%M"),
                 "smooth_rate_pct": s.smooth_rate_pct,
                 "has_warning": s.swallow_grade in {"III", "IV"},
             }
-            for s in reversed(sessions[:4])
+            for s in sessions[-4:]
         ],
-        "trend_7d": [
-            {"day": "D8", "smooth_pct": 76},
-            {"day": "D9", "smooth_pct": 81},
-            {"day": "D10", "smooth_pct": 84},
-            {"day": "D11", "smooth_pct": 87},
-            {"day": "D12", "smooth_pct": 89},
-            {"day": "D13", "smooth_pct": 91},
-            {"day": "今日", "smooth_pct": smooth_avg},
-        ],
+        "trend_7d": trajectory,
     }
 
 
@@ -205,7 +217,23 @@ def family_alert_action(
     _get_patient_or_404(db, alert.patient_id, current_user, require_medical=True)
 
     now = datetime.utcnow()
+    open_alert = (
+        update(Alert)
+        .where(Alert.id == alert_id, Alert.status.in_(["PENDING", "CLAIMED"]), Alert.workflow_stage != "CLOSED")
+        .execution_options(synchronize_session=False)
+    )
     if body.action == "claim":
+        changed = db.execute(open_alert.where(Alert.status == "PENDING").values(
+            status="CLAIMED", claimed_by_user_id=current_user.id,
+            claimed_by_name=current_user.display_name, claimed_at=now,
+        )).rowcount
+        if changed:
+            db.commit()
+        else:
+            db.rollback()
+        db.refresh(alert)
+        if alert.workflow_stage == "CLOSED" or alert.status not in {"PENDING", "CLAIMED"}:
+            raise HTTPException(status_code=409, detail="告警已结单，不能重新认领")
         if alert.status == "CLAIMED" and alert.claimed_by_user_id != current_user.id:
             return {
                 "locked_by_other": True,
@@ -213,11 +241,6 @@ def family_alert_action(
                 "claimed_by_name": alert.claimed_by_name,
                 "message": f"{alert.claimed_by_name} 已正在联系长辈处理，系统已自动静默锁单，避免多人重复致电惊扰老人。",
             }
-        alert.status = "CLAIMED"
-        alert.claimed_by_user_id = current_user.id
-        alert.claimed_by_name = current_user.display_name
-        alert.claimed_at = now
-        db.commit()
         return {
             "locked_by_other": False,
             "status": alert.status,
@@ -226,13 +249,16 @@ def family_alert_action(
         }
 
     if body.action == "resolve":
-        alert.status = "RESOLVED"
-        if not alert.claimed_by_user_id:
-            alert.claimed_by_user_id = current_user.id
-            alert.claimed_by_name = current_user.display_name
-            alert.claimed_at = now
-        alert.resolved_at = now
-        alert.resolution_note = body.resolution_note
+        changed = db.execute(open_alert.values(
+            status="RESOLVED",
+            claimed_by_user_id=func.coalesce(Alert.claimed_by_user_id, current_user.id),
+            claimed_by_name=func.coalesce(func.nullif(Alert.claimed_by_name, ""), current_user.display_name),
+            claimed_at=func.coalesce(Alert.claimed_at, now),
+            resolved_at=now, resolution_note=body.resolution_note,
+        )).rowcount
+        if not changed:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="告警已结单")
 
         # 同步回写至单餐事件时间轴（25 屏）
         if alert.session_id:
@@ -267,12 +293,9 @@ def get_family_trends(
 ):
     """08 14 日康复轨迹、舒适度均值、EAT-10 同步与随访医嘱笺。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
-    rx = (
-        db.query(Prescription)
-        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
-        .order_by(Prescription.version_id.desc())
-        .first()
-    )
+    rx = Prescription.active_for_patient(db, patient.id)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    trajectory = _smooth_trajectory(_clinical_sessions(db, patient.id, range_days, now))
     comfort_rows = (
         db.query(ClinicalScale)
         .filter(ClinicalScale.patient_id == patient.id, ClinicalScale.scale_type == "COMFORT_7PT")
@@ -295,36 +318,31 @@ def get_family_trends(
         .count()
     )
 
-    comfort_avg = round(sum(r.score_value for r in comfort_rows) / len(comfort_rows), 1) if comfort_rows else 6.2
-    liq_info = IDDSI_LIQUID_MAP.get(rx.iddsi_liquid_level if rx else 2, IDDSI_LIQUID_MAP[2])
+    comfort_avg = round(sum(r.score_value for r in comfort_rows) / len(comfort_rows), 1) if comfort_rows else None
+    liq_info = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
 
     return {
         "range_days": range_days,
-        "trajectory_14d": [
-            {"day": "D01", "smooth_pct": 42, "milestone": "出院基线建档"},
-            {"day": "D04", "smooth_pct": 58, "milestone": ""},
-            {"day": "D07", "smooth_pct": 72, "milestone": "启用 IDDSI 2 + CTAR"},
-            {"day": "D10", "smooth_pct": 81, "milestone": ""},
-            {"day": "D14", "smooth_pct": 88, "milestone": "当前稳步向好"},
-        ],
+        "trajectory_14d": trajectory,
+        "has_active_prescription": rx is not None,
         "diet_progress": {
             "iddsi_code": liq_info["clinical_code"],
             "texture": liq_info["elder_texture"],
-            "bolus_limit_ml": rx.bolus_limit_ml if rx else 5,
-            "prescription_version": rx.version_id if rx else 1,
-        },
+            "bolus_limit_ml": rx.bolus_limit_ml,
+            "prescription_version": rx.version_id,
+        } if rx else None,
         "comfort_14d_avg": comfort_avg,
         "eat10_history": [
             {"date": r.created_at.strftime("%m-%d"), "score": int(r.score_value), "label": r.grade_label}
             for r in eat10_rows
         ],
         "followup_order": {
-            "doctor": rx.signed_by_doctor if rx else "李哲康主任医师",
-            "followup_date": rx.followup_date if rx else "2026-11-27 09:00",
+            "doctor": rx.signed_by_doctor or rx.signed_by_slp,
+            "followup_date": rx.followup_date,
             "hospital": patient.hospital_name,
-            "note": rx.doctor_note if rx else "",
-        },
-        "care_circle_count": max(1, care_count),
+            "note": rx.doctor_note,
+        } if rx else None,
+        "care_circle_count": care_count,
     }
 
 
@@ -336,12 +354,7 @@ def get_voice_and_spoon(
 ):
     """15 餐前粤语叮嘱历史（含已收听回执）+ 三态白瓷勺挂勺核验标准 + 护师反馈条。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
-    rx = (
-        db.query(Prescription)
-        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
-        .order_by(Prescription.version_id.desc())
-        .first()
-    )
+    rx = Prescription.active_for_patient(db, patient.id)
     voices = (
         db.query(CareMessage)
         .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "family_voice")
@@ -359,11 +372,12 @@ def get_voice_and_spoon(
         .order_by(CareMessage.created_at.desc())
         .first()
     )
-    liq = IDDSI_LIQUID_MAP.get(rx.iddsi_liquid_level if rx else 2, IDDSI_LIQUID_MAP[2])
+    liq = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
 
     return {
+        "has_active_prescription": rx is not None,
         "preset_phrases": [
-            "老豆，汤要加半平勺增稠粉搅匀，小口慢慢饮啊",
+            "老豆，汤要按医护签发的方案配好，小口慢慢饮啊",
             "记得坐直身子，下巴微收再吞，唔使急",
             "吃完饭靠坐半个钟，再漱漱口更舒服",
         ],
@@ -387,7 +401,7 @@ def get_voice_and_spoon(
                 {"state": "optimal", "label": f"达标 · {liq['elder_texture']}", "desc": liq["spoon_behavior"]},
                 {"state": "too_thick", "label": "过稠（偏干）", "desc": "粘勺成团难滑落，吞咽费力易残留"},
             ],
-        },
+        } if rx else None,
         "nurse_latest_feedback": {
             "sender_name": latest_nurse.sender_name,
             "content_text": latest_nurse.content_text,
@@ -432,18 +446,19 @@ def get_thickener_calculator(
 ):
     """27 居家安全食谱库与增稠粉配比动态计算器（自动锁定 31 医师最新 IDDSI 处方）。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
-    rx = (
-        db.query(Prescription)
-        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
-        .order_by(Prescription.version_id.desc())
-        .first()
-    )
-    level = rx.iddsi_liquid_level if rx else 2
+    rx = Prescription.active_for_patient(db, patient.id)
+    if rx is None:
+        return {
+            "has_active_prescription": False, "locked_prescription_version": None, "calculator": None,
+            "safe_recipes": [], "forbidden_list": [], "message": "请等待医护签发饮食方案。",
+        }
+    level = rx.iddsi_liquid_level
     calc = compute_thickener_recipe(level, volume_ml, drink_type)
     liq = IDDSI_LIQUID_MAP.get(level, IDDSI_LIQUID_MAP[2])
 
     return {
-        "locked_prescription_version": rx.version_id if rx else 1,
+        "has_active_prescription": True,
+        "locked_prescription_version": rx.version_id,
         "calculator": calc,
         "drink_options": ["温水", "冬瓜汤", "牛奶", "豆浆", "淡茶"],
         "volume_presets_ml": [100, 150, 200, 300],
@@ -541,12 +556,9 @@ def get_followup_and_chat(
 ):
     """28 门诊复诊预约摘要单 + 延续护师异步留言板。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
-    rx = (
-        db.query(Prescription)
-        .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
-        .order_by(Prescription.version_id.desc())
-        .first()
-    )
+    rx = Prescription.active_for_patient(db, patient.id)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    trajectory = _smooth_trajectory(_clinical_sessions(db, patient.id, 14, now))
     latest_eat10 = (
         db.query(ClinicalScale)
         .filter(ClinicalScale.patient_id == patient.id, ClinicalScale.scale_type == "EAT_10")
@@ -567,20 +579,22 @@ def get_followup_and_chat(
         .all()
     )
 
-    liq = IDDSI_LIQUID_MAP.get(rx.iddsi_liquid_level if rx else 2, IDDSI_LIQUID_MAP[2])
+    liq = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
     return {
         "followup_card": {
             "hospital": patient.hospital_name,
             "department": "吞咽障碍康复随访门诊",
-            "doctor": rx.signed_by_doctor if rx else "李哲康主任医师",
-            "followup_date": rx.followup_date if rx else "2026-11-27 09:00",
+            "doctor": (rx.signed_by_doctor or rx.signed_by_slp) if rx else None,
+            "followup_date": rx.followup_date if rx else None,
         },
         "portable_summary_14d": {
-            "smooth_rate_change": "42% → 88%（稳步提升）",
+            "smooth_rate_change": (
+                f"{trajectory[0]['smooth_pct']}% → {trajectory[-1]['smooth_pct']}%" if len(trajectory) >= 2 else None
+            ),
             "total_alerts": alert_cnt,
             "latest_eat10": latest_eat10.grade_label if latest_eat10 else "待自评",
-            "latest_comfort": latest_comfort.grade_label if latest_comfort else "6.2/7.0",
-            "active_iddsi": liq["clinical_code"],
+            "latest_comfort": latest_comfort.grade_label if latest_comfort else None,
+            "active_iddsi": liq["clinical_code"] if liq else None,
         },
         "nurse_messages": [
             {

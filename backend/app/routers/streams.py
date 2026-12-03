@@ -174,9 +174,6 @@ def register_recording_stream(body: StreamRegisterRequest, db: Session = Depends
         server_received_at=now,
         duration_min=0,
         total_swallows=0,
-        smooth_rate_pct=100.0,
-        swallow_grade="I",
-        safety_score=95,
     )
     db.add(sess)
     db.flush()
@@ -315,8 +312,10 @@ def ingest_stream_markers(
 
         clip_id = None
         clip_code = None
-        if body.auto_slice_clips and item.bolus_type != "rest_baseline":
-            has_source_frames = bool(item.emg_frames or item.pvdf_points or item.audio_points)
+        has_source_frames = bool(item.emg_frames or item.pvdf_points or item.audio_points)
+        if body.auto_slice_clips and item.bolus_type != "rest_baseline" and (
+            stream.is_simulated or (config.CLOUD_SIGNAL_ANALYSIS_ENABLED and has_source_frames)
+        ):
             if has_source_frames:
                 sliced = align_and_slice_marker_episode(
                     marker_hw_ts_us=marker_hw_us,
@@ -604,7 +603,7 @@ def analyze_recording_stream(
             updated_clips += 1
             if ev.label in {"delay", "wet_cough"} and first_suspected_clip_id is None:
                 first_suspected_clip_id = clip.id
-        elif ev.label != "artifact":
+        elif ev.label != "artifact" and (stream.is_simulated or body.external_result is None):
             clip_code = f"CLIP-A{ev.event_seq:02d}-{uuid.uuid4().hex[:4].upper()}"
             clip = WaveformClip(
                 clip_code=clip_code,

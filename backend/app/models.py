@@ -8,11 +8,12 @@ V1.0 Architecture Boundary:
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func, or_
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .database import Base
 
@@ -141,20 +142,27 @@ class SwallowSession(Base):
     avg_duration_s: Mapped[float] = mapped_column(Float, default=0.92)
     avg_interval_s: Mapped[float] = mapped_column(Float, default=6.34)
     abnormal_event_count: Mapped[int] = mapped_column(Integer, default=0)
-    smooth_rate_pct: Mapped[float] = mapped_column(Float, default=92.0)
-    swallow_grade: Mapped[str] = mapped_column(String(8), default="II")
-    safety_score: Mapped[int] = mapped_column(Integer, default=88)
-    latency_ms: Mapped[float] = mapped_column(Float, default=350.0)
-    total_duration_s: Mapped[float] = mapped_column(Float, default=1.55)
-    pvdf_peak_v: Mapped[float] = mapped_column(Float, default=0.82)
-    emg1_rms_uv: Mapped[float] = mapped_column(Float, default=138.0)
-    symmetry_pct: Mapped[float] = mapped_column(Float, default=80.0)
-    wet_voice_hfr: Mapped[float] = mapped_column(Float, default=0.18)
+    smooth_rate_pct: Mapped[Optional[float]] = mapped_column(Float)
+    swallow_grade: Mapped[Optional[str]] = mapped_column(String(8))
+    safety_score: Mapped[Optional[int]] = mapped_column(Integer)
+    latency_ms: Mapped[Optional[float]] = mapped_column(Float)
+    total_duration_s: Mapped[Optional[float]] = mapped_column(Float)
+    pvdf_peak_v: Mapped[Optional[float]] = mapped_column(Float)
+    emg1_rms_uv: Mapped[Optional[float]] = mapped_column(Float)
+    symmetry_pct: Mapped[Optional[float]] = mapped_column(Float)
+    wet_voice_hfr: Mapped[Optional[float]] = mapped_column(Float)
     silent_aspiration_flag: Mapped[bool] = mapped_column(Boolean, default=False)
-    iddsi_food_tag: Mapped[str] = mapped_column(String(64), default="IDDSI 2 微稠 · 浓米汤状")
+    iddsi_food_tag: Mapped[Optional[str]] = mapped_column(String(64))
     timeline_events_json: Mapped[str] = mapped_column(Text, default="[]")
     report_summary_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    def workstation_report(self) -> dict:
+        try:
+            report = json.loads(self.report_summary_json or "{}")
+        except json.JSONDecodeError:
+            return {}
+        return report if isinstance(report, dict) else {}
 
 
 class RecordingStream(Base):
@@ -215,7 +223,7 @@ class WaveformClip(Base):
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=False)
     data_origin: Mapped[str] = mapped_column(String(24), default="real_device")
     plugin_name: Mapped[str] = mapped_column(String(64), default="baseline_rule_v1")
-    peak_pressure_kpa: Mapped[float] = mapped_column(Float, default=39.0)
+    peak_pressure_kpa: Mapped[Optional[float]] = mapped_column(Float)
     ai_category: Mapped[str] = mapped_column(String(24), default="wet_cough")
     ai_summary: Mapped[str] = mapped_column(Text)
     review_status: Mapped[str] = mapped_column(String(32), default="pending")
@@ -285,10 +293,19 @@ class Prescription(Base):
     voice_pack: Mapped[str] = mapped_column(String(16), default="cantonese")
     followup_date: Mapped[str] = mapped_column(String(32), default="2026-11-27 09:00")
     doctor_note: Mapped[str] = mapped_column(Text, default="")
-    signed_by_doctor: Mapped[str] = mapped_column(String(64), default="李哲康主任医师")
-    signed_by_slp: Mapped[str] = mapped_column(String(64), default="陈思涵 SLP")
+    signed_by_doctor: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    signed_by_slp: Mapped[str] = mapped_column(String(64), default="", server_default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    @classmethod
+    def active_for_patient(cls, db: Session, patient_id: int) -> Optional[Prescription]:
+        return db.query(cls).filter(
+            cls.patient_id == patient_id,
+            cls.is_active.is_(True),
+            or_(func.trim(cls.signed_by_doctor) != "", func.trim(cls.signed_by_slp) != ""),
+            func.coalesce(cls.doctor_note, "") != "入组初始默认饮食与吞咽跟练方案，待首次门诊/床旁量表复核调整。",
+        ).order_by(cls.version_id.desc(), cls.id.desc()).first()
 
 
 class ClinicalScale(Base):

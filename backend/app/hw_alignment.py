@@ -59,11 +59,10 @@ def _interp_series_on_grid(
     src_ts_us: Sequence[int],
     src_vals: Sequence[float],
     grid_ts_us: Sequence[int],
-    default_val: float = 0.0,
 ) -> List[float]:
     """Linear interpolation strictly on the STM32 hardware microsecond timeline (no host clock)."""
     if not src_ts_us or not src_vals or len(src_ts_us) != len(src_vals):
-        return [default_val for _ in grid_ts_us]
+        return []
 
     out: List[float] = []
     n = len(src_ts_us)
@@ -128,10 +127,10 @@ def align_and_slice_marker_episode(
     emg1_uv_src = [abs(v) for v in adc_int32_to_uv(emg1_adc_raw, uv_per_lsb)] if emg1_adc_raw else []
     emg2_uv_src = [abs(v) for v in adc_int32_to_uv(emg2_adc_raw, uv_per_lsb)] if emg2_adc_raw else []
 
-    emg1_grid = [round(v, 2) for v in _interp_series_on_grid(emg_ts_unwrapped, emg1_uv_src, grid_ts_us, 0.0)]
-    emg2_grid = [round(v, 2) for v in _interp_series_on_grid(emg_ts_unwrapped, emg2_uv_src, grid_ts_us, 0.0)]
-    emg1_adc_grid = [int(round(v)) for v in _interp_series_on_grid(emg_ts_unwrapped, [float(x) for x in emg1_adc_raw], grid_ts_us, 0.0)]
-    emg2_adc_grid = [int(round(v)) for v in _interp_series_on_grid(emg_ts_unwrapped, [float(x) for x in emg2_adc_raw], grid_ts_us, 0.0)]
+    emg1_grid = [round(v, 2) for v in _interp_series_on_grid(emg_ts_unwrapped, emg1_uv_src, grid_ts_us)]
+    emg2_grid = [round(v, 2) for v in _interp_series_on_grid(emg_ts_unwrapped, emg2_uv_src, grid_ts_us)]
+    emg1_adc_grid = [round(v) for v in _interp_series_on_grid(emg_ts_unwrapped, emg1_adc_raw, grid_ts_us)]
+    emg2_adc_grid = [round(v) for v in _interp_series_on_grid(emg_ts_unwrapped, emg2_adc_raw, grid_ts_us)]
 
     # 2. Unwrap PVDF pressure frames on SAME STM32 hardware clock
     pvdf_ts_unwrapped: List[int] = []
@@ -139,7 +138,7 @@ def align_and_slice_marker_episode(
     if pvdf_points:
         pvdf_ts_unwrapped, _ = unwrap_stm32_u32_us([int(p["hw_ts_u32"]) for p in pvdf_points], initial_wraps=base_wraps)
         pvdf_vals = [float(p["pressure_kpa"]) for p in pvdf_points]
-    pvdf_grid = [round(v, 2) for v in _interp_series_on_grid(pvdf_ts_unwrapped, pvdf_vals, grid_ts_us, 24.0)]
+    pvdf_grid = [round(v, 2) for v in _interp_series_on_grid(pvdf_ts_unwrapped, pvdf_vals, grid_ts_us)]
 
     # 3. Unwrap Audio frames on SAME STM32 hardware clock
     audio_ts_unwrapped: List[int] = []
@@ -147,14 +146,15 @@ def align_and_slice_marker_episode(
     if audio_points:
         audio_ts_unwrapped, _ = unwrap_stm32_u32_us([int(a["hw_ts_u32"]) for a in audio_points], initial_wraps=base_wraps)
         audio_vals = [float(a["audio_db"]) for a in audio_points]
-    audio_grid = [round(v, 2) for v in _interp_series_on_grid(audio_ts_unwrapped, audio_vals, grid_ts_us, 32.0)]
+    audio_grid = [round(v, 2) for v in _interp_series_on_grid(audio_ts_unwrapped, audio_vals, grid_ts_us)]
 
     # 4. Compute lightweight physiological summary metrics over the aligned episode
-    rms_ch1 = round(math.sqrt(sum(v * v for v in emg1_grid) / max(1, len(emg1_grid))), 2)
-    rms_ch2 = round(math.sqrt(sum(v * v for v in emg2_grid) / max(1, len(emg2_grid))), 2)
-    denom = max(rms_ch1, rms_ch2, 1e-6)
-    sym_pct = round(min(100.0, (min(rms_ch1, rms_ch2) / denom) * 100.0), 1) if (rms_ch1 > 0 or rms_ch2 > 0) else 80.0
-    peak_kpa = round(max(pvdf_grid) if pvdf_grid else 24.0, 2)
+    rms_ch1 = round(math.sqrt(sum(v * v for v in emg1_grid) / len(emg1_grid)), 2) if emg1_grid else None
+    rms_ch2 = round(math.sqrt(sum(v * v for v in emg2_grid) / len(emg2_grid)), 2) if emg2_grid else None
+    sym_pct = None
+    if rms_ch1 is not None and rms_ch2 is not None and max(rms_ch1, rms_ch2) > 0:
+        sym_pct = round(100 * min(rms_ch1, rms_ch2) / max(rms_ch1, rms_ch2), 1)
+    peak_kpa = max(pvdf_grid, default=None)
 
     return {
         "clock_domain": "stm32_hw_u32_us",
