@@ -84,7 +84,7 @@ function assessmentHTML(a) {
   return `${recordWatermark(a)}<h3>疑似吞咽异常 ${fmt(a.suspected_count)} 次，建议结合 VFSS/FEES 复核</h3>
   <p>有效 ${fmt(a.valid_count)} 次 ／ 总吞咽 ${fmt(a.total_swallows)} 次 ／ 顺畅率 ${measurement(a.smooth_rate_pct, 1, "%")}</p>
   <p class="quality ${warnings.length ? "quality-warning" : ""}"><strong>${icon(warnings.length ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong> ${warnings.join(" · ") || "未触发已记录的质量门控提示"}</p>
-  <div class="table-scroll"><table aria-label="暂定阈值指标"><thead><tr><th>指标</th><th>记录值</th><th>项目门槛</th><th>规则命中</th></tr></thead>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="暂定阈值指标表"><table aria-label="暂定阈值指标"><thead><tr><th>指标</th><th>记录值</th><th>项目门槛</th><th>规则命中</th></tr></thead>
   <tbody>${biomarkerRows(a)}</tbody></table></div>`;
 }
 

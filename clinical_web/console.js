@@ -79,7 +79,10 @@ function renderPage(page) {
   disposePage?.();
   disposePage = undefined;
   document.body.classList.remove("print-preview");
-  for (const item of byId("navigation").children) item.setAttribute("aria-pressed", item.dataset.page === page);
+  for (const item of byId("navigation").children) {
+    if (item.dataset.page === page) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
   const version = ++pageVersion;
   showStatus(true);
   const props = {
@@ -203,3 +206,14 @@ byId("switch-role").addEventListener("click", () => {
 });
 syncConsent();
 renderIdentity();
+
+/* Sticky header elevation fallback for browsers without scroll-state container queries */
+if (!CSS.supports("container-type", "scroll-state")) {
+  const sentinel = document.querySelector(".masthead-sentinel");
+  const masthead = document.querySelector(".masthead");
+  if (sentinel && masthead && "IntersectionObserver" in window) {
+    new IntersectionObserver(([entry]) => {
+      masthead.classList.toggle("is-stuck", !entry.isIntersecting);
+    }, { threshold: [0] }).observe(sentinel);
+  }
+}

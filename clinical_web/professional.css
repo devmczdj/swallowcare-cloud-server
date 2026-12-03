@@ -1,7 +1,7 @@
 .professional { padding-bottom: 24px; }
 .pro-header, .pro-section-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
 .pro-header { margin-bottom: 8px; }
-.pro-header h1 { font-size: 26px; line-height: 1.2; margin: 0 0 3px; }
+.pro-header h1 { font-size: var(--text-display); letter-spacing: -0.025em; line-height: 1.2; margin: 0 0 3px; }
 .professional p { margin-block: 4px 8px; }
 .pro-header label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .professional :is(select, input[type=number], textarea) { padding: 6px; border: 1px solid var(--rule); border-radius: 4px; color: var(--ink); background: var(--paper); font: inherit; }
@@ -19,7 +19,7 @@
 .pro-workflow-head strong, .pro-workflow-head small { display: block; }
 .pro-workflow-head strong { font-size: 14px; }
 .pro-workflow-head small { color: var(--muted); font-size: 11px; }
-.step-badge { display: inline-grid; place-items: center; flex: none; width: 21px; height: 21px; border-radius: 50%; color: white; background: var(--teal); font: 700 11px/1 ui-monospace, monospace; }
+.step-badge { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; color: white; background: var(--teal); font-size: 12px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .pro-workflow > .pro-block { padding: 12px 2px; background: transparent; border: 0; border-radius: 0; }
 .pro-workflow > .pro-block + .pro-block { border-top: 1px solid var(--rule); }
 .pro-block h2, .pro-block summary { font-size: 15px; font-weight: 700; margin: 0 0 5px; }
@@ -60,7 +60,7 @@
 .scope-cursor span { position: absolute; top: 3px; left: 7px; background: currentColor; color: inherit; padding: 1px 3px; font-size: 10px; }
 .scope-cursor.onset span { background: #d8efe9; }
 .scope-cursor.offset span { left: auto; right: 7px; background: #ffefdb; }
-.scope-axis { display: flex; justify-content: space-between; margin-inline-start: 123px; padding-inline: 1px; color: var(--muted); font: 11px ui-monospace, monospace; }
+.scope-axis { display: flex; justify-content: space-between; margin-inline-start: 123px; padding-inline: 1px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .hfr-reference { padding: 6px 8px; margin: 6px 0; background: var(--bg); font-size: 12px; }
 .hfr-reference > span { margin-left: 10px; color: var(--muted); }
 .hfr-track { position: relative; margin: 7px 4px; height: 8px; border-radius: 4px; background: #e0e9eb; }
@@ -97,8 +97,53 @@
 .signed-opinion { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (min-width: 1080px) {
   .pro-split { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
-  .pro-lane { max-height: max(350px, calc(100dvh - 228px)); overflow-y: auto; overscroll-behavior: contain; padding-right: 3px; scrollbar-gutter: stable; scrollbar-color: #b8cacb transparent; }
+  .pro-lane {
+    max-height: max(350px, calc(100dvh - 228px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 3px;
+    scrollbar-gutter: stable;
+    scrollbar-color: #b8cacb transparent;
+    container-type: scroll-state;
+  }
+  .pro-lane::before,
+  .pro-lane::after {
+    content: "";
+    display: block;
+    position: sticky;
+    block-size: 0.75rem;
+    z-index: 2;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 180ms var(--ease-out);
+  }
+  .pro-lane::before {
+    inset-block-start: 0;
+    margin-block-end: -0.75rem;
+    background: radial-gradient(farthest-side at 50% 0, rgb(23 49 55 / 0.14), transparent);
+  }
+  .pro-lane::after {
+    inset-block-end: 0;
+    margin-block-start: -0.75rem;
+    background: radial-gradient(farthest-side at 50% 100%, rgb(23 49 55 / 0.14), transparent);
+  }
+  @container scroll-state(scrollable: block-start) {
+    .pro-lane::before { opacity: 1; }
+  }
+  @container scroll-state(scrollable: block-end) {
+    .pro-lane::after { opacity: 1; }
+  }
+  @supports not (container-type: scroll-state) {
+    .pro-lane::before,
+    .pro-lane::after {
+      animation: pro-lane-shadow linear both;
+      animation-timeline: scroll();
+    }
+    .pro-lane::before { animation-range: 0 2rem; }
+    .pro-lane::after { animation-direction: reverse; animation-range: calc(100% - 2rem) 100%; }
+  }
 }
+@keyframes pro-lane-shadow { to { opacity: 1; } }
 @media (max-width: 520px) {
   .scope-layout { --label-width: 88px; }
   .scope-axis { margin-inline-start: 89px; }

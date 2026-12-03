@@ -126,7 +126,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
           <section class="pro-block"><header class="pro-section-head"><h2 class="icon-heading">${icon("audio-waveform")}Swallowgram 会话导航</h2>
             <button type="button" data-action="next" data-next>${icon("flag", "icon-sm")}下一异常 <kbd>N</kbd></button></header>
             <div data-timeline></div><p class="subtle gram-legend"><span class="normal">正常</span><span class="delay">延迟</span><span class="wet_voice">湿音</span><span class="artifact">伪影</span><span>${icon("clipboard-check", "icon-xs")}已复核</span></p></section>
-          <section class="pro-block"><h2 class="icon-heading">${icon("clipboard-list")}事件列表</h2><div class="table-scroll"><table><thead><tr><th>切片</th><th>触发时间</th><th>规则分类</th><th>特征</th><th>复核状态</th></tr></thead><tbody data-events></tbody></table></div></section>
+          <section class="pro-block"><h2 class="icon-heading">${icon("clipboard-list")}事件列表</h2><div class="table-scroll" tabindex="0" role="region" aria-label="事件列表"><table><thead><tr><th>切片</th><th>触发时间</th><th>规则分类</th><th>特征</th><th>复核状态</th></tr></thead><tbody data-events></tbody></table></div></section>
           <section class="pro-block" data-waveform></section>
         </section>
       </section>
@@ -153,7 +153,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
         </section>
         <h2 class="pro-group">记录与档案</h2>
         <section class="pro-block pro-quiet"><header class="pro-section-head"><h2 class="icon-heading">${icon("clipboard-list")}复核审计历史</h2><button type="button" data-action="audit">${icon("refresh-cw", "icon-sm")}刷新</button></header>
-          <div class="table-scroll"><table><thead><tr><th>复核人／时间</th><th>切片</th><th>原状态 → 新状态</th><th>校准 PTT／备注</th></tr></thead><tbody data-audit></tbody></table></div></section>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="复核审计历史"><table><thead><tr><th>复核人／时间</th><th>切片</th><th>原状态 → 新状态</th><th>校准 PTT／备注</th></tr></thead><tbody data-audit></tbody></table></div></section>
         <details class="pro-block pro-quiet" data-profile><summary>${icon("user-round", "icon-sm")}患者全景档案</summary><div data-profile-content></div></details>
         <section class="pro-block pro-quiet"><h2 class="icon-heading">${icon("cloud")}科研脱敏导出</h2><p class="subtle">结构化科研数据，0 明文 PII。</p>
           <label class="inline-check"><input data-filter-demo type="checkbox" checked> 过滤模拟数据</label>

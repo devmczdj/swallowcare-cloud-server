@@ -133,7 +133,7 @@ function reportHTML({ assessment: a, patient, report, trends, user, provenance, 
   const risk = statusClass(patient.alert_level);
   return `
     <header class="report-heading">
-      <div><h1>医生结论单 <span class="edition-badge">普通版 · 单次会话</span></h1>
+      <div><h1>医生结论单 <span class="edition-meta">普通版 · 单次会话</span></h1>
       <div class="patient-identity"><strong>${escape(a.masked_name)}</strong><span>${escape(a.patient_code)}</span>
         <span class="risk ${risk}">${icon(risk === "normal" ? "clipboard-check" : "flag")}${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></div>
       <div class="session-meta"><span>${escape(a.session_code)}</span><span>采集时间 ${escape(dateLabel(report?.sync_and_provenance?.started_at))}</span>${syncBadge(a)}</div>
@@ -163,7 +163,7 @@ function reportHTML({ assessment: a, patient, report, trends, user, provenance, 
     </div>
     <section class="report-section"><h2 class="icon-heading">${icon("clipboard-list")}关键指标与规则命中说明</h2>
     ${unavailable.report ? '<p class="subtle">上位机会话报告暂不可用，当前显示评估单指标。</p>' : ""}
-    <div class="table-scroll"><table><thead><tr><th scope="col">指标</th><th scope="col">记录值</th><th scope="col">项目门槛</th><th scope="col">规则标记</th></tr></thead>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="关键指标与规则命中表"><table><thead><tr><th scope="col">指标</th><th scope="col">记录值</th><th scope="col">项目门槛</th><th scope="col">规则标记</th></tr></thead>
     <tbody>${biomarkerRows(a, report)}</tbody></table></div></section>
     <section class="report-section"><h2 class="icon-heading">${icon("heart-pulse")}近期顺畅率摘要</h2>
     ${trendSummary(trends, provenance, unavailable.trends)}</section>

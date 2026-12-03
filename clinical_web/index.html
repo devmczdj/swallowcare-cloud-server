@@ -10,19 +10,22 @@
   <script type="module" src="./console.js"></script>
 </head>
 <body>
+  <div class="masthead-sentinel" aria-hidden="true"></div>
   <header class="masthead">
-    <div class="frame topbar">
-      <div class="brand"><span class="brand-mark"><span class="icon icon-cross"></span></span><div><strong>咽安护</strong><small>临床控制台</small></div></div>
-      <nav id="navigation" aria-label="临床页面" hidden></nav>
-      <div class="identity-area"><span id="identity">尚未登录</span>
-        <button type="button" id="switch-role" hidden>切换角色</button>
-        <button type="button" id="logout" hidden>退出</button></div>
+    <div class="masthead-surface">
+      <div class="frame topbar">
+        <div class="brand"><span class="brand-mark"><span class="icon icon-cross"></span></span><div><strong>咽安护</strong><small>临床控制台</small></div></div>
+        <nav id="navigation" aria-label="临床页面" hidden></nav>
+        <div class="identity-area"><span id="identity">尚未登录</span>
+          <button type="button" id="switch-role" hidden>切换角色</button>
+          <button type="button" id="logout" hidden>退出</button></div>
+      </div>
+      <div class="disclaimer"><div class="frame status-line">
+        <span><span class="icon icon-info icon-sm"></span><strong>非诊断声明</strong> 仅供筛查与复核，疑似信号建议结合 VFSS/FEES 复核</span>
+        <strong id="watermark" hidden><span class="icon icon-flask-conical icon-sm"></span>演示／模拟数据，非真实临床记录</strong>
+        <span><span class="icon icon-lock icon-sm"></span>上位机结果只读</span><span id="sync" role="status">云端同步待查询</span>
+      </div></div>
     </div>
-    <div class="disclaimer"><div class="frame status-line">
-      <span><span class="icon icon-info icon-sm"></span><strong>非诊断声明</strong> 仅供筛查与复核，疑似信号建议结合 VFSS/FEES 复核</span>
-      <strong id="watermark" hidden><span class="icon icon-flask-conical icon-sm"></span>演示／模拟数据，非真实临床记录</strong>
-      <span><span class="icon icon-lock icon-sm"></span>上位机结果只读</span><span id="sync" role="status">云端同步待查询</span>
-    </div></div>
   </header>
   <main class="frame">
     <section class="role-bar" id="role-bar" aria-label="角色演示">
