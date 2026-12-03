@@ -1448,3 +1448,34 @@ textarea:focus-visible {
     padding: 0;
   }
 }
+
+.row-select {
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+}
+
+.row-select:hover { text-decoration: underline; }
+
+.row-select:focus-visible,
+tr[data-select-member]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.report-notice { margin: 8px 0; }
+
+.report-source {
+  margin: 8px 0;
+  padding: 5px 9px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.875rem;
+  font-weight: 700;
+}

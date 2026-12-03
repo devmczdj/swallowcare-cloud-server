@@ -1,4 +1,4 @@
-import { biomarkerRows, escape, fmt, isDemo, latestProvenance, recordWatermark, syncBadge, syncLabel, watermark } from "./doctor.js";
+import { biomarkerRows, escape, fmt, isDemo, latestProvenance, measurement, recordWatermark, syncBadge, syncLabel, watermark } from "./doctor.js";
 import { icon } from "./icons.js";
 
 const stepLabels = ["定位患者", "审阅评估单", "核对切片", "签发处方"];
@@ -17,7 +17,7 @@ const patientSync = p => [
   }) : "暂无同步会话",
   p.pending_sync_count ? `设备待同步 ${fmt(p.pending_sync_count)} 项` : "",
 ].filter(Boolean).join(" / ");
-const impedance = p => `${fmt(p.max_impedance_kohm, 1)} kΩ${p.electrode_detached ? " · 脱落需随访" : ""}`;
+const impedance = p => `${measurement(p.max_impedance_kohm, 1, " kΩ")}${p.electrode_detached ? " · 脱落需随访" : ""}`;
 const patientTitle = p => `${escape(p.masked_name)} <span class="subtle">${escape(p.patient_code)}</span>`;
 const elapsedSeconds = start => Math.floor((performance.now() - start) / 1000);
 const timeLabel = seconds => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -34,7 +34,7 @@ function dailySummary(patient) {
   if (!patient.daily_training?.length) return "<p class='subtle'>今日暂无已登记训练。</p>";
   return patient.daily_training.map(d => `<div class="daily-values">
     <span>吞咽 <strong>${fmt(d.total_swallows)} 次</strong></span>
-    <span>顺畅率 <strong>${fmt(d.smooth_rate_pct, 1)}${Number.isFinite(d.smooth_rate_pct) ? "%" : ""}</strong></span>
+    <span>顺畅率 <strong>${measurement(d.smooth_rate_pct, 1, "%")}</strong></span>
     <span>疑似 <strong>${fmt(d.suspected_count)} 次</strong></span>
     ${d.sync_attention_count ? `<strong class="attention-text">${fmt(d.sync_attention_count)} 次会话需查同步</strong>` : ""}
     ${recordWatermark(d)}
@@ -56,22 +56,22 @@ function patientRow(p) {
       ${p.pending_sync_count ? `<span class="sync-chip attention">${icon("cloud-upload", "icon-sm")}设备待同步 ${fmt(p.pending_sync_count)} 项</span>` : ""}</div>
       <p class="${p.electrode_detached ? "attention-text" : "subtle"}">${icon(p.electrode_detached ? "power-off" : "heart-pulse", "icon-sm")}五点最大阻抗 ${impedance(p)}</p>
       <details><summary>查看五点读数</summary><dl class="electrodes">${Object.entries(channelLabels).map(([key, label]) =>
-        `<div><dt>${label}</dt><dd>${fmt(p.device_impedance_detail?.[key], 1)} kΩ</dd></div>`).join("")}</dl></details></div>
+        `<div><dt>${label}</dt><dd>${measurement(p.device_impedance_detail?.[key], 1, " kΩ")}</dd></div>`).join("")}</dl></details></div>
     <div class="nurse-actions"><button type="button" ${level === "red" ? 'class="primary" ' : ""}data-action="start" data-id="${p.patient_id}" ${p.latest_session_id ? "" : "disabled"}>${icon("heart-pulse", "icon-sm")}启动 2 分钟复核流</button>
       <button type="button" data-action="tickets" data-id="${p.patient_id}">${icon("clipboard-list", "icon-sm")}查看 MDT 工单（${fmt(p.pending_tickets)} 待处理）</button></div>
   </article>`;
 }
 
-function ticketRow(ticket) {
+function ticketRow(ticket, draft, saving) {
   const [severity, title, categoryIcon] = ticketCategory(ticket);
   const stage = closedTicket(ticket) ? "CLOSED" : ticket.workflow_stage;
   return `<article class="ticket">
     <div><span class="risk ${severity}">${icon(categoryIcon)}${title}</span> ${recordWatermark(ticket)}
     <h3>${patientTitle(ticket)}</h3><p class="subtle">${escape(ticket.alert_code)} · <span title="${escape(stage)}">${escape(stageLabels[stage] ?? stage)}</span></p></div>
     ${stage === "CLOSED" ? `<p>${icon("clipboard-check", "icon-sm")}工单已结单。</p>` : `<form data-form="reply" data-id="${ticket.alert_id}">
-    <label>回访内容<textarea name="reply_text" maxlength="500" required rows="2"></textarea></label>
+    <fieldset ${saving ? "disabled" : ""}><label>回访内容<textarea name="reply_text" maxlength="500" required rows="2">${escape(draft ?? "")}</textarea></label>
     <div class="reply-actions"><button type="submit" name="close_ticket" value="">${icon("clipboard-plus", "icon-sm")}仅回复</button>
-    <button type="submit" class="primary" name="close_ticket" value="1">${icon("clipboard-check", "icon-sm")}回复并结单</button></div></form>`}
+    <button type="submit" class="primary" name="close_ticket" value="1">${icon("clipboard-check", "icon-sm")}回复并结单</button></div></fieldset></form>`}
   </article>`;
 }
 
@@ -82,7 +82,7 @@ function assessmentHTML(a) {
     q.abnormal_shutdown && "异常断电", q.missing_marker && "缺失 Marker 提示",
   ].filter(Boolean);
   return `${recordWatermark(a)}<h3>疑似吞咽异常 ${fmt(a.suspected_count)} 次，建议结合 VFSS/FEES 复核</h3>
-  <p>有效 ${fmt(a.valid_count)} 次 ／ 总吞咽 ${fmt(a.total_swallows)} 次 ／ 顺畅率 ${fmt(a.smooth_rate_pct, 1)}%</p>
+  <p>有效 ${fmt(a.valid_count)} 次 ／ 总吞咽 ${fmt(a.total_swallows)} 次 ／ 顺畅率 ${measurement(a.smooth_rate_pct, 1, "%")}</p>
   <p class="quality ${warnings.length ? "quality-warning" : ""}"><strong>${icon(warnings.length ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong> ${warnings.join(" · ") || "未触发已记录的质量门控提示"}</p>
   <div class="table-scroll"><table aria-label="暂定阈值指标"><thead><tr><th>指标</th><th>记录值</th><th>项目门槛</th><th>规则命中</th></tr></thead>
   <tbody>${biomarkerRows(a)}</tbody></table></div>`;
@@ -185,6 +185,9 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
     target.hidden = !message;
   };
   let patients = [], tickets = [], filter = "all", ticketPatient = null, flow, stopwatchStarted, refreshId = 0;
+  let pendingHighRisk = 0, pendingTotal = 0;
+  const replyDrafts = new Map();
+  const pendingReplies = new Set();
   const filters = {
     all: ["全部", () => true, "clipboard-list"], red: ["高危红标", p => risk(p) === "red", "flag"],
     yellow: ["关注黄标", p => risk(p) === "yellow", "flag"], electrode: ["电极脱落", p => p.electrode_detached, "power-off"],
@@ -194,10 +197,9 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
   const updateStatus = () => showStatus(hasDemo(), "上位机至云端：已读取监测状态");
 
   function drawMonitoring() {
-    const reviewCount = tickets.filter(t => !closedTicket(t) && ticketCategory(t)[0] === "red" && t.alert_type === "wet_voice_aspiration").length;
     const syncCount = patients.reduce((sum, p) => sum + (p.daily_training ?? []).reduce((n, d) => n + d.sync_attention_count, 0), 0);
     const metrics = [
-      ["待处理高危红标", reviewCount, "red", "flag"], ["关注黄标患者", patients.filter(filters.yellow[1]).length, "yellow", "flag"],
+      ["待处理高危红标", pendingHighRisk, "red", "flag"], ["关注黄标患者", patients.filter(filters.yellow[1]).length, "yellow", "flag"],
       ["电极脱落需随访", patients.filter(filters.electrode[1]).length, "yellow", "power-off"], ["今日同步异常会话", syncCount, "normal", "cloud-off"],
     ];
     get("kpis").innerHTML = metrics.map(([label, value, color, iconName]) =>
@@ -211,10 +213,10 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
 
   function drawTickets() {
     const selected = patients.find(p => p.patient_id === ticketPatient);
-    get("ticket-scope").textContent = selected ? `${selected.masked_name} / ${selected.patient_code} 的工单` : "全部患者的近期工单";
+    get("ticket-scope").textContent = selected ? `${selected.masked_name} / ${selected.patient_code} 的工单` : `全部患者的近期工单 · 全部未结 ${pendingTotal} 项`;
     get("tickets").innerHTML = tickets.filter(t => ticketPatient == null || ticketPatient === t.patient_id)
       .sort((a, b) => Number(closedTicket(a)) - Number(closedTicket(b)))
-      .map(ticketRow).join("") || "<p class='subtle'>暂无相关工单。</p>";
+      .map(t => ticketRow(t, replyDrafts.get(String(t.alert_id)), pendingReplies.has(String(t.alert_id)))).join("") || "<p class='subtle'>暂无相关工单。</p>";
   }
 
   async function refresh() {
@@ -224,6 +226,8 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
       if (!active() || request !== refreshId) return;
       patients = triage.patients;
       tickets = queue.tickets;
+      pendingHighRisk = queue.pending_high_risk;
+      pendingTotal = queue.pending_total;
       get("day").textContent = `${triage.monitoring_date} ／ 北京时间 · 告警为暂定复核标记，单次疑似仅黄标`;
       drawMonitoring(); drawTickets(); updateStatus();
     } catch (error) {
@@ -367,12 +371,18 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
     drawFlow(); get("clip").focus(); updateStatus();
   });
 
+  root.addEventListener("input", event => {
+    if (event.target.matches('form[data-form="reply"] textarea')) {
+      replyDrafts.set(event.target.form.dataset.id, event.target.value);
+    }
+  });
+
   root.addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.target, kind = form.dataset.form, f = flow;
     const submits = [...form.querySelectorAll('button[type="submit"]')];
     const submit = event.submitter ?? submits[0];
-    if (submit.disabled || kind !== "reply" && f.saving) return;
+    if (submit.disabled || (kind === "reply" ? pendingReplies.has(form.dataset.id) : f.saving)) return;
     const fields = Object.fromEntries(new FormData(form, event.submitter));
     submits.forEach(button => { button.disabled = true; });
     if (kind === "prescription") f.saving = true;
@@ -381,9 +391,13 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
       if (kind === "reply") {
         const reply = fields.reply_text.trim();
         if (!reply) throw new Error("请填写回访内容。");
+        pendingReplies.add(form.dataset.id);
+        form.querySelector("fieldset").disabled = true;
         await send(`mdt-tickets/${form.dataset.id}/reply`, { reply_text: reply, close_ticket: Boolean(fields.close_ticket) });
         if (!active()) return;
-        form.reset();
+        replyDrafts.delete(form.dataset.id);
+        const replyInput = get("tickets").querySelector(`form[data-id="${form.dataset.id}"] textarea`);
+        if (replyInput) replyInput.value = "";
         talk(fields.close_ticket ? "回访已提交并结单，已同步至家属端。" : "回访已提交并同步至家属端。");
         await refresh();
         return;
@@ -418,9 +432,14 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
         }
       }
     } catch (error) {
-      if (active() && form.isConnected) talk(error.message, kind === "reply" ? get("message") : get("flow-message"));
+      if (active() && (kind === "reply" || form.isConnected)) talk(error.message, kind === "reply" ? get("message") : get("flow-message"));
     } finally {
       if (kind === "prescription") f.saving = false;
+      if (kind === "reply") {
+        pendingReplies.delete(form.dataset.id);
+        const fieldset = get("tickets").querySelector(`form[data-id="${form.dataset.id}"] fieldset`);
+        if (fieldset) fieldset.disabled = false;
+      }
       submits.forEach(button => { button.disabled = false; });
     }
   });

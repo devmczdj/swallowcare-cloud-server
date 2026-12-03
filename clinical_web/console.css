@@ -255,3 +255,10 @@ table small { display: block; color: var(--muted); }
   .masthead { position: static; }
   .report-sheet a { color: inherit; }
 }
+
+.ticket fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}

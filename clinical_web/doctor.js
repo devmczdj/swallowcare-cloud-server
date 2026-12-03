@@ -26,6 +26,7 @@ export function recordWatermark(record, full = false) {
   return isOpenDataset(record) ? '<span class="demo-chip">开源数据集 · 仅作开发验证</span>' : "";
 }
 export const fmt = (value, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) : "—";
+export const measurement = (value, digits = 0, unit = "") => Number.isFinite(value) ? value.toFixed(digits) + unit : "未测";
 
 function dateLabel(value) {
   if (!value) return "—";
@@ -88,7 +89,7 @@ export function biomarkerRows(assessment, report) {
       ? (value >= 0.70 ? "red" : value >= 0.35 ? "yellow" : "normal")
       : (metric?.abnormal ? "yellow" : "normal");
     const match = !Number.isFinite(value) ? "缺测" : risk === "normal" ? "未命中" : statusNames[risk];
-    return `<tr><th scope="row">${label}</th><td class="metric">${fmt(value, digits)} ${unit}</td>
+    return `<tr><th scope="row">${label}</th><td class="metric">${measurement(value, digits, unit ? " " + unit : "")}</td>
       <td>${escape(threshold)}<small>暂定参考／待核实</small></td><td><span class="risk ${risk}">${match}</span></td></tr>`;
   }).join("");
 }
@@ -102,7 +103,7 @@ function trendSummary(rows, provenance, unavailable) {
   const source = trendSource(provenance);
   const usable = rows.filter(row => trendSource(row) === source && Number.isFinite(row.smooth_rate_pct));
   const scores = usable.map(row => row.smooth_rate_pct);
-  if (!scores.length) return `<p class="subtle">${unavailable ? "趋势暂不可用。" : "暂无同类来源的近期趋势。"} </p>`;
+  if (!scores.length) return `<p class="subtle">${unavailable ? "趋势暂不可用。" : "近期同类来源的顺畅率未测。"} </p>`;
   const change = scores.at(-1) - scores[0];
   const items = [
     ["最高", fmt(Math.max(...scores), 1) + "%"], ["最低", fmt(Math.min(...scores), 1) + "%"],
@@ -154,7 +155,7 @@ function reportHTML({ assessment: a, patient, report, trends, user, provenance, 
       ${warnings.length ? "<small>解释结论前请核对数据完整性。</small>" : ""}
     </section>
     <div class="interpretation">
-      <section><h2 class="icon-heading">${icon("gauge")}探索性评分 · 未验证</h2><p class="score">${fmt(a.safety_score)} <small>/ 100</small></p>
+      <section><h2 class="icon-heading">${icon("gauge")}探索性评分 · 未验证</h2><p class="score">${Number.isFinite(a.safety_score) ? `${fmt(a.safety_score)} <small>/ 100</small>` : "未测"}</p>
       <p class="subtle">建议权重 ${escape(meta.suggested_weights.join("/"))}，分段 ${escape(meta.suggested_cutoffs.join("/"))}，待临床确认。</p></section>
       <section><h2 class="icon-heading">${icon("scale")}PAS / DIGEST 对照说明</h2><p>${escape(a.pas_digest_reference)}</p>
       <p class="subtle">PAS 1–2：未进入气道或浅渗入后排出；3–5：渗入；6–8：误吸。DIGEST 结合吞咽安全性与效率分级。</p>

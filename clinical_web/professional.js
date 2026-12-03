@@ -1,4 +1,4 @@
-import { escape, fmt, isDemo, latestProvenance, recordWatermark, syncLabel, watermark } from "./doctor.js";
+import { escape, fmt, isDemo, latestProvenance, measurement, recordWatermark, syncLabel, watermark } from "./doctor.js";
 import { icon } from "./icons.js";
 import { channelsFor, drawEnvelopeSpectrum, drawWaveforms } from "./professional-waveform.js";
 import { loadFinal, storeFinal } from "./clinical-draft.js";
@@ -57,7 +57,7 @@ function eventRows(clips, selectedId) {
   return clips.map(clip => {
     const metrics = clip.event_metrics || {};
     const peak = Number.isFinite(metrics.peak_vib_v) ? `${fmt(metrics.peak_vib_v, 2)} V`
-      : clip.channels?.pressure_kpa?.length ? `${fmt(clip.peak_pressure_kpa, 1)} kPa` : "—";
+      : clip.channels?.pressure_kpa?.length ? `${measurement(clip.peak_pressure_kpa, 1, " kPa")}` : "—";
     return `<tr data-event-row="${clip.clip_id}" class="${clip.clip_id === selectedId ? "chosen-event" : ""}">
       <th scope="row"><button type="button" data-select="${clip.clip_id}" aria-pressed="${clip.clip_id === selectedId}">${escape(clip.clip_code)}</button></th>
       <td>${escape(clip.trigger_time_label)}</td><td><span class="event-grade ${activeClass(clip)}">${gradeLabel(ruleGrade(clip))}</span></td>
@@ -88,8 +88,8 @@ function waveformPanel(clip) {
       <button class="scope-cursor offset" type="button" data-bound="offset" aria-label="拖动 Offset 游标"><span>Offset</span></button>
     </div></div>
     <div class="scope-axis" aria-hidden="true">${[0,1,2,3,4,5].map(v => `<span>${v}s</span>`).join("")}</div>
-    <p class="subtle">事件 EMD ${fmt(m.emd_ms)} ms · ${Number.isFinite(m.onset_sec) && Number.isFinite(m.pvdf_peak_sec) ? "虚线为预存起动与峰值锚点" : "未上传起动或峰值锚点"}${Number.isFinite(m.wet_voice_sec) ? " · 红圈为预存疑似湿音位置" : ""}</p>
-    <div class="hfr-reference"><strong>事件 HFR ${fmt(m.wet_voice_hfr, 2)}</strong><span>暂定参考／待核实</span>
+    <p class="subtle">事件 EMD ${measurement(m.emd_ms, 0, " ms")} · ${Number.isFinite(m.onset_sec) && Number.isFinite(m.pvdf_peak_sec) ? "虚线为预存起动与峰值锚点" : "未上传起动或峰值锚点"}${Number.isFinite(m.wet_voice_sec) ? " · 红圈为预存疑似湿音位置" : ""}</p>
+    <div class="hfr-reference"><strong>事件 HFR ${measurement(m.wet_voice_hfr, 2)}</strong><span>暂定参考／待核实</span>
       <div class="hfr-track"><i style="--position:35%" class="hfr-warn"></i><i style="--position:70%" class="hfr-high"></i>${hfr === null ? "" : `<b style="--position:${100*hfr}%" aria-label="该事件 HFR"></b>`}</div>
       <small>0.35 关注黄标 ／ ≥0.70 高危红标 · 归一化指标独立刻度</small></div>
     <div class="calibration">
@@ -174,7 +174,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
   function paintAudit() {
     get("audit").innerHTML = session.audit.map(row => `<tr><td>${escape(row.reviewer_name)}<small>${escape(timeText(row.created_at))}</small></td>
       <td>${escape(row.clip_code)}</td><td>${escape(statusText(row.from_status))} → ${escape(statusText(row.to_status))}</td>
-      <td>${fmt(row.recomputed_ptt_s, 3)} s<small>${escape(row.reviewer_note || "无备注")}</small></td></tr>`).join("")
+      <td>${measurement(row.recomputed_ptt_s, 3, " s")}<small>${escape(row.reviewer_note || "无备注")}</small></td></tr>`).join("")
       || '<tr><td colspan="4">暂无复核记录</td></tr>';
   }
 
@@ -364,7 +364,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       get("final").hidden = true;
       get("workspace").hidden = false;
       get("locked").innerHTML = `${recordWatermark(a)}<dl class="locked-metrics">${a.biomarkers.map(metric =>
-        `<div><dt>${escape(metric.label)}</dt><dd>${fmt(metric.value, metric.unit === "ms" ? 0 : 2)} ${escape(metric.unit)}</dd><small>${escape(metric.normal_rule)}</small></div>`).join("")}
+        `<div><dt>${escape(metric.label)}</dt><dd>${measurement(metric.value, metric.unit === "ms" ? 0 : 2, " " + escape(metric.unit))}</dd><small>${escape(metric.normal_rule)}</small></div>`).join("")}
         <div><dt>有效／疑似次数</dt><dd>${fmt(a.valid_count)} ／ ${fmt(a.suspected_count)}</dd></div>
         <div><dt>算法与来源</dt><dd>${escape(waveforms.workstation_algo_version || a.algorithm_plugin)} · ${escape(waveforms.upload_source)} · ${escape(a.data_origin)}</dd></div></dl>`;
       const clip = clips().find(c => c.clip_id === preservedClip) ?? clips()[0];
