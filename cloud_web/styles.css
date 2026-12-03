@@ -1273,21 +1273,103 @@ textarea:focus-visible {
   color: #2E535E;
 }
 
-/* 顶部轻提示条（全平无阴影） */
+/* 右下角浮层提示：不推挤页面内容，成功提示自动消失 */
 .toast-banner {
   display: none;
-  padding: 8px 24px;
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1100;
+  max-width: min(420px, calc(100vw - 48px));
+  padding: 10px 12px 10px 16px;
   background: #EAF0F1;
-  border-bottom: 1px solid #92AAB2;
+  border: 1px solid #92AAB2;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(28, 27, 24, 0.12);
   color: #2E535E;
-  font-size: 12px;
-  align-items: center;
+  font-size: 13px;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
 }
 
 .toast-banner.is-visible {
   display: flex;
+}
+
+.toast-banner.is-error {
+  background: #FBF1EE;
+  border-color: #B84A39;
+  color: #8A3A28;
+}
+
+.toast-close,
+.modal-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.modal-close {
+  color: #55514B;
+}
+
+.toast-close:hover,
+.modal-close:hover {
+  background: rgba(28, 27, 24, 0.08);
+}
+
+/* 不可逆操作：朱砂色，与普通主按钮区分 */
+.btn-danger {
+  background: #B84A39;
+  border-color: #B84A39;
+  color: #FFFFFF;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #8A3A28;
+  border-color: #8A3A28;
+}
+
+.btn-danger-outline {
+  flex-shrink: 0;
+  white-space: nowrap;
+  background: #FFFFFF;
+  border-color: #B84A39;
+  color: #B84A39;
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: #FBF1EE;
+}
+
+.danger-zone {
+  border-top: 1px dashed #D9B8AE;
+}
+
+.danger-zone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* 顶栏身份区 */
+.identity-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px 3px 10px;
+  background: #FFFFFF;
+  border: 1px solid #E2DDD3;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #1C1B18;
 }
 
 /* 响应式窄屏适配 */

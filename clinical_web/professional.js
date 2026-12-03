@@ -1,4 +1,4 @@
-import { escape, fmt, isDemo, syncLabel, watermark } from "./doctor.js";
+import { escape, fmt, isDemo, latestProvenance, recordWatermark, syncLabel, watermark } from "./doctor.js";
 import { icon } from "./icons.js";
 import { channelsFor, drawEnvelopeSpectrum, drawWaveforms } from "./professional-waveform.js";
 import { loadFinal, storeFinal } from "./clinical-draft.js";
@@ -62,7 +62,7 @@ function eventRows(clips, selectedId) {
       <th scope="row"><button type="button" data-select="${clip.clip_id}" aria-pressed="${clip.clip_id === selectedId}">${escape(clip.clip_code)}</button></th>
       <td>${escape(clip.trigger_time_label)}</td><td><span class="event-grade ${activeClass(clip)}">${gradeLabel(ruleGrade(clip))}</span></td>
       <td>${peak}${Number.isFinite(metrics.emd_ms) ? ` · EMD ${fmt(metrics.emd_ms)} ms` : ""}</td>
-      <td>${escape(statusText(clip.review_status))} ${watermark(isDemo(clip))}</td></tr>`;
+      <td>${escape(statusText(clip.review_status))} ${recordWatermark(clip)}</td></tr>`;
   }).join("");
 }
 
@@ -80,7 +80,7 @@ function waveformPanel(clip) {
   const hfr = Number.isFinite(m.wet_voice_hfr) ? Math.min(1, Math.max(0, m.wet_voice_hfr)) : null;
   return `<header class="pro-section-head"><div><h2 class="icon-heading">${icon("heart-pulse")}四通道同步示波</h2>
     <p class="subtle">${escape(clip.clip_code)} · 5.0 s 窗 · 青底为事件前后各 2 s 的可见区间</p></div>
-    ${watermark(isDemo(clip))}</header>
+    ${recordWatermark(clip)}</header>
     <div class="scope-layout"><div class="scope-labels">${channelsFor(clip).map(([, label, unit]) => `<div><strong>${label}</strong><small>${unit}</small></div>`).join("")}</div>
     <div class="scope-plot" data-plot>
       <canvas data-scope aria-label="四个同步通道的五秒波形预览"></canvas>
@@ -138,7 +138,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
             <label>本次复核备注<textarea data-note rows="2" maxlength="500"></textarea></label>
             <button type="button" class="primary" data-action="review" data-review disabled>${icon("clipboard-check", "icon-sm")}确认定级 <kbd>Enter</kbd></button></section>
           <section class="pro-block"><header class="pro-section-head"><h2 class="icon-heading">${icon("flag")}规则建议待办</h2><strong data-rule-count></strong></header>
-            <p class="subtle">核对规则命中依据。可点击接受或拒绝，也可按 Alt 悬停快速拒绝。</p><ul class="rule-list" data-rules></ul></section>
+            <p class="subtle">核对规则命中依据。逐条点击接受或拒绝；签发定稿前都可以撤销。</p><ul class="rule-list" data-rules></ul></section>
         </section>
         <section class="pro-workflow">
           <header class="pro-workflow-head"><span class="step-badge">3</span><div><strong>报告签发</strong><small>锁定客观参数，补齐意见后定稿</small></div></header>
@@ -147,8 +147,9 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
             <label>复核意见（输入 / 插入合规片段）<textarea data-draft rows="4" maxlength="3000" aria-controls="clinical-snippets"></textarea></label>
             <div id="clinical-snippets" data-snippets class="snippet-menu" aria-label="合规片段" hidden></div>
             <p class="subtle">正式 PDF 由 V1.0 PC 上位机生成并归档；此处定稿保留在当前浏览器标签页。</p>
-            <div class="pro-final-actions"><button type="button" class="primary" data-action="sign" data-sign disabled>${icon("clipboard-check", "icon-sm")}Sign and Finish／签发定稿</button>
-            <button type="button" data-action="doctor">${icon("clipboard-list", "icon-sm")}返回医生结论页</button></div><div data-final class="final-result" hidden></div></section>
+            <div class="pro-final-actions"><button type="button" class="primary" data-action="sign" data-sign disabled>${icon("clipboard-check", "icon-sm")}签发定稿</button>
+            <button type="button" data-action="doctor">${icon("clipboard-list", "icon-sm")}返回医生结论页</button></div>
+            <p class="sign-blocker subtle" data-sign-blocker role="status"></p><div data-final class="final-result" hidden></div></section>
         </section>
         <h2 class="pro-group">记录与档案</h2>
         <section class="pro-block pro-quiet"><header class="pro-section-head"><h2 class="icon-heading">${icon("clipboard-list")}复核审计历史</h2><button type="button" data-action="audit">${icon("refresh-cw", "icon-sm")}刷新</button></header>
@@ -192,6 +193,12 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     }
     get("draft").disabled = Boolean(session.final);
     get("sign").disabled = frozen || rulePending() > 0 || !session.auditReady;
+    const blocker = session.final ? "" : rulePending() > 0
+      ? `还有 ${rulePending()} 项规则建议待处理，处理后才能签发。`
+      : !session.auditReady ? "复核审计记录尚未加载完成，可点击下方「刷新」重试。" : "";
+    get("sign-blocker").innerHTML = blocker && rulePending() > 0
+      ? `${escape(blocker)} <button type="button" class="text-button" data-action="goto-rules">去处理</button>` : escape(blocker);
+    get("sign-blocker").hidden = !blocker;
     get("rule-count").textContent = `${rulePending()} 项待处理`;
     get("review-count").textContent = `切片 ${clips().length} 条 · 已复核 ${clips().filter(clip => !pending(clip)).length} 条 · 当前疑似分类 ${clips().filter(abnormal).length} 条`;
   }
@@ -201,9 +208,9 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       const resolution = session.resolutions.get(clip.clip_id);
       return `<li data-rule-id="${clip.clip_id}">
         <div><button type="button" class="text-button" data-select="${clip.clip_id}">${escape(clip.clip_code)}</button>
-        <strong>${gradeLabel(ruleGrade(clip))}</strong> ${watermark(isDemo(clip))}
+        <strong>${gradeLabel(ruleGrade(clip))}</strong> ${recordWatermark(clip)}
         <p class="subtle">${ruleGrade(clip) === "artifact" ? "伪影规则命中，核对信号是否可用。" : "已上传事件触发关注规则，建议结合 VFSS/FEES 复核。"}</p></div>
-        ${resolution ? `<span class="resolution">${icon(resolution === "accept" ? "clipboard-check" : "flag", "icon-sm")}${resolution === "accept" ? "已接受" : "已拒绝"}</span>`
+        ${resolution ? `<span class="resolution">${icon(resolution === "accept" ? "clipboard-check" : "flag", "icon-sm")}${resolution === "accept" ? "已接受" : "已拒绝"}${session.final ? "" : ' <button type="button" class="text-button" data-rule-undo>撤销</button>'}</span>`
         : `<div class="rule-buttons"><button type="button" data-rule="accept">${icon("clipboard-check", "icon-sm")}接受</button><button type="button" data-rule="reject">${icon("flag", "icon-sm")}拒绝</button></div>`}</li>`;
     }).join("") || "<li>当前会话无待确认的规则命中项。</li>";
     paintControls();
@@ -344,19 +351,19 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
         calibrations: new Map(), resolutions: new Map(final?.resolutions ?? []), final };
       remember({ sessionId: a.session_id });
       const demo = isDemo(a) || isDemo(waveforms) || waveforms.clips.some(isDemo);
-      showStatus(demo || patients.some(p => p.latest_is_simulated || p.latest_watermark_label), `上位机至云端：${syncLabel(a)}`);
+      showStatus(demo || patients.some(p => isDemo(latestProvenance(p))), `上位机至云端：${syncLabel(a)}`);
       get("session").textContent = `${a.masked_name} ／ ${a.patient_code} · ${a.session_code}`;
       const quality = qualityLine(a);
       get("quality").hidden = false;
       get("quality").classList.toggle("quality-warning", Boolean(quality));
-      get("quality").innerHTML = `<strong>${icon(quality ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong> ${quality || "未触发已记录的质量门控提示"} ${watermark(demo)}`;
+      get("quality").innerHTML = `<strong>${icon(quality ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong> ${quality || "未触发已记录的质量门控提示"} ${recordWatermark(a)}`;
       get("draft").value = final?.opinion ?? "";
       get("profile").open = false;
       get("profile-content").replaceChildren();
       get("snippets").hidden = true; get("filter-demo").checked = true;
       get("final").hidden = true;
       get("workspace").hidden = false;
-      get("locked").innerHTML = `${watermark(demo)}<dl class="locked-metrics">${a.biomarkers.map(metric =>
+      get("locked").innerHTML = `${recordWatermark(a)}<dl class="locked-metrics">${a.biomarkers.map(metric =>
         `<div><dt>${escape(metric.label)}</dt><dd>${fmt(metric.value, metric.unit === "ms" ? 0 : 2)} ${escape(metric.unit)}</dd><small>${escape(metric.normal_rule)}</small></div>`).join("")}
         <div><dt>有效／疑似次数</dt><dd>${fmt(a.valid_count)} ／ ${fmt(a.suspected_count)}</dd></div>
         <div><dt>算法与来源</dt><dd>${escape(waveforms.workstation_algo_version || a.algorithm_plugin)} · ${escape(waveforms.upload_source)} · ${escape(a.data_origin)}</dd></div></dl>`;
@@ -401,6 +408,12 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
   function resolveRule(id, decision) {
     if (!session || session.final || session.resolutions.has(id)) return;
     session.resolutions.set(id, decision);
+    paintRules();
+  }
+
+  function undoRule(id) {
+    if (!session || session.final || !session.resolutions.has(id)) return;
+    session.resolutions.delete(id);
     paintRules();
   }
 
@@ -476,7 +489,12 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     const d = button.dataset;
     if (d.select) selectClip(Number(d.select), true);
     if (d.grade) selectGrade(d.grade);
-    if (d.rule) resolveRule(Number(button.closest("[data-rule-id]").dataset.ruleId), event.altKey ? "reject" : d.rule);
+    if (d.rule) resolveRule(Number(button.closest("[data-rule-id]").dataset.ruleId), d.rule);
+    if (d.ruleUndo !== undefined) undoRule(Number(button.closest("[data-rule-id]").dataset.ruleId));
+    if (d.action === "goto-rules") {
+      get("rules").scrollIntoView({ behavior: "smooth", block: "center" });
+      get("rules").querySelector("[data-rule]")?.focus();
+    }
     if (d.action === "next") nextAbnormal();
     if (d.action === "review") confirmReview();
     if (d.action === "audit") refreshAudit(session);
@@ -484,10 +502,6 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     if (d.action === "doctor") doctor();
     if (d.insert !== undefined) insertSnippet(Number(d.insert));
     if (d.export) download(button);
-  });
-  get("rules").addEventListener("pointerover", event => {
-    const item = event.target.closest("[data-rule-id]");
-    if (event.altKey && item) resolveRule(Number(item.dataset.ruleId), "reject");
   });
   get("note").addEventListener("input", event => { if (current()) draftForClip().note = event.target.value; });
   get("draft").addEventListener("input", event => {
@@ -510,11 +524,6 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       return;
     }
     if (target.closest?.("input, textarea, select, [contenteditable]")) return;
-    if (key === "Alt") {
-      const hovered = get("rules").querySelector("[data-rule-id]:hover");
-      if (hovered) resolveRule(Number(hovered.dataset.ruleId), "reject");
-      return;
-    }
     if (event.altKey) return;
     if (key.toLowerCase() === "n") { event.preventDefault(); nextAbnormal(); }
     if (["1","2","3","4"].includes(key)) { event.preventDefault(); selectGrade(grades[Number(key)-1][0]); }
@@ -527,7 +536,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
   api("hospital/triage").then(data => {
     if (!active()) return;
     patients = data.patients;
-    get("patients").innerHTML = patients.map(p => `<option value="${p.patient_id}">${escape(p.masked_name)} ／ ${escape(p.patient_code)}${p.latest_is_simulated || p.latest_watermark_label ? " · 演示" : ""}</option>`).join("");
+    get("patients").innerHTML = patients.map(p => `<option value="${p.patient_id}">${escape(p.masked_name)} ／ ${escape(p.patient_code)}${isDemo(latestProvenance(p)) ? " · 演示" : ""}</option>`).join("");
     const patient = patients.find(p => p.patient_id === context.patientId) ?? patients[0];
     if (!patient) { get("session").textContent = "暂无可供复核的患者。"; return; }
     const same = patient.patient_id === context.patientId;

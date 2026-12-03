@@ -16,57 +16,44 @@
 
   var PAGE_SIZE = 12;
 
-  var state = {
-    currentView: "overview",
-    selectedDeptId: "all",
-    backendSynced: false,
+  function initialState() {
+    var copyRows = function (rows) {
+      return rows.map(function (row) { return Object.assign({}, row); });
+    };
+    return {
+      auth: null,
+      currentView: "overview",
+      selectedDeptId: "all",
+      backendSynced: false,
+      departments: copyRows(baseData.departments),
+      devices: baseData.devices.map(function (device) {
+        return Object.assign({}, device, { wechatAuth: Object.assign({}, device.wechatAuth) });
+      }),
+      reports: copyRows(baseData.reports),
+      rawFiles: copyRows(baseData.rawFiles),
+      members: copyRows(baseData.members),
+      operationLogs: copyRows(baseData.operationLogs),
+      uploadTrend14d: baseData.uploadTrend14d.map(function (day) {
+        return Object.assign({}, day, { byDept: Object.assign({}, day.byDept) });
+      }),
+      deviceStatusFilter: "all",
+      deviceSearch: "",
+      selectedDeviceId: "NS-0108",
+      pendingUnbindDeviceId: "",
+      reportStatusFilter: "all",
+      reportSearch: "",
+      reportPage: 1,
+      selectedReportId: "RPT-20261122-0108",
+      rawStatusFilter: "archived",
+      rawSearch: "",
+      rawPage: 1,
+      selectedRawId: "RAW-20261122-8F1A",
+      memberSubTab: "roles",
+      logSearch: ""
+    };
+  }
 
-    departments: baseData.departments.map(function (d) {
-      return Object.assign({}, d);
-    }),
-    devices: baseData.devices.map(function (d) {
-      var copy = Object.assign({}, d);
-      copy.wechatAuth = Object.assign({}, d.wechatAuth);
-      return copy;
-    }),
-    reports: baseData.reports.map(function (r) {
-      return Object.assign({}, r);
-    }),
-    rawFiles: baseData.rawFiles.map(function (f) {
-      return Object.assign({}, f);
-    }),
-    members: baseData.members.map(function (m) {
-      return Object.assign({}, m);
-    }),
-    operationLogs: baseData.operationLogs.map(function (l) {
-      return Object.assign({}, l);
-    }),
-    uploadTrend14d: baseData.uploadTrend14d.map(function (t) {
-      return {
-        date: t.date,
-        fullDate: t.fullDate,
-        byDept: Object.assign({}, t.byDept)
-      };
-    }),
-
-    deviceStatusFilter: "all",
-    deviceSearch: "",
-    selectedDeviceId: "NS-0108",
-    pendingUnbindDeviceId: "",
-
-    reportStatusFilter: "all",
-    reportSearch: "",
-    reportPage: 1,
-    selectedReportId: "RPT-20261122-0108",
-
-    rawStatusFilter: "archived",
-    rawSearch: "",
-    rawPage: 1,
-    selectedRawId: "RAW-20261122-8F1A",
-
-    memberSubTab: "roles",
-    logSearch: ""
-  };
+  var state = initialState();
 
   function byId(id) {
     return document.getElementById(id);
@@ -94,18 +81,29 @@
     return yyyy + "-" + mm + "-" + dd + " " + hh + ":" + mi;
   }
 
-  function showToast(msg) {
+  var toastTimer = null;
+
+  /* 右下角浮层提示：成功类 4 秒自动消失，出错类（isError）常驻直到手动关闭 */
+  function showToast(msg, isError) {
     var banner = byId("toast-banner");
     var textEl = byId("toast-message");
     if (!banner || !textEl) return;
     textEl.textContent = msg;
+    banner.classList.toggle("is-error", Boolean(isError));
+    banner.setAttribute("role", isError ? "alert" : "status");
     banner.classList.add("is-visible");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = isError ? null : setTimeout(hideToast, 4000);
   }
 
   function hideToast() {
     var banner = byId("toast-banner");
     if (banner) {
       banner.classList.remove("is-visible");
+    }
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
     }
   }
 
@@ -651,12 +649,17 @@
           "</div>" +
         "</div>";
     } else {
-      bindActionHtml =
-        '<div style="margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px;">' +
-          '<span class="cell-muted">如需调拨科室或封存停收，可解除当前科室绑定</span>' +
-          '<button type="button" class="btn btn-sm" id="btn-trigger-unbind" data-dev-id="' + escapeHtml(dev.id) + '">解除绑定</button>' +
-        "</div>";
+      bindActionHtml = "";
     }
+    var dangerZoneHtml = dev.unbound
+      ? ""
+      : '<div class="detail-block danger-zone">' +
+          '<h4 class="detail-section-title">解除科室绑定</h4>' +
+          '<div class="danger-zone-row">' +
+            '<span class="cell-muted">如需调拨科室或封存停收，可解除当前科室绑定。历史报告与原始波形会保留。</span>' +
+            '<button type="button" class="btn btn-sm btn-danger-outline" id="btn-trigger-unbind" data-dev-id="' + escapeHtml(dev.id) + '">解除绑定…</button>' +
+          "</div>" +
+        "</div>";
 
     var auth = dev.wechatAuth || {
       subjectName: "",
@@ -745,7 +748,8 @@
             '<button type="submit" class="btn btn-primary">保存绑定修改</button>' +
           "</div>" +
         "</form>" +
-      "</div>";
+      "</div>" +
+      dangerZoneHtml;
   }
 
   /* 构建单项指标与正常参考范围对照条 HTML */
@@ -1356,12 +1360,28 @@
     renderMembersAndLogs();
   }
 
-  /* 弹窗开关辅助 */
+  /* 弹窗开关辅助：打开时把焦点移入弹窗，关闭时还给触发按钮 */
+  var modalReturnFocus = null;
+  var FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+  function focusableIn(el) {
+    return Array.prototype.filter.call(el.querySelectorAll(FOCUSABLE), function (node) {
+      return node.offsetParent !== null;
+    });
+  }
+
   function openModal(modalId) {
     var el = byId(modalId);
     if (!el) return;
+    modalReturnFocus = document.activeElement;
     el.classList.add("is-open");
     el.setAttribute("aria-hidden", "false");
+    var form = el.querySelector("form");
+    if (form) form.setAttribute("data-dirty", "false");
+    var target = el.querySelector("[data-autofocus]") ||
+      el.querySelector(".modal-body input:not([disabled]), .modal-body select:not([disabled]), .modal-body textarea:not([disabled])") ||
+      focusableIn(el).filter(function (n) { return !n.classList.contains("modal-close"); })[0];
+    if (target) target.focus();
   }
 
   function closeModal(modalId) {
@@ -1369,6 +1389,21 @@
     if (!el) return;
     el.classList.remove("is-open");
     el.setAttribute("aria-hidden", "true");
+    if (modalReturnFocus && typeof modalReturnFocus.focus === "function" && document.body.contains(modalReturnFocus)) {
+      modalReturnFocus.focus();
+    }
+    modalReturnFocus = null;
+  }
+
+  function openModalEl() {
+    return document.querySelector(".modal-backdrop.is-open");
+  }
+
+  /* 表单已填写内容时，点遮罩或按 Esc 不直接丢弃 */
+  function canDismissModal(el) {
+    var form = el.querySelector("form");
+    if (!form || form.getAttribute("data-dirty") !== "true") return true;
+    return window.confirm("表单中已填写的内容尚未提交，确定要关闭吗？");
   }
 
   function populateDeptSelects() {
@@ -1448,16 +1483,16 @@
     if (Array.isArray(incomingReports) && incomingReports.length > 0) {
       incomingReports.forEach(function (item) {
         if (!item || typeof item !== "object") return;
-        var repId = item.reportId || item.report_id || item.id;
-        if (!repId) return;
+        var repId = item.reportId ?? item.report_id ?? item.id;
+        if (repId == null || repId === "") return;
         var exists = state.reports.some(function (r) { return r.reportId === String(repId); });
         if (exists) return;
 
         var deptName = item.deptName || item.dept_name || "华南理工康复实验室";
         var matchedDept = state.departments.filter(function (d) { return d.name === deptName; })[0] || state.departments[0];
         var checksum = String(item.checksum || item.sha256 || "8f1a3c90b72d44e19a05c1187f62d3049c82e412d607b1935a84c20e719bc409");
-        var repMB = Number(item.reportSizeMB || item.report_size_mb || 0.4);
-        var rawMB = Number(item.rawSizeMB || item.raw_size_mb || 11.2);
+        var repMB = Number(item.reportSizeMB ?? item.report_size_mb ?? 0.4);
+        var rawMB = Number(item.rawSizeMB ?? item.raw_size_mb ?? 11.2);
         var rawId = String(item.rawId || item.raw_id || ("RAW-" + String(repId).slice(-8)));
 
         var normalized = {
@@ -1465,24 +1500,24 @@
           rawId: rawId,
           subjectName: String(item.subjectName || item.subject_name || "新增受试者"),
           gender: String(item.gender || "男"),
-          age: Number(item.age || 65),
+          age: Number(item.age ?? 65),
           collectedAt: String(item.collectedAt || item.collected_at || nowTimestamp()),
           deptId: item.deptId || item.dept_id || matchedDept.id,
           deptName: matchedDept.name,
           deviceId: String(item.deviceId || item.device_id || "NS-0108"),
           operator: String(item.operator || "林志远"),
-          swallowCount: Number(item.swallowCount || item.swallow_count || 5),
-          avgDurationSec: Number(item.avgDurationSec || item.avg_duration_s || 0.90),
-          maxDurationSec: Number(item.maxDurationSec || item.max_duration_s || 1.08),
-          muscleResponseSec: Number(item.muscleResponseSec || item.muscle_response_s || 0.38),
-          residueSound: Number(item.residueSound || item.residue_sound || 0.45),
+          swallowCount: Number(item.swallowCount ?? item.swallow_count ?? 5),
+          avgDurationSec: Number(item.avgDurationSec ?? item.avg_duration_s ?? 0.90),
+          maxDurationSec: Number(item.maxDurationSec ?? item.max_duration_s ?? 1.08),
+          muscleResponseSec: Number(item.muscleResponseSec ?? item.muscle_response_s ?? 0.38),
+          residueSound: Number(item.residueSound ?? item.residue_sound ?? 0.45),
           status: item.status === "attention" ? "attention" : "normal",
           reportSizeMB: repMB,
           rawSizeMB: rawMB,
           totalSizeMB: Number((repMB + rawMB).toFixed(1)),
           checksum: checksum,
           checksumTail: checksum.slice(-4),
-          hasPowerCutMark: Boolean(item.hasPowerCutMark || item.has_power_cut_mark),
+          hasPowerCutMark: Boolean(item.hasPowerCutMark ?? item.has_power_cut_mark),
           summaryNote: String(item.summaryNote || item.summary_note || "由后端接口同步的上位机评估记录。")
         };
 
@@ -1537,53 +1572,147 @@
     return mergedAny || Boolean(root.status === "ok" || root.departments || root.summary);
   }
 
-  function trySyncBackendApi() {
+  /* 身份：汇总接口仅管理员可读，登录后才同步后端入库记录 */
+  var AUTH_KEY = "swallowcare.cloudWeb.auth";
+  var ROLE_LABELS = { admin: "平台管理员", doctor: "医生", slp: "言语治疗师", nurse: "护士" };
+  var identityGeneration = 0;
+  var identityRequest = null;
+
+  function readAuth() {
+    try {
+      return JSON.parse(window.sessionStorage.getItem(AUTH_KEY) || "null");
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function writeAuth(auth) {
+    try {
+      if (auth) window.sessionStorage.setItem(AUTH_KEY, JSON.stringify(auth));
+      else window.sessionStorage.removeItem(AUTH_KEY);
+    } catch (err) {
+      /* 隐私模式下 sessionStorage 不可用时仅保留内存态 */
+    }
+    state.auth = auth;
+    renderIdentity();
+  }
+
+  function renderIdentity() {
+    var textEl = byId("identity-text");
+    var actionBtn = byId("btn-identity-action");
+    if (!textEl || !actionBtn) return;
+    var auth = state.auth;
+    if (auth && auth.user) {
+      var org = auth.user.hospital_name ? " · " + auth.user.hospital_name : "";
+      textEl.textContent = auth.user.display_name + "（" + (ROLE_LABELS[auth.user.role] || auth.user.role) + "）" + org;
+      actionBtn.textContent = "退出";
+    } else {
+      textEl.textContent = "未登录 · 仅显示本地基准账本";
+      actionBtn.textContent = "登录";
+    }
+  }
+
+  function resetIdentity(syncMessage) {
+    identityGeneration += 1;
+    if (identityRequest) identityRequest.abort();
+    identityRequest = null;
+    state = initialState();
+    writeAuth(null);
+    hideToast();
+    byId("toast-message").textContent = "";
+    modalReturnFocus = null;
+    document.querySelectorAll(".modal-backdrop.is-open").forEach(function (modal) {
+      closeModal(modal.id);
+    });
+    document.querySelectorAll(".modal-backdrop form").forEach(function (form) {
+      form.reset();
+      form.removeAttribute("data-dirty");
+    });
+    byId("report-preview-body").replaceChildren();
+    byId("unbind-confirm-desc").textContent = "";
+    ["device", "report", "raw", "log"].forEach(function (view) {
+      byId(view + "-search-input").value = "";
+    });
+    byId("sync-status-text").textContent = syncMessage;
+    populateDeptSelects();
+    renderAll();
+    byId("btn-identity-action").focus();
+  }
+
+  function startIdentityRequest() {
+    if (identityRequest) identityRequest.abort();
+    identityRequest = new AbortController();
+    return identityRequest;
+  }
+
+  async function loginAsAdmin() {
+    if (typeof window.fetch !== "function") return;
+    var generation = ++identityGeneration;
+    var controller = startIdentityRequest();
+    try {
+      var response = await window.fetch("/api/v1/auth/wx-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ demo_role: "admin", accept_consent: true }),
+        signal: controller.signal
+      });
+      var body = await response.json();
+      if (generation !== identityGeneration || controller.signal.aborted) return;
+      if (!response.ok) {
+        showToast("登录失败：" + (typeof body.detail === "string" ? body.detail : "请稍后重试"), true);
+        return;
+      }
+      writeAuth({ token: body.access_token, user: body.user });
+      showToast("已以 " + body.user.display_name + " 身份登录，正在同步后端入库记录。");
+      trySyncBackendApi();
+    } catch (error) {
+      if (generation === identityGeneration && !controller.signal.aborted) {
+        showToast("无法连接后端服务，当前仅显示本地基准账本。", true);
+      }
+    } finally {
+      if (identityRequest === controller) identityRequest = null;
+    }
+  }
+
+  async function trySyncBackendApi() {
     var statusText = byId("sync-status-text");
     if (typeof window.fetch !== "function") {
       return;
     }
-    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    var timer = null;
-    if (controller) {
-      timer = setTimeout(function () {
-        controller.abort();
-      }, 3000);
+    if (!state.auth || !state.auth.token) {
+      if (statusText) statusText.textContent = "未登录：显示本地基准账本（登录后同步后端）";
+      return;
     }
-
-    var fetchOpts = {
-      method: "GET",
-      headers: { Accept: "application/json" }
-    };
-    if (controller) {
-      fetchOpts.signal = controller.signal;
-    }
-
-    window
-      .fetch("/api/v1/cloud-hub/summary", fetchOpts)
-      .then(function (res) {
-        if (timer) clearTimeout(timer);
-        if (!res || !res.ok) {
-          return null;
-        }
-        return res.json();
-      })
-      .then(function (json) {
-        if (!json) return;
-        var ok = mergeBackendSummary(json);
-        if (ok) {
-          state.backendSynced = true;
-          if (statusText) {
-            statusText.textContent = "已连接后端接口并同步入库记录（只存不管算）";
-          }
-          renderAll();
-        }
-      })
-      .catch(function () {
-        if (timer) clearTimeout(timer);
-        if (statusText) {
-          statusText.textContent = "本地基准账本已就绪（只存不管算）";
-        }
+    var generation = identityGeneration;
+    var controller = startIdentityRequest();
+    var timer = setTimeout(function () { controller.abort(); }, 3000);
+    try {
+      var response = await window.fetch("/api/v1/cloud-hub/summary", {
+        headers: { Accept: "application/json", Authorization: "Bearer " + state.auth.token },
+        cache: "no-store",
+        signal: controller.signal
       });
+      if (generation !== identityGeneration || identityRequest !== controller) return;
+      if (response.status === 401 || response.status === 403) {
+        resetIdentity("登录已失效：显示本地基准账本");
+        return;
+      }
+      if (!response.ok) return;
+      var payload = await response.json();
+      if (generation !== identityGeneration || controller.signal.aborted) return;
+      if (mergeBackendSummary(payload)) {
+        state.backendSynced = true;
+        statusText.textContent = "已连接后端接口并同步入库记录（只存不管算）";
+        renderAll();
+      }
+    } catch (error) {
+      if (generation === identityGeneration && identityRequest === controller) {
+        statusText.textContent = "本地基准账本已就绪（只存不管算）";
+      }
+    } finally {
+      clearTimeout(timer);
+      if (identityRequest === controller) identityRequest = null;
+    }
   }
 
   /* 绑定全局交互事件 */
@@ -1631,6 +1760,15 @@
     /* 顶部轻提示关闭 */
     byId("btn-close-toast").addEventListener("click", hideToast);
 
+    byId("btn-identity-action").addEventListener("click", function () {
+      if (state.auth) {
+        resetIdentity("未登录：显示本地基准账本（登录后同步后端）");
+        showToast("已退出登录，当前仅显示本地基准账本。");
+      } else {
+        loginAsAdmin();
+      }
+    });
+
     /* 打开使用引导说明（CW-00） */
     byId("btn-open-guide").addEventListener("click", function () {
       openModal("modal-guide");
@@ -1645,8 +1783,7 @@
       }
 
       if (e.target.classList && e.target.classList.contains("modal-backdrop")) {
-        e.target.classList.remove("is-open");
-        e.target.setAttribute("aria-hidden", "true");
+        if (canDismissModal(e.target)) closeModal(e.target.id);
         return;
       }
 
@@ -1835,12 +1972,34 @@
 
     /* 键盘 Esc 关闭弹窗 */
     document.addEventListener("keydown", function (e) {
+      var open = openModalEl();
+      if (!open) return;
       if (e.key === "Escape") {
-        document.querySelectorAll(".modal-backdrop.is-open").forEach(function (m) {
-          m.classList.remove("is-open");
-          m.setAttribute("aria-hidden", "true");
-        });
+        if (canDismissModal(open)) closeModal(open.id);
+        return;
       }
+      /* Tab 焦点只在弹窗内循环，不跑到背景页面 */
+      if (e.key === "Tab") {
+        var items = focusableIn(open);
+        if (!items.length) return;
+        var first = items[0];
+        var last = items[items.length - 1];
+        if (!open.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        } else if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    });
+
+    document.addEventListener("input", function (e) {
+      var form = e.target.closest && e.target.closest(".modal-backdrop form");
+      if (form) form.setAttribute("data-dirty", "true");
     });
 
     /* 搜索框实时联动 */
@@ -1961,7 +2120,7 @@
       if (!newId) return;
       var dup = state.devices.some(function (d) { return d.id === newId; });
       if (dup) {
-        showToast("设备编号 " + newId + " 已存在，请核对后再登记。");
+        showToast("设备编号 " + newId + " 已存在，请核对后再登记。", true);
         return;
       }
       var dept = getDeptById(deptId) || state.departments[0];
@@ -2153,6 +2312,8 @@
   }
 
   function init() {
+    state.auth = readAuth();
+    renderIdentity();
     populateDeptSelects();
     bindEvents();
     renderAll();

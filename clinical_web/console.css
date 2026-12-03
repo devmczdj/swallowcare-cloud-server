@@ -34,6 +34,9 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 .brand strong { font-size: 19px; }
 .brand small, #identity { color: var(--muted); }
 #identity { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+.identity-area { display: inline-flex; align-items: center; gap: 8px; }
+.identity-area button { padding: 4px 10px; font-size: 12px; }
+.disclaimer .status-line > span { color: var(--ink); }
 .brand-mark { display: inline-flex; align-items: center; justify-content: center; padding: 7px; border-radius: 9px; background: var(--teal); color: white; }
 .brand-mark .icon { width: 20px; height: 20px; vertical-align: baseline; }
 .disclaimer { padding-block: 8px; background: var(--tint); }
@@ -45,7 +48,9 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 #watermark, .demo-mark { display: inline-flex; align-items: center; gap: 5px; color: var(--warn); background: var(--warn-bg); border-radius: 4px; padding: 3px 8px; font-weight: 700; }
 .role-bar { min-height: 54px; flex-wrap: wrap; padding-block: 8px; }
 .role-label, .consent { color: var(--muted); font-size: 13px; }
-.consent { margin-inline-start: auto; }
+.consent { color: var(--ink); font-weight: 600; }
+.role-hint { color: var(--muted); font-size: 12px; }
+.demo-chip { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); border: 1px dashed var(--rule); border-radius: 4px; padding: 0 5px; font-size: 11px; font-weight: 500; vertical-align: middle; }
 button { cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--paper); color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; padding: 7px 12px; font: inherit; }
 button:hover, button[aria-pressed="true"] { border-color: var(--teal); background: var(--tint); color: var(--teal); }
 button:not(:disabled):active { transform: translateY(1px); }
@@ -64,7 +69,6 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--teal); outl
   .frame { width: calc(100% - 28px); }
   .topbar { padding-block: 10px; }
   .role-buttons, nav { flex-wrap: wrap; gap: 6px; }
-  .consent { margin-inline-start: 0; }
 }
 
 .doctor-layout { display: grid; grid-template-columns: minmax(225px, 278px) minmax(0, 1fr); gap: 20px; align-items: start; padding-bottom: 36px; }
@@ -91,6 +95,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--teal); outl
 .report-sheet p { margin: 4px 0 8px; }
 .report-heading { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 18px; }
 .report-heading .primary { font-size: 13px; }
+.report-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.report-heading-actions button { font-size: 13px; }
+.reply-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.sign-blocker { margin: 6px 0 0; color: var(--warn); }
 .conclusion { border: 1px solid #cde4df; border-radius: 8px; background: var(--tint); padding: 15px 18px; }
 .conclusion h2 { display: flex; align-items: flex-start; gap: 10px; font-size: clamp(17px, 2vw, 22px); }
 .conclusion h2 .icon { margin-top: 4px; color: var(--teal); }
@@ -184,7 +192,7 @@ table small { display: block; color: var(--muted); }
 .kpi-label { display: inline-flex; align-items: center; gap: 6px; }
 .nurse-kpis .kpi-label .icon { color: var(--muted); }
 .nurse-kpis > div > strong { font-size: 26px; line-height: 1.1; color: var(--teal); }
-.nurse-kpis > .demo-mark { grid-column: 1 / -1; justify-self: end; align-self: center; padding-block: 6px; border-top: 1px solid var(--rule); border-radius: 0 0 8px 8px; font-size: 11px; }
+.nurse-kpis > .demo-chip { grid-column: 1 / -1; justify-self: end; margin: 0 10px 8px; }
 .nurse-kpis > div > .red, .attention-text { color: var(--red); }
 .nurse-kpis > div > .yellow { color: var(--warn); }
 .nurse-page .demo-mark { display: inline-flex; font-size: 11px; }

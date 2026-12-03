@@ -80,12 +80,16 @@
             <span id="sync-status-text">本地基准账本已就绪（只存不管算）</span>
           </div>
           <button type="button" class="btn btn-soft" id="btn-open-guide">使用引导说明</button>
+          <div class="identity-chip" id="identity-chip">
+            <span class="identity-text" id="identity-text">未登录 · 仅显示本地基准账本</span>
+            <button type="button" class="btn btn-sm" id="btn-identity-action">登录</button>
+          </div>
         </div>
       </header>
 
       <div class="toast-banner" id="toast-banner" role="status" aria-live="polite">
         <span id="toast-message"></span>
-        <button type="button" class="btn btn-sm" id="btn-close-toast">知道了</button>
+        <button type="button" class="toast-close" id="btn-close-toast" aria-label="关闭提示">×</button>
       </div>
 
       <!-- 栏目 1：数据总览 -->
@@ -352,7 +356,7 @@
     <div class="modal-dialog modal-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title">
       <div class="modal-header">
         <h3 class="modal-title" id="guide-modal-title">使用引导说明（咽安护四层协同与操作指引）</h3>
-        <button type="button" class="btn btn-sm" data-close-modal="modal-guide">关闭说明</button>
+        <button type="button" class="modal-close" data-close-modal="modal-guide" aria-label="关闭">×</button>
       </div>
       <div class="modal-body">
         <p class="detail-section-title">一、系统四层数据流向与职责边界（本中心坚持只存不管算）</p>
@@ -411,7 +415,7 @@
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="add-device-title">
       <div class="modal-header">
         <h3 class="modal-title" id="add-device-title">绑定新采集设备</h3>
-        <button type="button" class="btn btn-sm" data-close-modal="modal-add-device">取消</button>
+        <button type="button" class="modal-close" data-close-modal="modal-add-device" aria-label="关闭">×</button>
       </div>
       <form id="form-add-device">
         <div class="modal-body form-stack">
@@ -462,7 +466,7 @@
           <span class="dot-cinnabar"></span>
           <span>确认解除设备绑定</span>
         </h3>
-        <button type="button" class="btn btn-sm" data-close-modal="modal-unbind-confirm">取消</button>
+        <button type="button" class="modal-close" data-close-modal="modal-unbind-confirm" aria-label="关闭">×</button>
       </div>
       <div class="modal-body form-stack">
         <div id="unbind-confirm-desc" class="kv-val"></div>
@@ -471,8 +475,8 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn" data-close-modal="modal-unbind-confirm">保留当前绑定</button>
-        <button type="button" class="btn btn-primary" id="btn-confirm-unbind">确认解除绑定</button>
+        <button type="button" class="btn" data-close-modal="modal-unbind-confirm" data-autofocus>保留当前绑定</button>
+        <button type="button" class="btn btn-danger" id="btn-confirm-unbind">确认解除绑定</button>
       </div>
     </div>
   </div>
@@ -482,7 +486,7 @@
     <div class="modal-dialog modal-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title">
       <div class="modal-header">
         <h3 class="modal-title" id="preview-modal-title">吞咽功能评估报告预览</h3>
-        <button type="button" class="btn btn-sm" data-close-modal="modal-report-preview">关闭预览</button>
+        <button type="button" class="modal-close" data-close-modal="modal-report-preview" aria-label="关闭">×</button>
       </div>
       <div class="modal-body" id="report-preview-body"></div>
       <div class="modal-footer">
@@ -497,7 +501,7 @@
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="add-member-title">
       <div class="modal-header">
         <h3 class="modal-title" id="add-member-title">添加协作科室成员</h3>
-        <button type="button" class="btn btn-sm" data-close-modal="modal-add-member">取消</button>
+        <button type="button" class="modal-close" data-close-modal="modal-add-member" aria-label="关闭">×</button>
       </div>
       <form id="form-add-member">
         <div class="modal-body form-stack">

@@ -8,8 +8,23 @@ const statusClass = value => Object.hasOwn(statusNames, value) ? value : "normal
 export const escape = value => String(value ?? "—").replace(/[&<>"']/g, char => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[char]);
-export const isDemo = record => Boolean(record?.is_simulated || record?.watermark_label);
-export const watermark = visible => visible ? `<span class="demo-mark">${icon("flask-conical", "icon-sm")}${demoText}</span>` : "";
+export const isDemo = record => Boolean(record?.is_simulated || record?.data_origin === "simulated"
+  || (typeof record?.watermark_label === "string" && /演示|模拟/.test(record.watermark_label)));
+export const latestProvenance = patient => ({
+  is_simulated: patient.latest_is_simulated,
+  data_origin: patient.latest_data_origin,
+  watermark_label: patient.latest_watermark_label,
+});
+/* 顶部已有全局「演示／模拟数据」声明；逐条记录只保留一个小标签，避免整屏重复刷屏 */
+export const watermark = visible => visible ? `<span class="demo-chip" title="${demoText}">${icon("flask-conical", "icon-sm")}演示</span>` : "";
+/* 打印或导出的报告脱离页面顶栏，需保留完整声明 */
+export const watermarkFull = visible => visible ? `<span class="demo-mark">${icon("flask-conical", "icon-sm")}${demoText}</span>` : "";
+const isOpenDataset = record => record?.data_origin === "open_dataset"
+  || (typeof record?.watermark_label === "string" && record.watermark_label.includes("开源数据集"));
+export function recordWatermark(record, full = false) {
+  if (isDemo(record)) return full ? watermarkFull(true) : watermark(true);
+  return isOpenDataset(record) ? '<span class="demo-chip">开源数据集 · 仅作开发验证</span>' : "";
+}
 export const fmt = (value, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) : "—";
 
 function dateLabel(value) {
@@ -54,7 +69,7 @@ function patientButton(patient) {
     <span class="patient-line"><strong>${escape(patient.masked_name)}</strong><span class="risk ${risk}">${icon(riskIcon)}${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></span>
     <span class="subtle">${escape(patient.patient_code)} · ${escape(patient.diagnosis)}</span>
     ${patient.latest_session_id ? syncBadge(latest) : `<span class="sync-chip">${icon("cloud-off", "icon-sm")}暂无会话</span>`}
-    ${watermark(patient.latest_is_simulated || patient.latest_watermark_label)}
+    ${recordWatermark(latestProvenance(patient))}
   </button>`;
 }
 
@@ -78,9 +93,14 @@ export function biomarkerRows(assessment, report) {
   }).join("");
 }
 
-function trendSummary(rows, simulated, unavailable) {
-  // Do not aggregate demonstration entries with ordinary clinical entries.
-  const usable = rows.filter(row => isDemo(row) === simulated && Number.isFinite(row.smooth_rate_pct));
+function trendSource(record) {
+  if (isDemo(record)) return "simulated";
+  return isOpenDataset(record) ? "open_dataset" : "clinical";
+}
+
+function trendSummary(rows, provenance, unavailable) {
+  const source = trendSource(provenance);
+  const usable = rows.filter(row => trendSource(row) === source && Number.isFinite(row.smooth_rate_pct));
   const scores = usable.map(row => row.smooth_rate_pct);
   if (!scores.length) return `<p class="subtle">${unavailable ? "趋势暂不可用。" : "暂无同类来源的近期趋势。"} </p>`;
   const change = scores.at(-1) - scores[0];
@@ -93,18 +113,19 @@ function trendSummary(rows, simulated, unavailable) {
     <dl class="stats">${items.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
-function reportHTML({ assessment: a, patient, report, trends, user, demo, unavailable }) {
+function reportHTML({ assessment: a, patient, report, trends, user, provenance, unavailable }) {
   const q = a.quality_gate;
   const warnings = [
     q.electrode_detached && `电极阻抗 ${fmt(q.max_impedance_kohm, 1)} kΩ（≥50 kΩ）`,
     q.is_offline_capture && "离线采集", q.unsynced && "同步未完成",
     q.abnormal_shutdown && "异常断电", q.missing_marker && "存在缺失 Marker 提示",
   ].filter(Boolean);
-  const title = a.suspected_count
-    ? `疑似吞咽异常 ${fmt(a.suspected_count)} 次，建议结合 VFSS/FEES 复核`
-    : a.silent_aspiration_flag
-      ? "存在疑似误吸信号，建议结合 VFSS/FEES 复核"
-      : "本会话暂无疑似事件标记，建议结合 VFSS/FEES 复核";
+  const clearedAll = a.raw_suspected_count > 0 && a.suspected_count === 0;
+  const flagged = a.suspected_count > 0 || (a.silent_aspiration_flag && !clearedAll);
+  let finding = "本会话暂无疑似事件标记";
+  if (a.suspected_count > 0) finding = `疑似吞咽异常 ${fmt(a.suspected_count)} 次`;
+  else if (clearedAll) finding = "人工复核后暂无疑似事件标记";
+  else if (flagged) finding = "上位机标记疑似误吸信号";
   const meta = a.exploratory_score_meta;
   const archive = a.pdf_archive;
   const final = loadFinal(user, a);
@@ -115,11 +136,14 @@ function reportHTML({ assessment: a, patient, report, trends, user, demo, unavai
       <div class="patient-identity"><strong>${escape(a.masked_name)}</strong><span>${escape(a.patient_code)}</span>
         <span class="risk ${risk}">${icon(risk === "normal" ? "clipboard-check" : "flag")}${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></div>
       <div class="session-meta"><span>${escape(a.session_code)}</span><span>采集时间 ${escape(dateLabel(report?.sync_and_provenance?.started_at))}</span>${syncBadge(a)}</div>
-      ${watermark(demo)}</div>
-      <button type="button" class="primary screen-only" data-action="professional">${icon("audio-waveform", "icon-sm")}进入专业详情页（四通道波形与事件复核）</button>
+      ${recordWatermark(provenance, true)}</div>
+      <div class="report-heading-actions screen-only">
+        <button type="button" class="primary" data-action="professional">${icon("audio-waveform", "icon-sm")}进入专业详情页（四通道波形与事件复核）</button>
+        <button type="button" data-action="preview">${icon("file-text", "icon-sm")}预览／打印报告</button>
+      </div>
     </header>
     <section class="conclusion">
-      <h2>${icon(a.suspected_count || a.silent_aspiration_flag ? "flag" : "clipboard-check", a.suspected_count || a.silent_aspiration_flag ? "attention-icon" : "")}${title}</h2>
+      <h2>${icon(flagged ? "flag" : "clipboard-check", flagged ? "attention-icon" : "")}${finding}，建议结合 VFSS/FEES 复核</h2>
       <dl class="stats"><div><dt>有效次数</dt><dd>${fmt(a.valid_count)}</dd></div>
       <div><dt>疑似次数</dt><dd>${fmt(a.suspected_count)}</dd></div>
       <div><dt>总吞咽次数</dt><dd>${fmt(a.total_swallows)}</dd></div></dl>
@@ -141,7 +165,7 @@ function reportHTML({ assessment: a, patient, report, trends, user, demo, unavai
     <div class="table-scroll"><table><thead><tr><th scope="col">指标</th><th scope="col">记录值</th><th scope="col">项目门槛</th><th scope="col">规则标记</th></tr></thead>
     <tbody>${biomarkerRows(a, report)}</tbody></table></div></section>
     <section class="report-section"><h2 class="icon-heading">${icon("heart-pulse")}近期顺畅率摘要</h2>
-    ${trendSummary(trends, demo, unavailable.trends)}</section>
+    ${trendSummary(trends, provenance, unavailable.trends)}</section>
     <section class="report-section archive"><h2 class="icon-heading">${icon("file-text")}报告归档与签名</h2>
       <p><strong>${archive.status === "archived" ? "已归档" : "待上位机归档"}</strong> <span class="file-name">${escape(archive.filename)}</span></p>
       <p class="subtle">正式 PDF 归档由 V1.0 PC 上位机生成并上传，网页控制台展示归档结果并提供打印版式预览。</p>
@@ -149,8 +173,7 @@ function reportHTML({ assessment: a, patient, report, trends, user, demo, unavai
       <div><dt>复核时间（打印预览）</dt><dd data-review-date>待预览</dd></div><div><dt>手写签名</dt><dd class="signature-line"></dd></div></dl>
       ${final ? `<details class="screen-only"><summary>查看本标签页复核定稿</summary>
         <p>${escape(final.signedBy)} · ${escape(dateLabel(final.signedAt))}</p>
-        ${watermark(final.simulated)}<p class="signed-opinion">${escape(final.opinion || "未填写复核意见")}</p></details>` : ""}
-      <button type="button" class="screen-only" data-action="preview">${icon("file-text", "icon-sm")}预览／打印一页报告</button>
+        ${recordWatermark(provenance)}<p class="signed-opinion">${escape(final.opinion || "未填写复核意见")}</p></details>` : ""}
     </section>`;
 }
 
@@ -166,7 +189,7 @@ export async function renderDoctor({ view, api, active, user, showStatus, profes
     const { patients } = await api("hospital/triage");
     if (!active()) return;
     patients.sort((a, b) => (riskOrder[a.current_grade] ?? 9) - (riskOrder[b.current_grade] ?? 9));
-    const hasDemo = patients.some(p => p.latest_is_simulated || p.latest_watermark_label);
+    const hasDemo = patients.some(patient => isDemo(latestProvenance(patient)));
     showStatus(hasDemo);
     patientList.innerHTML = patients.map(patientButton).join("");
     if (!patients.length) {
@@ -197,11 +220,11 @@ export async function renderDoctor({ view, api, active, user, showStatus, profes
           api(`portal/trends?clinical_console=true&patient_id=${patient.patient_id}&days=14`),
         ]);
         if (!active() || request !== selection) return;
-        const demo = loadFinal(user, assessment)?.simulated || isDemo(assessment) || isDemo(session.value?.sync_and_provenance)
-          || Boolean(patient.latest_is_simulated || patient.latest_watermark_label);
-        showStatus(hasDemo || demo, `上位机至云端：${syncLabel(assessment)}`);
+        const reportProvenance = session.value?.sync_and_provenance;
+        const provenance = isDemo(reportProvenance) ? reportProvenance : assessment;
+        showStatus(hasDemo || isDemo(provenance), `上位机至云端：${syncLabel(assessment)}`);
         report.innerHTML = reportHTML({
-          assessment, patient, report: session.value, trends: trend.value?.series ?? [], user, demo,
+          assessment, patient, report: session.value, trends: trend.value?.series ?? [], user, provenance,
           unavailable: { report: session.status === "rejected", trends: trend.status === "rejected" },
         });
         report.querySelector('[data-action="professional"]').onclick = professional;

@@ -136,6 +136,9 @@ function renderIdentity() {
   const nav = byId("navigation");
   nav.replaceChildren();
   nav.hidden = true;
+  /* 登录后收起角色栏，切换角色与退出放进右上角身份区 */
+  byId("role-bar").hidden = Boolean(user);
+  byId("switch-role").hidden = byId("logout").hidden = !user;
   showStatus(Boolean(user));
   if (!user) return empty("临床工作台登录", "同意使用演示数据后，选择角色进入工作台。", "user-round");
   if (!clinicianRoles.has(user.role)) {
@@ -177,4 +180,26 @@ async function login(role) {
 for (const [role, [iconName, label]] of Object.entries(roleNames)) {
   byId("roles").append(button(`${icon(iconName, "icon-sm")} ${label}`, () => login(role)));
 }
+
+/* 未勾选同意时角色按钮置灰并说明原因，避免先点角色再报错 */
+function syncConsent() {
+  const agreed = byId("consent").checked;
+  for (const item of byId("roles").children) item.disabled = !agreed;
+  byId("role-hint").hidden = agreed;
+  if (agreed && byId("notice").textContent === "请先勾选同意使用演示数据。") notice();
+}
+byId("consent").addEventListener("change", syncConsent);
+function logout() {
+  ++generation;
+  token = user = undefined;
+  remember({ patientId: null, sessionId: null, clipId: null });
+  notice();
+  renderIdentity();
+}
+byId("logout").addEventListener("click", logout);
+byId("switch-role").addEventListener("click", () => {
+  logout();
+  byId("roles").querySelector("button:not(:disabled)")?.focus();
+});
+syncConsent();
 renderIdentity();
