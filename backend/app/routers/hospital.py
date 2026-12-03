@@ -46,7 +46,13 @@ from ..schemas import (
     WaveformReviewRequest,
     WstSubmitRequest,
 )
-from ..security import mask_patient_name, mask_surname_badge, require_verified_clinician
+from ..security import (
+    accessible_patient_ids,
+    get_accessible_patient,
+    mask_patient_name,
+    mask_surname_badge,
+    require_verified_clinician,
+)
 from ..translation import (
     IDDSI_FOOD_MAP,
     IDDSI_LIQUID_MAP,
@@ -81,6 +87,8 @@ def _stored_report(sess: SwallowSession) -> dict:
 
 
 SUSPECTED_CATEGORIES = {"delay", "wet_cough", "wet_voice"}
+REVIEWED_SUSPECTED = {"confirmed_high_risk", "delay", "wet_voice"}
+REVIEWED_NON_SUSPECTED = {"artifact_dismissed", "artifact", "normal"}
 CLINICAL_DAY_OFFSET = timedelta(hours=8)
 
 
@@ -96,13 +104,27 @@ def _needs_sync_attention(sess: SwallowSession) -> bool:
     return sess.sync_status != "synced" or sess.is_offline_capture or sess.abnormal_shutdown
 
 
+def _review_badge(clips: list[WaveformClip]) -> str:
+    if not clips:
+        return "暂无波形切片"
+    if any(clip.review_status == "pending" for clip in clips):
+        return "AI 初筛待复核"
+    if all(clip.reviewed_by_slp and clip.reviewed_by_doctor for clip in clips):
+        return "MDT 已复核双签"
+    if any(clip.reviewed_by_slp or clip.reviewed_by_doctor for clip in clips):
+        return "单方已复核待双签"
+    return "AI 初筛待复核"
+
+
 def _daily_training(db: Session, day_sessions: list[SwallowSession]) -> list[dict]:
     groups = {}
     for sess in day_sessions:
         watermark = format_data_watermark(sess.is_simulated, sess.data_origin)
-        group = groups.setdefault(bool(watermark), {
+        is_simulated = sess.is_simulated or sess.data_origin == "simulated"
+        group = groups.setdefault((is_simulated, watermark), {
             "session_count": 0, "total_swallows": 0, "suspected_count": 0,
-            "watermark_label": watermark, "sync_attention_count": 0, "weighted_smooth": 0.0,
+            "is_simulated": is_simulated, "watermark_label": watermark,
+            "sync_attention_count": 0, "weighted_smooth": 0.0,
         })
         group["session_count"] += 1
         group["total_swallows"] += sess.total_swallows
@@ -201,6 +223,9 @@ def get_mdt_triage(
 ):
     """09 医治护 MDT 随访患者分诊台（红/黄/绿分级排序 + PII 脱敏开启标）。"""
     patients = db.query(Patient).all()
+    allowed = accessible_patient_ids(db, clinician, require_medical=True)
+    if allowed is not None:
+        patients = [p for p in patients if p.id in allowed]
     cards = [_patient_masked_card(db, p) for p in patients]
     cards.sort(key=lambda c: (GRADE_PRIORITY.get(c["current_grade"], 9), -c["pending_tickets"]))
 
@@ -229,13 +254,14 @@ def get_mdt_triage(
             card["daily_training"] = _daily_training(db, sessions_by_patient.get(card["patient_id"], []))
         day_fields = {"monitoring_date": local_now.date().isoformat(), "monitoring_timezone": "Asia/Shanghai"}
 
-    high_risk_pending = (
-        db.query(Alert)
-        .filter(Alert.severity == "high", Alert.status.in_(["PENDING", "CLAIMED"]))
-        .count()
-    )
-    online_devices = db.query(Device).filter(Device.online_status == "online").count()
-    total_pending = db.query(Alert).filter(Alert.status.in_(["PENDING", "CLAIMED"])).count()
+    open_alerts = db.query(Alert).filter(Alert.status.in_(["PENDING", "CLAIMED"]))
+    scoped_devices = db.query(Device).filter(Device.online_status == "online")
+    if allowed is not None:
+        open_alerts = open_alerts.filter(Alert.patient_id.in_(allowed))
+        scoped_devices = scoped_devices.filter(Device.patient_id.in_(allowed))
+    high_risk_pending = open_alerts.filter(Alert.severity == "high").count()
+    online_devices = scoped_devices.count()
+    total_pending = open_alerts.count()
 
     return {
         "clinician": {
@@ -263,9 +289,7 @@ def get_patient_assessment(
     db: Session = Depends(get_db),
 ):
     """10 客观吞咽评估单与处方入口（结论前置 + 四维生物标志物子弹图 + 5s 波形切片数）。"""
-    patient = db.query(Patient).filter(Patient.id == patient_id).first()
-    if patient is None:
-        raise HTTPException(status_code=404, detail="患者档案不存在")
+    patient = get_accessible_patient(db, clinician, patient_id, "患者档案不存在", require_medical=True)
 
     sessions = db.query(SwallowSession).filter(SwallowSession.patient_id == patient.id)
     if session_id is not None:
@@ -311,7 +335,10 @@ def get_patient_assessment(
         isinstance(archive, dict) and archive.get("status") == "archived"
         and archive.get("filename") == filename
     )
-    suspected_count = sess.abnormal_event_count or sum(c.ai_category in SUSPECTED_CATEGORIES for c in clips)
+    raw_suspected_count = sess.abnormal_event_count or sum(c.ai_category in SUSPECTED_CATEGORIES for c in clips)
+    removed = sum(c.ai_category in SUSPECTED_CATEGORIES and c.review_status in REVIEWED_NON_SUSPECTED for c in clips)
+    added = sum(c.ai_category not in SUSPECTED_CATEGORIES and c.review_status in REVIEWED_SUSPECTED for c in clips)
+    suspected_count = max(0, raw_suspected_count - removed + added)
     valid_count = max(0, sess.total_swallows - suspected_count)
 
     return {
@@ -332,11 +359,11 @@ def get_patient_assessment(
         "data_origin": sess.data_origin,
         "watermark_label": format_data_watermark(sess.is_simulated, sess.data_origin),
         "server_received_at": sess.server_received_at.isoformat() if sess.server_received_at else None,
-        "ai_review_badge": "AI 初筛待双签" if any(c.review_status == "pending" for c in clips) else "MDT 已复核双签",
+        "ai_review_badge": _review_badge(clips),
         "conclusion_headline": (
-            "检出疑似隐性误吸高危信号（咽期延迟 + 吞咽后高频湿音），建议立即精读 5s 波形并维持增稠处方。"
-            if sess.swallow_grade == "IV"
-            else "吞咽功能处于可控随访状态，请结合床旁三量表综合调整方案。"
+            f"疑似吞咽异常 {suspected_count} 次，建议结合 VFSS/FEES 复核。"
+            if suspected_count
+            else "当前无疑似事件标记，建议结合 VFSS/FEES 复核。"
         ),
         "biomarkers": [
             {"key": "latency_ms", "label": "咽期启动潜伏期", "value": sess.latency_ms, "unit": "ms", "normal_rule": "<380 ms（暂定参考，待核实）", "abnormal": sess.latency_ms >= 380.0},
@@ -353,6 +380,7 @@ def get_patient_assessment(
         ],
         "total_swallows": sess.total_swallows,
         "valid_count": valid_count,
+        "raw_suspected_count": raw_suspected_count,
         "suspected_count": suspected_count,
         "smooth_rate_pct": sess.smooth_rate_pct,
         "exploratory_score_meta": {
@@ -396,7 +424,7 @@ def get_session_waveforms(
     sess = db.query(SwallowSession).filter(SwallowSession.id == session_id).first()
     if sess is None:
         raise HTTPException(status_code=404, detail="监测会话不存在")
-    patient = db.query(Patient).filter(Patient.id == sess.patient_id).first()
+    patient = get_accessible_patient(db, clinician, sess.patient_id, "监测会话不存在", require_medical=True)
     clips = (
         db.query(WaveformClip)
         .filter(WaveformClip.session_id == sess.id)
@@ -484,8 +512,8 @@ def review_waveform_clip(
     db: Session = Depends(get_db),
 ):
     """11 SLP / 医师双签复核（确认误吸高危 / 剔除说话伪影），联动流转 32 MDT 工单状态机。"""
-    if body.grade_code is not None:
-        _require_professional_role(clinician)
+    if clinician.role not in {"doctor", "slp", "admin"}:
+        raise HTTPException(status_code=403, detail="当前角色无权改判波形切片")
     if body.decision is None and body.grade_code is None:
         raise HTTPException(status_code=422, detail="请提供 decision 或 grade_code")
     if body.decision is not None and body.decision not in {"confirmed_high_risk", "artifact_dismissed"}:
@@ -494,13 +522,18 @@ def review_waveform_clip(
     clip = db.query(WaveformClip).filter(WaveformClip.id == clip_id).with_for_update().first()
     if clip is None:
         raise HTTPException(status_code=404, detail="波形切片不存在")
+    get_accessible_patient(db, clinician, clip.patient_id, "波形切片不存在", require_medical=True)
+
+    onset, offset = body.onset_sec, body.offset_sec
+    recomputed_ptt_s = None
+    if onset is not None or offset is not None:
+        if onset is None or offset is None or not 0 <= onset < offset <= clip.window_sec:
+            raise HTTPException(status_code=422, detail="请同时提供 Onset 和 Offset，且 0 ≤ Onset < Offset ≤ 切片时长")
+        recomputed_ptt_s = round(offset - onset, 3)
+    elif body.recomputed_ptt_s is not None:
+        raise HTTPException(status_code=422, detail="校准 PTT 必须同时提供 Onset 和 Offset")
 
     now = datetime.utcnow()
-    if (
-        body.onset_sec is not None and body.offset_sec is not None
-        and body.offset_sec <= body.onset_sec
-    ):
-        raise HTTPException(status_code=422, detail="Offset 必须晚于 Onset")
     from_status = clip.review_status
     decision = body.decision
     if decision is None and body.grade_code == "artifact":
@@ -508,7 +541,7 @@ def review_waveform_clip(
     clip.review_status = decision or body.grade_code
     if clinician.role == "slp":
         clip.reviewed_by_slp = clinician.display_name
-    else:
+    elif clinician.role == "doctor":
         clip.reviewed_by_doctor = clinician.display_name
     clip.reviewed_at = now
 
@@ -530,6 +563,7 @@ def review_waveform_clip(
         "session_id": clip.session_id, "clip_id": clip.id,
         "from_status": from_status, "to_status": clip.review_status,
         **body.model_dump(exclude={"decision"}),
+        "recomputed_ptt_s": recomputed_ptt_s,
     }
     db.add(AuditLog(
         actor_type="user", actor_id=str(clinician.id), actor_name=clinician.display_name,
@@ -556,8 +590,10 @@ def get_review_audit(
 ):
     if professional:
         _require_professional_role(clinician)
-    if db.get(SwallowSession, session_id) is None:
+    audit_sess = db.get(SwallowSession, session_id)
+    if audit_sess is None:
         raise HTTPException(status_code=404, detail="监测会话不存在")
+    get_accessible_patient(db, clinician, audit_sess.patient_id, "监测会话不存在", require_medical=True)
     clip_codes = db.query(WaveformClip.clip_code).filter(WaveformClip.session_id == session_id)
     entries = db.query(AuditLog).filter(
         AuditLog.action == "waveform_review", AuditLog.resource_type == "waveform_clip",
@@ -580,9 +616,7 @@ def submit_wst_scale(
     db: Session = Depends(get_db),
 ):
     """12 床旁洼田 30mL 饮水试验秒表算级并写入 29 患者全景病历。"""
-    patient = db.query(Patient).filter(Patient.id == body.patient_id).first()
-    if patient is None:
-        raise HTTPException(status_code=404, detail="患者不存在")
+    patient = get_accessible_patient(db, clinician, body.patient_id, "患者不存在")
 
     grade, label = score_kubota_wst(body.elapsed_sec, body.swallow_count, body.choking_level)
     scale = ClinicalScale(
@@ -611,9 +645,7 @@ def submit_vvst_fois(
     db: Session = Depends(get_db),
 ):
     """30 V-VST 3x3 容积黏度矩阵与 FOIS 1–7 摄食分级录入，支持一键带入 31 生成处方。"""
-    patient = db.query(Patient).filter(Patient.id == body.patient_id).first()
-    if patient is None:
-        raise HTTPException(status_code=404, detail="患者不存在")
+    patient = get_accessible_patient(db, clinician, body.patient_id, "患者不存在")
 
     liq = IDDSI_LIQUID_MAP.get(body.recommended_iddsi_liquid, IDDSI_LIQUID_MAP[2])
     vvst_scale = ClinicalScale(
@@ -656,9 +688,7 @@ def get_patient_clinical_profile(
     db: Session = Depends(get_db),
 ):
     """29 患者全景临床档案与五大临床量表纵向轨迹（WST / V-VST / FOIS / EAT-10 / 7点舒适度）。"""
-    patient = db.query(Patient).filter(Patient.id == patient_id).first()
-    if patient is None:
-        raise HTTPException(status_code=404, detail="患者不存在")
+    patient = get_accessible_patient(db, clinician, patient_id, "患者不存在", require_medical=True)
 
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
     scales = (
@@ -739,9 +769,7 @@ def issue_prescription(
     db: Session = Depends(get_db),
 ):
     """31 临床 IDDSI 饮食与 CTAR 康复处方签发器（闭环 1：实时同步至长辈 04/14 与家属 08/15/27）。"""
-    patient = db.query(Patient).filter(Patient.id == body.patient_id).first()
-    if patient is None:
-        raise HTTPException(status_code=404, detail="患者不存在")
+    patient = get_accessible_patient(db, clinician, body.patient_id, "患者不存在")
 
     existing = (
         db.query(Prescription)
@@ -804,6 +832,9 @@ def list_mdt_tickets(
 ):
     """32 MDT 多学科异常工单队列与延续护师回访待办。"""
     q = db.query(Alert).order_by(Alert.created_at.desc())
+    allowed = accessible_patient_ids(db, clinician, require_medical=True)
+    if allowed is not None:
+        q = q.filter(Alert.patient_id.in_(allowed))
     if stage:
         q = q.filter(Alert.workflow_stage == stage)
     rows = q.limit(30).all()
@@ -853,6 +884,7 @@ def reply_mdt_ticket(
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if alert is None:
         raise HTTPException(status_code=404, detail="工单不存在")
+    get_accessible_patient(db, clinician, alert.patient_id, "工单不存在", require_medical=True)
 
     msg = CareMessage(
         patient_id=alert.patient_id,
@@ -889,6 +921,9 @@ def export_desensitized_research_data(
     if professional:
         _require_professional_role(clinician)
     q = db.query(SwallowSession).order_by(SwallowSession.started_at.desc())
+    allowed = accessible_patient_ids(db, clinician, require_medical=True)
+    if allowed is not None:
+        q = q.filter(SwallowSession.patient_id.in_(allowed))
     if exclude_simulated:
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
     sessions = q.all()

@@ -917,20 +917,31 @@ def test_v1_miniprogram_portal_and_organization_management(client: TestClient):
     assert p_ov["device_summary"]["connection_mode"] == "usb_sd_gateway"
     assert "Vib." in p_ov["device_summary"]["sensor_channels"]
 
+    # 对象级授权：医生只看到本机构设备与记录，管理员看全量
     p_dev = client.get("/api/v1/portal/devices", headers=h_doc).json()
-    assert p_dev["total"] >= 4
+    assert p_dev["total"] >= 2
+    assert {d["device_sn"] for d in p_dev["devices"]} >= {"NS-0108", "NS-0112"}
+    assert "NS-0119" not in {d["device_sn"] for d in p_dev["devices"]}
+    assert client.get("/api/v1/portal/devices", headers=h_adm).json()["total"] >= 4
 
-    p_rec = client.get("/api/v1/portal/records", headers=h_doc).json()
+    p_rec = client.get("/api/v1/portal/records", headers=h_adm).json()
     assert p_rec["total"] >= 5
+    doc_rec = client.get("/api/v1/portal/records", headers=h_doc).json()
+    assert doc_rec["total"] >= 4 and all(r["device_sn"] != "NS-0119" for r in doc_rec["records"])
 
-    p_tr = client.get("/api/v1/portal/trends?days=14", headers=h_doc).json()
+    p_tr = client.get("/api/v1/portal/trends?days=14", headers=h_adm).json()
     assert p_tr["point_count"] >= 5
 
 
 def test_cloud_hub_summary_and_static_web_mounts(client: TestClient):
     """云端平台联调校验：GET /api/v1/cloud-hub/summary 只读汇总接口（零云端算法 + 4科室基准闭合）、/web/ 云端管理台静态挂载及只读探测接口。"""
     # 1. 验证云端数据管理平台只读汇总接口
-    summary_resp = client.get("/api/v1/cloud-hub/summary")
+    assert client.get("/api/v1/cloud-hub/summary").status_code == 401
+    assert client.get("/api/v1/portal/reports/latest").status_code == 401
+    family_h = _headers(_login(client, "family")["access_token"])
+    assert client.get("/api/v1/cloud-hub/summary", headers=family_h).status_code == 403
+    h_admin = _headers(_login(client, "admin")["access_token"])
+    summary_resp = client.get("/api/v1/cloud-hub/summary", headers=h_admin)
     assert summary_resp.status_code == 200, summary_resp.text
     payload = summary_resp.json()
     assert payload["status"] == "ok"
@@ -981,7 +992,7 @@ def test_cloud_hub_summary_and_static_web_mounts(client: TestClient):
     assert "/api/v1/cloud-hub/summary" in web_js.text
 
     # 3. 验证小程序只读探测接口可访问性
-    mp_probe = client.get("/api/v1/portal/reports/latest")
+    mp_probe = client.get("/api/v1/portal/reports/latest", headers=h_admin)
     assert mp_probe.status_code == 200
     assert mp_probe.json()["cloud_signal_analysis_deployed"] is False
     assert mp_probe.json()["checksum_tail"] == "c409"
@@ -1014,7 +1025,7 @@ def test_clinical_console_assessment_additions(client: TestClient):
     assert patient["alert_level"] in {"red", "yellow", "normal"}
     assessment = client.get(f"/api/v1/hospital/patients/{patient['patient_id']}/assessment", headers=headers).json()
     assert patient["latest_total_swallows"] == assessment["total_swallows"]
-    assert patient["latest_suspected_count"] == assessment["suspected_count"]
+    assert patient["latest_suspected_count"] == assessment["raw_suspected_count"]
     assert patient["latest_is_offline_capture"] == assessment["quality_gate"]["is_offline_capture"]
     assert assessment["exploratory_score_meta"]["validated"] is False
     assert "不直接等于" in assessment["pas_digest_reference"]
@@ -1177,3 +1188,380 @@ def test_batch4_structured_research_exports(client: TestClient):
     assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
     assert "patient_uuid" in csv.text.splitlines()[0]
     assert not any(field in csv.text.splitlines()[0].split(",") for field in blocked)
+
+
+def test_object_level_authorization_blocks_unbound_accounts(client: TestClient):
+    """对象级授权：未绑定的新账号不能读写他人患者/设备；医护不能越过机构边界；演示身份切换不能冒充他人。"""
+    stranger = client.post("/api/v1/auth/wx-login", json={"wx_code": "stranger-object-authz", "accept_consent": True})
+    assert stranger.status_code == 200
+    h = _headers(stranger.json()["access_token"])
+    pid = _login(client, "patient")["user"]["default_patient_id"]
+
+    for path in (
+        f"/api/v1/patient/{pid}/home",
+        f"/api/v1/family/{pid}/dashboard",
+        f"/api/v1/family/{pid}/alerts",
+        f"/api/v1/family/{pid}/care-circle",
+        f"/api/v1/family/{pid}/followup-and-chat",
+        "/api/v1/devices/NS-0108/self-check",
+        "/api/v1/devices/NS-0108/protection",
+        "/api/v1/portal/records/1/report",
+    ):
+        assert client.get(path, headers=h).status_code == 403, path
+
+    assert client.post("/api/v1/family/voice-push", headers=h, json={
+        "patient_id": pid, "content_text": "越权语音", "audio_duration_sec": 3,
+    }).status_code == 403
+    assert client.post("/api/v1/family/care-circle/invite", headers=h, json={
+        "patient_id": pid, "member_name": "越权成员", "relation_role": "collab_family", "relation_label": "陌生人",
+    }).status_code == 403
+    assert client.post("/api/v1/devices/NS-0108/unbind", headers=h).status_code == 403
+    assert client.post("/api/v1/devices/NS-0108/simulate-state", headers=h, json={"action": "simulate_detach"}).status_code == 403
+    assert client.get("/api/v1/portal/devices", headers=h).json()["total"] == 0
+    assert client.get("/api/v1/portal/records", headers=h).json()["total"] == 0
+
+    # 设备仍归属原患者
+    fam = _headers(_login(client, "family")["access_token"])
+    assert client.get("/api/v1/devices/NS-0108/self-check", headers=fam).json()["patient_id"] == pid
+
+    # 医护按机构隔离：#0119 属于课题组机构，康复中心医生不可见
+    doctor = _headers(_login(client, "doctor")["access_token"])
+    triage = client.get("/api/v1/hospital/triage", headers=doctor).json()["patients"]
+    assert "#0119" not in {p["patient_code"] for p in triage}
+    from app.database import SessionLocal
+    from app.models import Patient
+    with SessionLocal() as db:
+        other_org_pid = db.query(Patient).filter_by(patient_code="#0119").one().id
+    assert client.get(f"/api/v1/hospital/patients/{other_org_pid}/profile", headers=doctor).status_code == 403
+    admin = _headers(_login(client, "admin")["access_token"])
+    assert client.get(f"/api/v1/hospital/patients/{other_org_pid}/profile", headers=admin).status_code == 200
+
+    # 非演示账号不能通过 switch-mode 拿到他人令牌
+    switched = client.post("/api/v1/auth/switch-mode", headers=h, json={"target_role": "patient"})
+    assert switched.status_code == 403
+
+
+def test_production_guards(monkeypatch, client: TestClient):
+    """生产环境：拒绝占位 wx_code 登录、演示切换与故障模拟；默认 JWT 密钥启动即失败。"""
+    import subprocess
+    import sys
+    from app.routers import auth as auth_router, devices as devices_router
+
+    fam_token = _login(client, "family")["access_token"]
+    monkeypatch.setattr(auth_router, "APP_ENV", "production")
+    monkeypatch.setattr(devices_router, "APP_ENV", "production")
+    resp = client.post("/api/v1/auth/wx-login", json={"wx_code": "any-string", "accept_consent": True})
+    assert resp.status_code in {501, 503}
+    assert client.post("/api/v1/auth/switch-mode", headers=_headers(fam_token), json={"target_role": "patient"}).status_code == 403
+    assert client.post(
+        "/api/v1/devices/NS-0108/simulate-state", headers=_headers(fam_token), json={"action": "simulate_detach"}
+    ).status_code == 403
+    script = (
+        "import os; os.environ['SWALLOWCARE_ENV']='production';"
+        "os.environ.pop('JWT_SECRET_KEY', None);"
+        "import app.config"
+    )
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert proc.returncode != 0 and "JWT_SECRET_KEY" in proc.stderr
+    script_ok = (
+        "import os; os.environ['SWALLOWCARE_ENV']='production';"
+        "os.environ['JWT_SECRET_KEY']='x'*48;"
+        "import app.config"
+    )
+    assert subprocess.run([sys.executable, "-c", script_ok], capture_output=True, text=True).returncode == 0
+
+
+@pytest.fixture
+def phase1_scope(client):
+    from uuid import uuid4
+
+    from app.database import SessionLocal
+    from app.models import Device, Organization, Patient
+
+    suffix = uuid4().hex[:10]
+    with SessionLocal() as db:
+        orgs = [Organization(org_code=f"PH1-{suffix}-{i}", org_name=f"测试机构 {i}") for i in range(2)]
+        db.add_all(orgs)
+        db.flush()
+        patients = [
+            Patient(patient_uuid=str(uuid4()), patient_code=f"PH1-{suffix}-{i}",
+                    full_name="测试受试者", call_name="演示称呼", diagnosis="测试档案",
+                    organization_id=org.id)
+            for i, org in enumerate(orgs)
+        ]
+        db.add_all(patients)
+        db.flush()
+        devices = [
+            Device(device_sn=f"PH1-{suffix.upper()}-{i}", patient_id=patient.id,
+                   organization_id=patient.organization_id)
+            for i, patient in enumerate(patients)
+        ]
+        db.add_all(devices)
+        db.commit()
+        return tuple((org.id, patient.id, device.device_sn) for org, patient, device in zip(orgs, patients, devices))
+
+
+def _phase1_user(role, *, org_id=None, badge=False, patient_id=None, device_sn=None, medical=False, display_name=None):
+    from uuid import uuid4
+
+    from app.database import SessionLocal
+    from app.models import CareBinding, User
+    from app.security import create_access_token
+
+    with SessionLocal() as db:
+        user = User(openid=f"phase1-{uuid4().hex}", role=role, display_name=display_name or f"测试 {role}",
+                    organization_id=org_id, badge_verified=badge)
+        db.add(user)
+        db.flush()
+        if patient_id is not None:
+            db.add(CareBinding(user_id=user.id, patient_id=patient_id, device_sn=device_sn, relation_role=role,
+                               relation_label="测试绑定", can_view_medical=medical))
+        db.commit()
+        return _headers(create_access_token(user.id, user.role, user.openid))
+
+
+def _phase1_session(db, patient_id, device_sn, suffix, **fields):
+    from uuid import uuid4
+
+    from app.models import SwallowSession
+
+    session = SwallowSession(session_code=f"PH1-{suffix}-{uuid4().hex[:8]}", patient_id=patient_id, device_sn=device_sn,
+                             meal_slot="bedside_test", meal_label="测试会话", **fields)
+    db.add(session)
+    db.flush()
+    return session
+
+
+def test_phase1_portal_overview_scopes_all_session_data(client, phase1_scope):
+    from datetime import datetime, timedelta
+
+    from app.database import SessionLocal
+    from app.models import Device
+
+    (_, patient_id, device_sn), (_, former_patient_id, other_device_sn) = phase1_scope
+    with SessionLocal() as db:
+        device = db.query(Device).filter_by(device_sn=device_sn).one()
+        device.patient_id = former_patient_id
+        _phase1_session(db, former_patient_id, device_sn, "old", started_at=datetime.now())
+        db.flush()
+        device.patient_id = patient_id
+        current = _phase1_session(db, patient_id, device_sn, "current",
+                                  started_at=datetime.now() - timedelta(minutes=1)).id
+        _phase1_session(db, patient_id, other_device_sn, "other-device")
+        db.commit()
+
+    path = "/api/v1/portal/overview"
+    caregiver = _phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=True)
+    overview = client.get(path, params={"device_sn": device_sn}, headers=caregiver).json()
+    assert overview["device_summary"]["device_sn"] == device_sn
+    assert overview["record_count"] == 1
+    assert overview["latest_analysis"]["session_id"] == current
+    assert [point["session_id"] for point in overview["trend_preview"]] == [current]
+
+    stranger = _phase1_user("family")
+    for headers, params in ((stranger, {}), (stranger, {"device_sn": device_sn}),
+                            (caregiver, {"device_sn": other_device_sn})):
+        response = client.get(path, headers=headers, params=params)
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["device_summary"] is None
+        assert payload["record_count"] == 0
+        assert payload["latest_analysis"] is None
+        assert payload["trend_preview"] == []
+
+
+def test_phase1_medical_permission_and_report_projection(client, phase1_scope):
+    from app.database import SessionLocal
+
+    (org_id, patient_id, device_sn), _ = phase1_scope
+    report_data = {
+        "summary": "测试纯文字摘要", "swallow_event_count": 0, "avg_duration_s": 0.0,
+        "avg_interval_s": {"unexpected": "非汇总指标"},
+        "events": [{"preview_channels": {"audio_db": [0, 1]}}],
+        "preview_channels": {"times": [0]},
+        "full_name": "测试全名", "phone": "测试号码", "openid": "测试账号标识",
+        "metadata": {"full_name": "测试资料"},
+    }
+    with SessionLocal() as db:
+        session_id = _phase1_session(db, patient_id, device_sn, "report",
+                                     report_summary_json=json.dumps(report_data)).id
+        db.commit()
+    portal = "/api/v1/portal"
+    report_path = f"{portal}/records/{session_id}/report"
+    family = _phase1_user("family", patient_id=patient_id, device_sn=device_sn)
+    unverified = _phase1_user("doctor", org_id=org_id)
+    for headers in (family, unverified):
+        assert client.get(report_path, headers=headers).status_code == 403
+        assert client.get(f"{portal}/records", params={"device_sn": device_sn}, headers=headers).json()["total"] == 0
+        assert client.get(f"{portal}/trends", params={"device_sn": device_sn}, headers=headers).json()["point_count"] == 0
+        overview = client.get(f"{portal}/overview", params={"device_sn": device_sn}, headers=headers).json()
+        assert overview["record_count"] == 0 and overview["latest_analysis"] is None and not overview["trend_preview"]
+    family_base = f"/api/v1/family/{patient_id}"
+    for endpoint in ("dashboard", "trends", f"sessions/{session_id}", "followup-and-chat"):
+        assert client.get(f"{family_base}/{endpoint}", headers=family).status_code == 403
+    assert client.get(f"{family_base}/care-circle", headers=family).status_code == 200
+
+    family_medical = _phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=True)
+    patient = _phase1_user("patient", patient_id=patient_id, device_sn=device_sn, medical=True)
+    for headers in (family_medical, patient):
+        response = client.get(report_path, headers=headers)
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["workstation_report"] == {
+            "summary": "测试纯文字摘要", "swallow_event_count": 0, "avg_duration_s": 0.0,
+        }
+        assert payload["session_id"] == session_id and "v1_core_metrics" in payload
+    assert client.get(f"{family_base}/sessions/{session_id}", headers=family_medical).status_code == 200
+    doctor = _phase1_user("doctor", org_id=org_id, badge=True)
+    assert client.get(report_path, headers=doctor).json()["workstation_report"] == report_data
+
+
+def test_phase1_raw_files_share_institution_and_download_guards(client, phase1_scope, tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from app import security
+    from app.database import SessionLocal
+    from app.models import RawDataFile
+    from app.routers import workstation
+
+    (org_id, patient_id, device_sn), (other_org_id, other_patient_id, other_device_sn) = phase1_scope
+    files = {f"RAW-{device_sn}": (org_id, patient_id, device_sn),
+             f"RAW-{other_device_sn}": (other_org_id, other_patient_id, other_device_sn)}
+    own_code, other_code = files
+    content = b"phase1 synthetic raw file"
+    monkeypatch.setattr(workstation, "RAW_STORAGE_DIR", tmp_path)
+    with SessionLocal() as db:
+        for code, (organization_id, subject_id, serial) in files.items():
+            db.add(RawDataFile(file_code=code, organization_id=organization_id, patient_id=subject_id,
+                               device_sn=serial, file_name="test.bin", storage_uri="local://test.bin",
+                               is_simulated=True, sha256_checksum=sha256(content).hexdigest()))
+            (tmp_path / f"{code}.bin").write_bytes(content)
+        db.commit()
+
+    path = "/api/v1/admin/raw-files"
+    download = "/api/v1/workstation/raw-files/{}/download"
+    doctor = _phase1_user("doctor", org_id=org_id, badge=True)
+    nurse = _phase1_user("nurse", org_id=org_id, badge=True)
+    researcher = _phase1_user("researcher", org_id=other_org_id)
+    unverified = _phase1_user("doctor", org_id=org_id)
+    for headers in (doctor, nurse):
+        assert {row["file_code"] for row in client.get(path, headers=headers).json()["files"]} == {own_code}
+        assert client.get(path, params={"device_sn": other_device_sn}, headers=headers).json()["files"] == []
+        assert client.get(download.format(own_code), headers=headers).content == content
+        assert client.get(download.format(other_code), headers=headers).status_code == 403
+    assert {row["file_code"] for row in client.get(path, headers=researcher).json()["files"]} == {other_code}
+    assert client.get(download.format(own_code), headers=researcher).status_code == 403
+    assert client.get(download.format(other_code), headers=researcher).content == content
+    assert client.get(path, headers=unverified).json()["files"] == []
+    assert client.get(download.format(own_code), headers=unverified).status_code == 403
+    admin = _headers(_login(client, "admin")["access_token"])
+    assert {own_code, other_code} <= {row["file_code"] for row in client.get(path, headers=admin).json()["files"]}
+    assert client.get(download.format(other_code), headers=admin).content == content
+    assert client.get(download.format(own_code), headers=WORKSTATION_HEADERS).content == content
+    monkeypatch.setattr(security, "WORKSTATION_API_KEY", "")
+    assert client.get(download.format(own_code), headers={"X-Workstation-Key": ""}).status_code == 401
+
+
+def test_phase1_workstation_raw_file_link_immutable(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import RawDataFile
+
+    (org_id, patient_id, device_sn), (_, other_patient_id, other_device_sn) = phase1_scope
+    code = f"RAW-{device_sn}"
+    with SessionLocal() as db:
+        db.add(RawDataFile(file_code=code, organization_id=org_id, patient_id=patient_id,
+                           device_sn=device_sn, file_name="binding.bin", storage_uri="local://binding.bin",
+                           sha256_checksum="0" * 64, is_simulated=True))
+        db.commit()
+    path = "/api/v1/workstation/results/ingest"
+    body = {"device_sn": device_sn, "patient_id": patient_id, "idempotency_key": f"{code}-initial",
+            "raw_file_code": code, "swallow_event_count": 0, "avg_duration_s": 0, "is_simulated": True}
+
+    def ingest(**changes):
+        return client.post(path, headers=WORKSTATION_HEADERS, json={**body, **changes})
+
+    assert ingest(device_sn=other_device_sn).status_code == 409
+    assert ingest(patient_id=other_patient_id).status_code == 409
+    result = ingest()
+    assert result.status_code == 200, result.text
+    linked_session = result.json()["session_id"]
+    retry = ingest()
+    assert retry.status_code == 200 and retry.json()["deduplicated"]
+    assert retry.json()["session_id"] == linked_session
+    assert ingest(idempotency_key=f"{code}-other-session").status_code == 409
+    assert ingest(patient_id=other_patient_id).status_code == 409
+    with SessionLocal() as db:
+        raw = db.query(RawDataFile).filter_by(file_code=code).one()
+        assert (raw.session_id, raw.patient_id, raw.device_sn) == (linked_session, patient_id, device_sn)
+
+
+def test_phase1_review_signatures_and_calibration(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import WaveformClip
+
+    (org_id, patient_id, device_sn), _ = phase1_scope
+    with SessionLocal() as db:
+        empty_id = _phase1_session(db, patient_id, device_sn, "no-clip").id
+        session_id = _phase1_session(db, patient_id, device_sn, "review",
+                                     total_swallows=5, abnormal_event_count=2).id
+        suspect, normal = [
+            WaveformClip(clip_code=f"P1-{device_sn[-12:]}-{category}", session_id=session_id,
+                         patient_id=patient_id, trigger_time_label="00:00:00", window_sec=2.5,
+                         ai_category=category, ai_summary="测试片段", channels_json="{}")
+            for category in ("wet_cough", "normal")
+        ]
+        db.add_all([suspect, normal])
+        db.flush()
+        suspect_id, normal_id = suspect.id, normal.id
+        db.commit()
+    doctor = _phase1_user("doctor", org_id=org_id, badge=True, display_name="测试医师")
+    slp = _phase1_user("slp", org_id=org_id, badge=True, display_name="测试治疗师")
+    nurse = _phase1_user("nurse", org_id=org_id, badge=True)
+    admin = _headers(_login(client, "admin")["access_token"])
+    base = "/api/v1/hospital"
+    assessment_path = f"{base}/patients/{patient_id}/assessment"
+    audit_path = f"{base}/sessions/{session_id}/review-audit"
+
+    def assess(target=session_id):
+        response = client.get(assessment_path, params={"session_id": target}, headers=doctor)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def review(headers, clip_id=suspect_id, **payload):
+        return client.post(f"{base}/waveforms/{clip_id}/review", headers=headers, json=payload)
+
+    assert assess(empty_id)["ai_review_badge"] == "暂无波形切片"
+    assert assess()["ai_review_badge"] == "AI 初筛待复核"
+    assert review(nurse, decision="confirmed_high_risk").status_code == 403
+    assert review(nurse, grade_code="artifact").status_code == 403
+    for bounds in ({"onset_sec": 1}, {"offset_sec": 2}, {"onset_sec": -1, "offset_sec": 2},
+                   {"onset_sec": 1, "offset_sec": 2.501}, {"onset_sec": 2, "offset_sec": 2},
+                   {"onset_sec": 2, "offset_sec": 1}, {"recomputed_ptt_s": 1}):
+        assert review(doctor, grade_code="artifact", **bounds).status_code == 422
+    assert client.get(audit_path, headers=doctor).json() == []
+
+    assert review(slp, decision="artifact_dismissed", onset_sec=0.25, offset_sec=2.5,
+                  recomputed_ptt_s=9.0).status_code == 200
+    audited = client.get(audit_path, headers=doctor).json()[0]
+    assert audited["recomputed_ptt_s"] == 2.25
+    data = assess()
+    assert (data["raw_suspected_count"], data["suspected_count"], data["valid_count"]) == (2, 1, 4)
+    assert data["ai_review_badge"] == "AI 初筛待复核"
+    assert review(admin, normal_id, grade_code="delay").status_code == 200
+    with SessionLocal() as db:
+        assert not db.get(WaveformClip, normal_id).reviewed_by_doctor
+    assert assess()["ai_review_badge"] == "单方已复核待双签"
+    assert assess()["suspected_count"] == 2
+
+    assert review(doctor, grade_code="normal").status_code == 200
+    assert review(slp, normal_id, grade_code="wet_voice").status_code == 200
+    assert assess()["ai_review_badge"] == "单方已复核待双签"
+    assert review(doctor, normal_id, grade_code="wet_voice").status_code == 200
+    data = assess()
+    assert data["ai_review_badge"] == "MDT 已复核双签"
+    assert (data["raw_suspected_count"], data["suspected_count"], data["valid_count"]) == (2, 2, 3)
+    assert "疑似吞咽异常 2 次" in data["conclusion_headline"]
+    with SessionLocal() as db:
+        for clip_id in (suspect_id, normal_id):
+            clip = db.get(WaveformClip, clip_id)
+            assert (clip.reviewed_by_slp, clip.reviewed_by_doctor) == ("测试治疗师", "测试医师")

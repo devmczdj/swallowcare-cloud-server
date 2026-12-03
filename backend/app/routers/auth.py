@@ -6,7 +6,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from ..config import APP_ENV, NON_DIAGNOSTIC_DISCLAIMER
+from ..config import APP_ENV, NON_DIAGNOSTIC_DISCLAIMER, WECHAT_APP_SECRET
 from ..database import get_db
 from ..models import CareBinding, Device, Patient, User
 from ..schemas import (
@@ -45,7 +45,12 @@ def wx_login(body: WechatLoginRequest, db: Session = Depends(get_db)):
             raise HTTPException(status_code=400, detail=f"不支持的演示角色: {body.demo_role}")
         user = db.query(User).filter(User.openid == openid).first()
     elif body.wx_code:
-        # 预留微信 jscode2session 入口：未配置 WECHAT_APP_SECRET 时按 wx_code 映射开发测试账号
+        if APP_ENV == "production":
+            # 真实 jscode2session 尚未接入：生产环境不得把任意 wx_code 当作已认证身份
+            if not WECHAT_APP_SECRET:
+                raise HTTPException(status_code=503, detail="微信登录尚未配置（缺少 WECHAT_APP_SECRET），暂不可用")
+            raise HTTPException(status_code=501, detail="微信 jscode2session 校验尚未接入，生产环境暂不开放微信登录")
+        # 开发环境：未接入 jscode2session 时按 wx_code 映射开发测试账号
         openid = f"wx_dev_{body.wx_code[:24]}"
         user = db.query(User).filter(User.openid == openid).first()
         if user is None:
@@ -158,7 +163,11 @@ def switch_mode(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """13 端内模式切换（演示/亲情协作切换；切入医护端须经 19 工牌鉴权）。"""
+    """13 端内模式切换（仅开发环境的演示账号可用；切入医护端须经 19 工牌鉴权）。"""
+    if APP_ENV == "production":
+        raise HTTPException(status_code=403, detail="生产环境不提供演示身份切换")
+    if current_user.openid not in DEMO_OPENID_MAP.values():
+        raise HTTPException(status_code=403, detail="仅演示账号可切换演示身份")
     if body.target_role not in {"patient", "family", "doctor"}:
         raise HTTPException(status_code=400, detail="目标模式仅支持 patient / family / doctor")
 

@@ -36,7 +36,14 @@ RAW_STORAGE_DIR = BASE_DIR / "storage" / "raw_files"
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_SQLITE_PATH}")
 
 # JWT 配置（生产环境必须通过 .env 覆盖强随机密钥）
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "swallowcare-dev-secret-change-in-tencent-cloud-prod")
+DEVELOPMENT_JWT_SECRET_KEY = "swallowcare-dev-secret-change-in-tencent-cloud-prod"
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", DEVELOPMENT_JWT_SECRET_KEY)
+_PLACEHOLDER_JWT_SECRETS = {
+    DEVELOPMENT_JWT_SECRET_KEY,
+    "replace-with-strong-64-char-random-secret-before-deploy",
+}
+if APP_ENV == "production" and (JWT_SECRET_KEY in _PLACEHOLDER_JWT_SECRETS or len(JWT_SECRET_KEY) < 32):
+    raise RuntimeError("生产环境必须通过 JWT_SECRET_KEY 配置至少 32 位的强随机密钥，禁止使用默认或示例值")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "168"))  # 7 天
 

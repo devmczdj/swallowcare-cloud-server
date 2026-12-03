@@ -10,6 +10,7 @@ Strictly aligns with the V1.0 4-module Mini-Program spec:
 from __future__ import annotations
 
 import json
+import math
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -19,9 +20,42 @@ from ..algorithm_plugin import format_data_watermark
 from ..config import ARCHITECTURE_VERSION, CLOUD_SIGNAL_ANALYSIS_ENABLED, NON_DIAGNOSTIC_DISCLAIMER
 from ..database import get_db
 from ..models import Device, Organization, Patient, RawDataFile, SwallowSession, User, WaveformClip
-from ..security import get_current_user, mask_patient_name, require_verified_clinician
+from ..security import (
+    CLINICIAN_ROLES,
+    accessible_patient_ids,
+    get_accessible_patient,
+    get_current_user,
+    mask_patient_name,
+    require_verified_clinician,
+    scope_raw_files,
+)
 
 router = APIRouter(prefix="/api/v1/portal", tags=["V1.0 微信小程序应用端（设备查看 · 监测记录 · 上位机结果与趋势只读展示）"])
+
+
+def _scope_devices(q, db: Session, user: User):
+    allowed = accessible_patient_ids(db, user)
+    if allowed is None:
+        return q
+    if user.role in CLINICIAN_ROLES and user.badge_verified and user.organization_id is not None:
+        return q.filter((Device.patient_id.in_(allowed)) | (Device.organization_id == user.organization_id))
+    return q.filter(Device.patient_id.in_(allowed))
+
+
+def _scope_sessions(q, db: Session, user: User):
+    allowed = accessible_patient_ids(db, user, require_medical=True)
+    return q if allowed is None else q.filter(SwallowSession.patient_id.in_(allowed))
+
+
+def _public_workstation_report(report: dict) -> dict:
+    texts = ("summary", "summary_text", "conclusion", "non_diagnostic_disclaimer")
+    metrics = ("swallow_event_count", "avg_duration_s", "avg_interval_s", "smooth_rate_pct", "max_consecutive_suspected")
+    projected = {key: report[key] for key in texts if isinstance(report.get(key), str)}
+    for key in metrics:
+        value = report.get(key)
+        if type(value) is int or (type(value) is float and math.isfinite(value)):
+            projected[key] = value
+    return projected
 
 
 def _get_org_info(db: Session, org_id: Optional[int]) -> Optional[dict]:
@@ -40,17 +74,19 @@ def get_v1_portal_overview(
     db: Session = Depends(get_db),
 ):
     """V1.0 小程序首页汇总（对标：设备状态 + 监测记录数 + 最新上位机分析结果 + 趋势曲线）。"""
-    q_dev = db.query(Device).order_by(Device.device_sn.asc())
+    q_dev = _scope_devices(db.query(Device).order_by(Device.device_sn.asc()), db, current_user)
     if device_sn:
         q_dev = q_dev.filter(Device.device_sn == device_sn.strip().upper())
-    elif current_user.organization_id and current_user.role != "admin":
-        q_dev = q_dev.filter(Device.organization_id == current_user.organization_id)
-    primary_device = q_dev.first() or db.query(Device).order_by(Device.id.asc()).first()
+    primary_device = q_dev.first()
 
-    q_sess = db.query(SwallowSession).order_by(SwallowSession.started_at.desc())
+    sessions = []
+    record_count = 0
     if primary_device:
-        q_sess = q_sess.filter(SwallowSession.device_sn == primary_device.device_sn)
-    sessions = q_sess.limit(14).all()
+        q_sess = _scope_sessions(db.query(SwallowSession), db, current_user).filter(
+            SwallowSession.device_sn == primary_device.device_sn
+        )
+        record_count = q_sess.count()
+        sessions = q_sess.order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(14).all()
     latest = sessions[0] if sessions else None
 
     trend_points = [
@@ -89,9 +125,7 @@ def get_v1_portal_overview(
             if primary_device
             else None
         ),
-        "record_count": db.query(SwallowSession).filter(SwallowSession.device_sn == primary_device.device_sn).count()
-        if primary_device
-        else 0,
+        "record_count": record_count,
         "latest_analysis": (
             {
                 "session_id": latest.id,
@@ -120,12 +154,15 @@ def list_v1_portal_devices(
     db: Session = Depends(get_db),
 ):
     """V1.0 小程序「设备查看」模块：终端档案列表、绑定关系、连接方式（USB/SD卡经PC上位机）与基本状态。"""
-    devices = db.query(Device).order_by(Device.device_sn.asc()).all()
+    devices = _scope_devices(db.query(Device).order_by(Device.device_sn.asc()), db, current_user).all()
+    allowed = accessible_patient_ids(db, current_user)
+    raw_files = scope_raw_files(db.query(RawDataFile), db, current_user)
+    sessions = _scope_sessions(db.query(SwallowSession), db, current_user)
     items = []
     for d in devices:
-        p = db.query(Patient).filter(Patient.id == d.patient_id).first() if d.patient_id else None
-        raw_count = db.query(RawDataFile).filter(RawDataFile.device_sn == d.device_sn).count()
-        rec_count = db.query(SwallowSession).filter(SwallowSession.device_sn == d.device_sn).count()
+        p = db.get(Patient, d.patient_id) if d.patient_id and (allowed is None or d.patient_id in allowed) else None
+        raw_count = raw_files.filter(RawDataFile.device_sn == d.device_sn).count()
+        rec_count = sessions.filter(SwallowSession.device_sn == d.device_sn).count()
         items.append({
             "device_sn": d.device_sn,
             "organization": _get_org_info(db, d.organization_id),
@@ -162,7 +199,7 @@ def list_v1_monitoring_records(
     db: Session = Depends(get_db),
 ):
     """V1.0 小程序「监测记录」查询：按设备/受试者/模拟过滤检索上位机上传任务，并关联原始数据文件索引。"""
-    q = db.query(SwallowSession).order_by(SwallowSession.started_at.desc())
+    q = _scope_sessions(db.query(SwallowSession).order_by(SwallowSession.started_at.desc()), db, current_user)
     if device_sn:
         q = q.filter(SwallowSession.device_sn == device_sn.strip().upper())
     if patient_id:
@@ -171,9 +208,10 @@ def list_v1_monitoring_records(
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
 
     sessions = q.limit(limit).all()
+    raw_files = scope_raw_files(db.query(RawDataFile), db, current_user)
     records = []
     for s in sessions:
-        rf = db.query(RawDataFile).filter(RawDataFile.session_id == s.id).first()
+        rf = raw_files.filter(RawDataFile.session_id == s.id).first()
         records.append({
             "session_id": s.id,
             "session_code": s.session_code,
@@ -223,19 +261,18 @@ def get_v1_record_report(
     sess = db.query(SwallowSession).filter(SwallowSession.id == session_id).first()
     if sess is None:
         raise HTTPException(status_code=404, detail="监测记录不存在")
-    patient = db.query(Patient).filter(Patient.id == sess.patient_id).first()
-    rf = db.query(RawDataFile).filter(RawDataFile.session_id == sess.id).first()
-    clips = (
-        db.query(WaveformClip)
-        .filter(WaveformClip.session_id == sess.id)
-        .order_by(WaveformClip.clip_index.asc())
-        .all()
-    )
+    patient = get_accessible_patient(db, current_user, sess.patient_id, "监测记录不存在", require_medical=True)
+    rf = scope_raw_files(db.query(RawDataFile), db, current_user).filter(RawDataFile.session_id == sess.id).first()
+    event_clip_count = db.query(WaveformClip).filter(WaveformClip.session_id == sess.id).count()
 
     try:
         report_obj = json.loads(sess.report_summary_json or "{}")
     except json.JSONDecodeError:
         report_obj = {}
+    if not isinstance(report_obj, dict):
+        report_obj = {}
+    if not (current_user.role == "admin" or (current_user.role in {"doctor", "slp"} and current_user.badge_verified)):
+        report_obj = _public_workstation_report(report_obj)
 
     return {
         "session_id": sess.id,
@@ -298,7 +335,7 @@ def get_v1_record_report(
             else None
         ),
         "workstation_report": report_obj,
-        "event_clip_count": len(clips),
+        "event_clip_count": event_clip_count,
         "non_diagnostic_disclaimer": NON_DIAGNOSTIC_DISCLAIMER,
     }
 
@@ -316,7 +353,7 @@ def get_v1_historical_trends(
     """V1.0 小程序「历史趋势与报告」：直接聚合展示 PC 上位机上传的历史指标曲线。"""
     if clinical_console:
         require_verified_clinician(current_user)
-    q = db.query(SwallowSession)
+    q = _scope_sessions(db.query(SwallowSession), db, current_user)
     if device_sn:
         q = q.filter(SwallowSession.device_sn == device_sn.strip().upper())
     if patient_id:

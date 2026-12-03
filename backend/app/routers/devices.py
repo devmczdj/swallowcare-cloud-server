@@ -14,7 +14,8 @@ from ..config import IMPEDANCE_DETACH_BLOCK_KOHM, PDT_FUSE_LIMIT_KPA
 from ..database import get_db
 from ..models import Alert, CareBinding, Device, Patient, Prescription, SwallowSession, User, WaveformClip
 from ..schemas import DeviceBindRequest, DeviceResetCheckRequest, DeviceTelemetryIngestRequest
-from ..security import get_current_user, require_workstation_key
+from ..config import APP_ENV
+from ..security import get_accessible_device, get_current_user, require_workstation_key
 from ..simulator import generate_5s_four_channel_clip
 from ..translation import classify_swallow_grade, evaluate_device_self_check
 
@@ -34,6 +35,8 @@ def bind_device(
         raise HTTPException(status_code=404, detail=f"未识别到出厂注册的颈环编号 {sn}，请核对机身二维码")
     if device.lifecycle_status == "retired":
         raise HTTPException(status_code=400, detail=f"设备 {sn} 已报废停用，请联系管理员更换")
+    if device.patient_id is not None:
+        raise HTTPException(status_code=409, detail=f"设备 {sn} 已绑定其他受试者，请先由原绑定人解绑")
 
     next_num = db.query(Patient).count() + 120
     patient = Patient(
@@ -105,9 +108,7 @@ def get_device_self_check(
     db: Session = Depends(get_db),
 ):
     """02 4G 颈环五点自检与 180° 前颈静压安全表盘；任一点 ≥50kΩ 或静压 >65kPa 时阻断进入并引导至 18。"""
-    device = db.query(Device).filter(Device.device_sn == device_sn.strip().upper()).first()
-    if device is None:
-        raise HTTPException(status_code=404, detail="设备不存在")
+    device = get_accessible_device(db, current_user, device_sn)
 
     check = evaluate_device_self_check(
         z_ref=device.z_ref_kohm,
@@ -167,9 +168,9 @@ def simulate_device_state(
     db: Session = Depends(get_db),
 ):
     """18 排障复位重检 / 答辩实机演示切换边界故障态（电极脱落 / 超压熔断 / 4G 弱网缓存 / 恢复正常）。"""
-    device = db.query(Device).filter(Device.device_sn == device_sn.strip().upper()).first()
-    if device is None:
-        raise HTTPException(status_code=404, detail="设备不存在")
+    if APP_ENV == "production":
+        raise HTTPException(status_code=403, detail="生产环境不提供设备故障态模拟")
+    device = get_accessible_device(db, current_user, device_sn)
 
     now = datetime.utcnow()
     if body.action == "recheck_normal":
@@ -399,9 +400,7 @@ def get_device_protection(
     db: Session = Depends(get_db),
 ):
     """16 微信服务通知预览与离线缓存/低电/超压保护配置。"""
-    device = db.query(Device).filter(Device.device_sn == device_sn.strip().upper()).first()
-    if device is None:
-        raise HTTPException(status_code=404, detail="设备不存在")
+    device = get_accessible_device(db, current_user, device_sn)
     return {
         "device_sn": device.device_sn,
         "service_notice_preview": {
@@ -433,16 +432,24 @@ def unbind_device(
     db: Session = Depends(get_db),
 ):
     """20 安全解绑颈环（历史随访病历保留归档，不删除临床记录）。"""
-    device = db.query(Device).filter(Device.device_sn == device_sn.strip().upper()).first()
-    if device is None:
-        raise HTTPException(status_code=404, detail="设备不存在")
+    device = get_accessible_device(db, current_user, device_sn)
 
-    db.query(CareBinding).filter(
+    removed = db.query(CareBinding).filter(
         CareBinding.user_id == current_user.id,
         CareBinding.device_sn == device.device_sn,
     ).delete()
-    device.patient_id = None
-    device.lifecycle_status = "registered"
+    if removed == 0 and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="你与该设备没有绑定关系，无法解绑")
+    # 仍有患者本人或家属绑定时保留设备归属，只移除当前用户自己的照护关系
+    remaining = (
+        db.query(CareBinding)
+        .join(User, User.id == CareBinding.user_id)
+        .filter(CareBinding.device_sn == device.device_sn, User.role.in_(["patient", "family"]))
+        .count()
+    )
+    if remaining == 0 or current_user.role == "admin":
+        device.patient_id = None
+        device.lifecycle_status = "registered"
     db.commit()
 
     return {

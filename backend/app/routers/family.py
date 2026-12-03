@@ -27,17 +27,14 @@ from ..schemas import (
     FamilyVoicePushRequest,
     NurseMessageRequest,
 )
-from ..security import get_current_user, require_roles
+from ..security import get_accessible_patient, get_current_user, require_roles
 from ..translation import IDDSI_LIQUID_MAP, compute_thickener_recipe
 
 router = APIRouter(prefix="/api/v1/family", tags=["06-08/15/25-28 照护家人远程看护端"])
 
 
-def _get_patient_or_404(db: Session, patient_id: int) -> Patient:
-    p = db.query(Patient).filter(Patient.id == patient_id).first()
-    if p is None:
-        raise HTTPException(status_code=404, detail="未找到受监护长辈档案")
-    return p
+def _get_patient_or_404(db: Session, patient_id: int, user: User, *, require_medical: bool = False) -> Patient:
+    return get_accessible_patient(db, user, patient_id, "未找到受监护长辈档案", require_medical=require_medical)
 
 
 @router.get("/{patient_id}/dashboard")
@@ -47,7 +44,7 @@ def get_family_dashboard(
     db: Session = Depends(get_db),
 ):
     """06 远程在线看护首页。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
     sessions = (
         db.query(SwallowSession)
@@ -130,6 +127,7 @@ def get_family_session_detail(
     db: Session = Depends(get_db),
 ):
     """25 单餐吞咽详情与通俗化事件时间轴（严守家属端零复杂示波器网格边界）。"""
+    _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     sess = (
         db.query(SwallowSession)
         .filter(SwallowSession.id == session_id, SwallowSession.patient_id == patient_id)
@@ -157,6 +155,7 @@ def list_family_alerts(
     db: Session = Depends(get_db),
 ):
     """07 呛水黄金三步急救 SOP 与多家属防重拨协同回执。"""
+    _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     alerts = (
         db.query(Alert)
         .filter(Alert.patient_id == patient_id)
@@ -203,6 +202,7 @@ def family_alert_action(
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if alert is None:
         raise HTTPException(status_code=404, detail="告警不存在")
+    _get_patient_or_404(db, alert.patient_id, current_user, require_medical=True)
 
     now = datetime.utcnow()
     if body.action == "claim":
@@ -266,7 +266,7 @@ def get_family_trends(
     db: Session = Depends(get_db),
 ):
     """08 14 日康复轨迹、舒适度均值、EAT-10 同步与随访医嘱笺。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     rx = (
         db.query(Prescription)
         .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
@@ -335,7 +335,7 @@ def get_voice_and_spoon(
     db: Session = Depends(get_db),
 ):
     """15 餐前粤语叮嘱历史（含已收听回执）+ 三态白瓷勺挂勺核验标准 + 护师反馈条。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     rx = (
         db.query(Prescription)
         .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
@@ -403,7 +403,7 @@ def push_family_voice(
     db: Session = Depends(get_db),
 ):
     """闭环 2：家属 15 录制粤语/普通话叮嘱，实时推送至长辈端 03 首页。"""
-    _get_patient_or_404(db, body.patient_id)
+    _get_patient_or_404(db, body.patient_id, current_user)
     msg = CareMessage(
         patient_id=body.patient_id,
         channel="family_voice",
@@ -431,7 +431,7 @@ def get_thickener_calculator(
     db: Session = Depends(get_db),
 ):
     """27 居家安全食谱库与增稠粉配比动态计算器（自动锁定 31 医师最新 IDDSI 处方）。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     rx = (
         db.query(Prescription)
         .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
@@ -463,7 +463,7 @@ def get_care_circle(
     db: Session = Depends(get_db),
 ):
     """26 照护协同圈、亲情邀请与告警值班分工。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
     bindings = (
         db.query(CareBinding)
         .filter(
@@ -499,7 +499,7 @@ def invite_care_member(
     db: Session = Depends(get_db),
 ):
     """26 新增照护协同圈成员（支持主照护 / 协同家属 / 护工权限隔离）。"""
-    patient = _get_patient_or_404(db, body.patient_id)
+    patient = _get_patient_or_404(db, body.patient_id, current_user)
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
     new_user = User(
         openid=f"wx_invited_{int(datetime.utcnow().timestamp())}_{body.member_name}",
@@ -540,7 +540,7 @@ def get_followup_and_chat(
     db: Session = Depends(get_db),
 ):
     """28 门诊复诊预约摘要单 + 延续护师异步留言板。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     rx = (
         db.query(Prescription)
         .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
@@ -603,7 +603,7 @@ def send_nurse_message(
     db: Session = Depends(get_db),
 ):
     """28 -> 32 家属向延续护师异步提问/传挂勺照，自动在医护端 32 生成护师回访工单。"""
-    patient = _get_patient_or_404(db, body.patient_id)
+    patient = _get_patient_or_404(db, body.patient_id, current_user)
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
     msg = CareMessage(
         patient_id=patient.id,

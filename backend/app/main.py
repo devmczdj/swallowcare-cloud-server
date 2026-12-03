@@ -23,6 +23,7 @@ from .config import (
 from .database import Base, SessionLocal, engine, get_db
 from .models import AuditLog, Device, Organization, Patient, RawDataFile, SwallowSession, User
 from .routers import admin, auth, devices, family, hospital, patient, streams, v1_portal, workstation
+from .security import mask_patient_name, require_roles
 from .simulator import seed_demo_data_if_empty
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -111,7 +112,7 @@ V1_BASELINE_DEPARTMENTS = [
 V1_BENCHMARK_REPORT = {
     "reportId": "RPT-20261122-0108",
     "rawId": "RAW-20261122-8F1A",
-    "subjectName": "张建国",
+    "subjectName": "张*国",
     "gender": "男",
     "age": 68,
     "collectedAt": "2026-11-22 09:16",
@@ -226,7 +227,10 @@ app.add_middleware(
 
 
 @app.get("/api/v1/cloud-hub/summary", tags=["V1.0 云端数据中心只读汇总（零云端算法）"])
-def get_cloud_hub_summary(db: Session = Depends(get_db)):
+def get_cloud_hub_summary(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_roles("admin")),
+):
     """只读汇总接口：查询数据库真实会话/原始文件/审计记录数量，并与 V1.0 四科室基准台账整合返回供 cloud_web 展示。"""
     db_sessions_total = db.query(SwallowSession).count()
     db_simulated_sessions = db.query(SwallowSession).filter(SwallowSession.is_simulated == True).count()  # noqa: E712
@@ -274,7 +278,7 @@ def get_cloud_hub_summary(db: Session = Depends(get_db)):
             {
                 "reportId": sess.session_code,
                 "rawId": rf.file_code if rf else f"RAW-{sess.session_code[-8:]}",
-                "subjectName": pat.full_name if pat else "张建国",
+                "subjectName": mask_patient_name(pat.full_name) if pat else "***",
                 "gender": pat.gender if pat else "男",
                 "age": (2026 - pat.birth_year) if (pat and pat.birth_year) else 68,
                 "collectedAt": sess.started_at.strftime("%Y-%m-%d %H:%M"),
@@ -367,7 +371,10 @@ def get_cloud_hub_summary(db: Session = Depends(get_db)):
 
 
 @app.get("/api/v1/portal/reports/latest", tags=["V1.0 微信小程序应用端（设备查看 · 监测记录 · 上位机结果与趋势只读展示）"])
-def get_v1_portal_latest_probe(db: Session = Depends(get_db)):
+def get_v1_portal_latest_probe(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_roles("admin")),
+):
     """只读探测与标杆摘要接口：供小程序与 H5 交互预览页确认云端只读服务在线状态（零云端算法）。"""
     return {
         "status": "ok",
@@ -376,7 +383,7 @@ def get_v1_portal_latest_probe(db: Session = Depends(get_db)):
         "read_only": True,
         "latest_report_id": V1_BENCHMARK_REPORT["reportId"],
         "raw_file_code": V1_BENCHMARK_REPORT["rawId"],
-        "subject_name": V1_BENCHMARK_REPORT["subjectName"],
+        "subject_name": mask_patient_name(V1_BENCHMARK_REPORT["subjectName"]),
         "device_sn": V1_BENCHMARK_REPORT["deviceId"],
         "checksum": V1_BENCHMARK_REPORT["checksum"],
         "checksum_tail": V1_BENCHMARK_REPORT["checksumTail"],

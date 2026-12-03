@@ -30,17 +30,14 @@ from ..schemas import (
     Eat10SubmitRequest,
     GentleSelfHelpAckRequest,
 )
-from ..security import get_current_user
+from ..security import get_accessible_patient, get_current_user
 from ..translation import score_eat10, translate_prescription_for_elderly
 
 router = APIRouter(prefix="/api/v1/patient", tags=["03/04/14/05/21-24 病患适老关怀大字端 (Track A)"])
 
 
-def _get_patient_or_404(db: Session, patient_id: int) -> Patient:
-    p = db.query(Patient).filter(Patient.id == patient_id).first()
-    if p is None:
-        raise HTTPException(status_code=404, detail="未找到对应长辈档案")
-    return p
+def _get_patient_or_404(db: Session, patient_id: int, user: User) -> Patient:
+    return get_accessible_patient(db, user, patient_id, "未找到对应长辈档案")
 
 
 def _get_or_create_today_checkin(db: Session, patient_id: int) -> DailyCheckin:
@@ -65,7 +62,7 @@ def get_patient_home(
     db: Session = Depends(get_db),
 ):
     """03 今日安心关怀首页（思源宋体暖调问候 + 今日四餐进度 + 女儿粤语叮嘱）。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
     checkin = _get_or_create_today_checkin(db, patient.id)
     latest_voice = (
@@ -128,7 +125,7 @@ def get_patient_diet_guide(
     db: Session = Depends(get_db),
 ):
     """04 这顿怎么吃配餐图解（闭环 1：实时承接 31 医师处方并彻底去英文转译）。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
     rx = (
         db.query(Prescription)
         .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
@@ -167,7 +164,7 @@ def get_patient_ctar_plan(
     db: Session = Depends(get_db),
 ):
     """14 餐前吞咽操语音跟练 & 22 14 天坚持星星日历。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
     rx = (
         db.query(Prescription)
         .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
@@ -217,7 +214,7 @@ def complete_ctar_set(
     db: Session = Depends(get_db),
 ):
     """14 -> 22 完成一组餐前跟练，达标后返回温暖赞许语与星星日历。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
     rx = (
         db.query(Prescription)
         .filter(Prescription.patient_id == patient.id, Prescription.is_active == True)  # noqa: E712
@@ -248,7 +245,7 @@ def submit_comfort_7pt(
     db: Session = Depends(get_db),
 ):
     """05 佩戴松紧 7 区域反馈（闭环 4：同步 08/29；若任一部位 <=2 分勒紧，联动推送家属 18 调松指引）。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
     scores = [max(1, min(7, int(v))) for v in body.region_scores.values()]
     if not scores:
@@ -305,7 +302,7 @@ def get_gentle_self_help(
     db: Session = Depends(get_db),
 ):
     """21 喝水偏急温和自助与一键呼叫家人（零焦虑鼠尾草绿版）。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
     return {
         "patient_id": patient.id,
         "headline": "喝得有点急，先停一下歇一歇",
@@ -328,7 +325,7 @@ def ack_gentle_self_help(
     db: Session = Depends(get_db),
 ):
     """21 温和自助回执。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
     if body.action == "feeling_better":
         return {
             "recorded": True,
@@ -349,7 +346,7 @@ def get_daily_checkin(
     db: Session = Depends(get_db),
 ):
     """23 今日吃喝与餐后口腔清洁打卡本。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
     c = _get_or_create_today_checkin(db, patient.id)
     return {
         "patient_id": patient.id,
@@ -374,7 +371,7 @@ def update_daily_checkin(
     db: Session = Depends(get_db),
 ):
     """23 更新今日吃喝、增稠饮水杯数与防吸入性肺炎口腔清洁打卡。"""
-    _get_patient_or_404(db, patient_id)
+    _get_patient_or_404(db, patient_id, current_user)
     c = _get_or_create_today_checkin(db, patient_id)
     for field_name in (
         "breakfast_done",
@@ -409,7 +406,7 @@ def submit_patient_eat10(
     db: Session = Depends(get_db),
 ):
     """24 大字语音进食自评提交（闭环 4：对长辈隐藏临床焦虑总分，后台自动写入 08 与 29）。"""
-    patient = _get_patient_or_404(db, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
     total, clinical_flag, label = score_eat10(body.item_scores)
 
     scale = ClinicalScale(
@@ -439,6 +436,7 @@ def mark_family_voice_played(
     db: Session = Depends(get_db),
 ):
     """闭环 2 回执：长辈端 03 收听完家属粤语叮嘱后，实时回写 played_at 至家属端 15。"""
+    _get_patient_or_404(db, patient_id, current_user)
     msg = (
         db.query(CareMessage)
         .filter(

@@ -29,7 +29,6 @@ from ..config import (
     HFR_WARN_THRESHOLD,
     NON_DIAGNOSTIC_DISCLAIMER,
     RAW_STORAGE_DIR,
-    WORKSTATION_API_KEY,
 )
 from ..database import get_db
 from ..models import (
@@ -44,7 +43,7 @@ from ..models import (
     WaveformClip,
 )
 from ..schemas import WorkstationRawFileUploadRequest, WorkstationResultIngestRequest
-from ..security import decode_access_token, require_workstation_key
+from ..security import RAW_FILE_ROLES, decode_access_token, require_workstation_key, scope_raw_files, valid_workstation_key
 
 router = APIRouter(prefix="/api/v1/workstation", tags=["V1.0 PC上位机核心数据网关（原始数据校验入库 · 上位机结果存储 · 零云端算法）"])
 
@@ -288,6 +287,28 @@ def ingest_workstation_analysis_result(
 
     idem_key = body.idempotency_key.strip()
     existing_sess = db.query(SwallowSession).filter(SwallowSession.idempotency_key == idem_key).first()
+    patient_id = body.patient_id or device.patient_id
+    if not patient_id:
+        raise HTTPException(status_code=400, detail="终端未绑定受试者档案，请显式传入 patient_id")
+    patient = db.query(Patient).filter(Patient.id == patient_id).first()
+    if patient is None:
+        raise HTTPException(status_code=404, detail=f"受试者档案 ID={patient_id} 不存在")
+    if existing_sess and (existing_sess.device_sn != device.device_sn or existing_sess.patient_id != patient.id):
+        raise HTTPException(status_code=409, detail="幂等键已用于其他终端或受试者的监测会话")
+
+    raw_file: Optional[RawDataFile] = None
+    retry_session_id = existing_sess.id if existing_sess else None
+    if body.raw_file_code:
+        raw_file = db.query(RawDataFile).filter(RawDataFile.file_code == body.raw_file_code).first()
+        if raw_file is None:
+            raise HTTPException(status_code=404, detail=f"关联的原始数据文件 {body.raw_file_code} 不存在，请先上传原始数据")
+        if (
+            raw_file.device_sn != device.device_sn
+            or raw_file.patient_id not in (None, patient.id)
+            or raw_file.session_id not in (None, retry_session_id)
+        ):
+            raise HTTPException(status_code=409, detail="原始数据文件已归属其他终端、受试者或监测会话")
+
     if existing_sess is not None:
         _write_audit(
             db,
@@ -314,19 +335,6 @@ def ingest_workstation_analysis_result(
             "avg_interval_s": existing_sess.avg_interval_s,
             "cloud_signal_analysis_performed": False,
         }
-
-    patient_id = body.patient_id or device.patient_id
-    if not patient_id:
-        raise HTTPException(status_code=400, detail="终端未绑定受试者档案，请显式传入 patient_id")
-    patient = db.query(Patient).filter(Patient.id == patient_id).first()
-    if patient is None:
-        raise HTTPException(status_code=404, detail=f"受试者档案 ID={patient_id} 不存在")
-
-    raw_file: Optional[RawDataFile] = None
-    if body.raw_file_code:
-        raw_file = db.query(RawDataFile).filter(RawDataFile.file_code == body.raw_file_code).first()
-        if raw_file is None:
-            raise HTTPException(status_code=404, detail=f"关联的原始数据文件 {body.raw_file_code} 不存在，请先上传原始数据")
 
     now = datetime.utcnow()
     started_at = now
@@ -517,24 +525,25 @@ def download_raw_data_file(
     db: Session = Depends(get_db),
 ):
     """V1.0 原始数据受控下载（校验上位机网关凭证或已认证医护/管理员 JWT，并强制记入审计日志）。"""
-    actor_type = ""
-    actor_id = ""
-    actor_name = ""
-    if x_workstation_key and x_workstation_key == WORKSTATION_API_KEY:
+    user = None
+    if valid_workstation_key(x_workstation_key):
         actor_type, actor_id, actor_name = "workstation", "PC-Workstation", "PC上位机网关"
     elif authorization and authorization.lower().startswith("bearer "):
         token = authorization.split(" ", 1)[1].strip()
         payload = decode_access_token(token)
         user = db.query(User).filter(User.id == int(payload["sub"])).first()
-        if user is None or user.role not in {"doctor", "slp", "nurse", "admin", "researcher"}:
+        if user is None or user.role not in RAW_FILE_ROLES:
             raise HTTPException(status_code=403, detail="当前角色无权下载原始生理数据文件")
         actor_type, actor_id, actor_name = "user", str(user.id), user.display_name
     else:
         raise HTTPException(status_code=401, detail="下载原始数据需提供有效鉴权凭证（Bearer JWT 或 X-Workstation-Key）")
 
-    rf = db.query(RawDataFile).filter(RawDataFile.file_code == file_code).first()
+    files = db.query(RawDataFile).filter(RawDataFile.file_code == file_code)
+    rf = files.first()
     if rf is None:
         raise HTTPException(status_code=404, detail=f"原始数据文件 {file_code} 不存在")
+    if user is not None and scope_raw_files(files, db, user).first() is None:
+        raise HTTPException(status_code=403, detail="当前账号无权下载该原始数据文件")
 
     # Resolve stored bytes on disk
     disk_file = RAW_STORAGE_DIR / f"{rf.file_code}.{rf.file_format}"

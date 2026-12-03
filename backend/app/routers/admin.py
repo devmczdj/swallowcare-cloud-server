@@ -12,7 +12,7 @@ from ..config import ARCHITECTURE_VERSION, CLOUD_SIGNAL_ANALYSIS_ENABLED
 from ..database import get_db
 from ..models import Alert, AuditLog, CareBinding, Device, Organization, Patient, RawDataFile, SwallowSession, User
 from ..schemas import AdminDeviceLifecycleRequest, AdminDeviceRegisterRequest, OrganizationCreateRequest
-from ..security import mask_patient_name, require_roles
+from ..security import RAW_FILE_ROLES, mask_patient_name, require_roles, scope_raw_files
 
 router = APIRouter(prefix="/api/v1/admin", tags=["V1.0 云端数据管理平台（组织管理 · 终端台账 · 原始数据索引 · 权限审计）"])
 
@@ -233,11 +233,11 @@ def create_organization(
 def list_raw_data_files(
     device_sn: Optional[str] = Query(default=None),
     upload_source: Optional[str] = Query(default=None, description="usb_realtime | sd_offline_import"),
-    admin: User = Depends(require_roles("admin", "doctor", "slp", "researcher")),
+    user: User = Depends(require_roles(*RAW_FILE_ROLES)),
     db: Session = Depends(get_db),
 ):
     """V1.0 云端原始数据索引台账（校验 SHA-256 指纹、关联监测记录与下载链接）。"""
-    q = db.query(RawDataFile).order_by(RawDataFile.uploaded_at.desc())
+    q = scope_raw_files(db.query(RawDataFile), db, user).order_by(RawDataFile.uploaded_at.desc())
     if device_sn:
         q = q.filter(RawDataFile.device_sn == device_sn.strip().upper())
     if upload_source:
