@@ -43,6 +43,7 @@ from ..models import (
 from ..schemas import (
     NurseTicketReplyRequest,
     PrescriptionIssueRequest,
+    SessionFinalSignoffRequest,
     VvstFoisSubmitRequest,
     WaveformReviewRequest,
     WstSubmitRequest,
@@ -70,6 +71,61 @@ GRADE_PRIORITY = {"IV": 0, "III": 1, "II": 2, "I": 3}
 def _require_professional_role(clinician: User) -> None:
     if clinician.role not in {"doctor", "slp"}:
         raise HTTPException(status_code=403, detail="专业精读和改判仅向医生与言语治疗师开放")
+
+
+RULE_AI_CATEGORIES = {"delay", "wet_voice", "wet_cough", "artifact"}
+
+
+def _session_pdf_archive(patient: Patient, sess: SwallowSession) -> dict:
+    report = sess.workstation_report()
+    patient_file_code, session_file_code = (
+        re.sub(r"[^A-Za-z0-9-]+", "_", code).strip("_") or "unknown"
+        for code in (patient.patient_code, sess.session_code)
+    )
+    filename = f"SwallowCare_{patient_file_code}_{session_file_code}_v{sess.recompute_version}.pdf"
+    archive = report.get("pdf_archive")
+    archived = (
+        isinstance(archive, dict)
+        and archive.get("status") == "archived"
+        and archive.get("filename") == filename
+    )
+    return {
+        "filename": filename,
+        "status": "archived" if archived else "pending_workstation_pdf",
+        "description": "正式 PDF 归档由 V1.0 PC 上位机生成并上传。",
+    }
+
+
+def _load_session_final_report(db: Session, sess: SwallowSession) -> Optional[dict]:
+    rows = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.action == "session_final_signoff",
+            AuditLog.resource_type == "swallow_session",
+            AuditLog.resource_code == sess.session_code,
+        )
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .all()
+    )
+    for row in rows:
+        try:
+            detail = json.loads(row.detail_json or "{}")
+        except json.JSONDecodeError:
+            continue
+        if detail.get("recompute_version") == sess.recompute_version:
+            return {
+                "audit_id": row.id,
+                "session_id": sess.id,
+                "recompute_version": sess.recompute_version,
+                "signed_at": row.created_at.isoformat() + "Z",
+                "signed_by": detail.get("signed_by") or row.actor_name,
+                "signed_by_role": detail.get("signed_by_role") or "",
+                "opinion": detail.get("opinion") or "",
+                "resolutions": detail.get("resolutions") or [],
+                "archive_status": detail.get("archive_status") or "pending_workstation_pdf",
+                "filename": detail.get("filename") or "",
+            }
+    return None
 
 
 def _impedance(device: Optional[Device]) -> dict:
@@ -327,15 +383,7 @@ def get_patient_assessment(
             StreamMarker.session_id == sess.id, StreamMarker.bolus_type != "rest_baseline"
         ).count()
         missing_marker = missing_marker or marker_count < sess.total_swallows
-    patient_file_code, session_file_code = (
-        re.sub(r"[^A-Za-z0-9-]+", "_", code).strip("_") or "unknown" for code in (patient.patient_code, sess.session_code)
-    )
-    filename = f"SwallowCare_{patient_file_code}_{session_file_code}_v{sess.recompute_version}.pdf"
-    archive = report.get("pdf_archive")
-    archived = (
-        isinstance(archive, dict) and archive.get("status") == "archived"
-        and archive.get("filename") == filename
-    )
+    pdf_archive = _session_pdf_archive(patient, sess)
     raw_suspected_count = sess.abnormal_event_count or sum(c.ai_category in SUSPECTED_CATEGORIES for c in clips)
     removed = sum(c.ai_category in SUSPECTED_CATEGORIES and c.review_status in REVIEWED_NON_SUSPECTED for c in clips)
     added = sum(c.ai_category not in SUSPECTED_CATEGORIES and c.review_status in REVIEWED_SUSPECTED for c in clips)
@@ -398,10 +446,8 @@ def get_patient_assessment(
             "unsynced": sess.sync_status != "synced",
             "missing_marker": missing_marker,
         },
-        "pdf_archive": {
-            "filename": filename, "status": "archived" if archived else "pending_workstation_pdf",
-            "description": "正式 PDF 归档由 V1.0 PC 上位机生成并上传。",
-        },
+        "pdf_archive": pdf_archive,
+        "final_report": _load_session_final_report(db, sess),
         "waveform_clip_count": len(clips),
         "has_active_prescription": rx is not None,
         "recommended_prescription_preview": {
@@ -611,6 +657,87 @@ def get_review_audit(
     ]
 
 
+@router.post("/sessions/{session_id}/final")
+def submit_session_final_signoff(
+    session_id: int,
+    body: SessionFinalSignoffRequest,
+    clinician: User = Depends(require_verified_clinician),
+    db: Session = Depends(get_db),
+):
+    """11 临床复核定稿签发：校验全部规则建议已处置并写入不可篡改审计账本。"""
+    _require_professional_role(clinician)
+    sess = db.query(SwallowSession).filter(SwallowSession.id == session_id).with_for_update().first()
+    if sess is None:
+        raise HTTPException(status_code=404, detail="监测会话不存在")
+    patient = get_accessible_patient(db, clinician, sess.patient_id, "监测会话不存在", require_medical=True)
+
+    if _load_session_final_report(db, sess) is not None:
+        raise HTTPException(status_code=409, detail="该版本评估会话已签发定稿，不可重复签发")
+
+    clips = (
+        db.query(WaveformClip)
+        .filter(WaveformClip.session_id == sess.id)
+        .order_by(WaveformClip.clip_index.asc())
+        .all()
+    )
+    clip_ids = {c.id for c in clips}
+    required_rule_ids = {c.id for c in clips if c.ai_category in RULE_AI_CATEGORIES}
+
+    resolution_map: dict[int, str] = {}
+    for item in body.resolutions:
+        if item.clip_id not in clip_ids:
+            raise HTTPException(status_code=422, detail=f"切片 #{item.clip_id} 不属于当前评估会话")
+        if item.clip_id in resolution_map:
+            raise HTTPException(status_code=422, detail=f"切片 #{item.clip_id} 存在重复的规则处置项")
+        resolution_map[item.clip_id] = item.decision
+
+    if not required_rule_ids.issubset(resolution_map.keys()):
+        raise HTTPException(status_code=422, detail="存在未处理的规则建议项，请全部接受或拒绝后再定稿")
+
+    pdf_archive = _session_pdf_archive(patient, sess)
+    resolutions_pairs = [[cid, decision] for cid, decision in resolution_map.items()]
+    detail = {
+        "session_id": sess.id,
+        "patient_code": patient.patient_code,
+        "recompute_version": sess.recompute_version,
+        "signed_by": clinician.display_name,
+        "signed_by_role": clinician.role,
+        "opinion": body.opinion.strip(),
+        "resolutions": resolutions_pairs,
+        "archive_status": pdf_archive["status"],
+        "filename": pdf_archive["filename"],
+    }
+    now = datetime.utcnow()
+    audit_row = AuditLog(
+        actor_type="user",
+        actor_id=str(clinician.id),
+        actor_name=clinician.display_name,
+        organization_id=clinician.organization_id,
+        action="session_final_signoff",
+        resource_type="swallow_session",
+        resource_code=sess.session_code,
+        status="success",
+        detail_json=json.dumps(detail, ensure_ascii=False),
+        created_at=now,
+    )
+    db.add(audit_row)
+    db.commit()
+    db.refresh(audit_row)
+
+    return {
+        "audit_id": audit_row.id,
+        "session_id": sess.id,
+        "recompute_version": sess.recompute_version,
+        "signed_at": audit_row.created_at.isoformat() + "Z",
+        "signed_by": clinician.display_name,
+        "signed_by_role": clinician.role,
+        "opinion": detail["opinion"],
+        "resolutions": resolutions_pairs,
+        "archive_status": detail["archive_status"],
+        "filename": detail["filename"],
+    }
+
+
 @router.post("/scales/wst")
 def submit_wst_scale(
     body: WstSubmitRequest,
@@ -802,6 +929,22 @@ def issue_prescription(
         is_active=True,
     )
     db.add(rx)
+    db.add(
+        AuditLog(
+            actor_type="user",
+            actor_id=str(clinician.id),
+            actor_name=clinician.display_name,
+            organization_id=clinician.organization_id,
+            action="prescription_issue",
+            resource_type="prescription",
+            resource_code=f"RX-{patient.patient_code}-v{next_version}",
+            status="success",
+            detail_json=json.dumps(
+                {"patient_code": patient.patient_code, "version_id": next_version},
+                ensure_ascii=False,
+            ),
+        )
+    )
     db.commit()
     db.refresh(rx)
 

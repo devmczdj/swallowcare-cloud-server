@@ -165,6 +165,16 @@ class WaveformReviewRequest(BaseModel):
     recomputed_ptt_s: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
 
 
+class RuleResolutionItem(BaseModel):
+    clip_id: int
+    decision: Literal["accept", "reject"]
+
+
+class SessionFinalSignoffRequest(BaseModel):
+    opinion: str = Field(default="", max_length=3000)
+    resolutions: List[RuleResolutionItem] = Field(default_factory=list)
+
+
 class WstSubmitRequest(BaseModel):
     patient_id: int
     elapsed_sec: float = Field(..., gt=0.0, le=120.0)
@@ -210,10 +220,31 @@ class AdminDeviceRegisterRequest(BaseModel):
     connection_mode: str = Field(default="usb_sd_gateway", description="usb_sd_gateway | 4g_v2_reserved")
     sensor_channels_label: str = Field(default="2×SEMG + Sound + Vib.(机械振动)")
     sim_iccid: str = Field(default="")
+    last_workstation_id: str = Field(default="")
+    online_status: Literal["online", "offline"] = "online"
 
 
 class AdminDeviceLifecycleRequest(BaseModel):
     lifecycle_status: str = Field(..., description="registered | bound | fault | retired")
+    organization_id: Optional[int] = Field(default=None)
+    hospital_name: Optional[str] = Field(default=None)
+    last_workstation_id: Optional[str] = Field(default=None)
+    online_status: Optional[Literal["online", "offline"]] = Field(default=None)
+
+
+class AdminMemberCreateRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=64)
+    password: str = Field(..., min_length=6, max_length=128)
+    display_name: str = Field(..., min_length=1, max_length=64)
+    role: Literal["doctor", "slp", "nurse", "admin", "researcher"]
+    organization_id: int
+    badge_no: str = Field(default="", max_length=64)
+    phone: str = Field(default="", max_length=32)
+
+
+class AdminBindingUpdateRequest(BaseModel):
+    relation_label: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    can_view_medical: Optional[bool] = Field(default=None)
 
 
 class OrganizationCreateRequest(BaseModel):

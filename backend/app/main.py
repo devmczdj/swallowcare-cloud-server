@@ -24,10 +24,10 @@ from .config import (
     CORS_ALLOWED_ORIGINS,
 )
 from .database import Base, SessionLocal, engine, get_db
-from .models import AuditLog, Device, Organization, Patient, RawDataFile, SwallowSession, User
+from .models import AuditLog, CareBinding, Device, Organization, Patient, RawDataFile, SwallowSession, User
 from .phase2_migration import ensure_user_credential_columns
 from .routers import admin, auth, devices, family, hospital, patient, streams, v1_portal, workstation
-from .security import mask_patient_name, require_roles
+from .security import mask_patient_name, mask_phone, require_roles
 from .simulator import seed_demo_data_if_empty
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -168,8 +168,13 @@ def _format_audit_log_for_cloud_web(
         "research_export": "导出",
         "report_export": "导出",
         "device_register": "绑定",
+        "device_lifecycle": "绑定",
+        "device_unbind": "绑定",
         "org_create": "绑定",
+        "member_create": "成员",
+        "binding_update": "授权",
         "waveform_review": "复核",
+        "session_final_signoff": "定稿",
         "prescription_issue": "处方",
     }
     action_label = action_map.get(
@@ -198,15 +203,44 @@ def _format_audit_log_for_cloud_web(
         note = detail_obj.get("reviewer_note") or ""
         suffix = f"（备注：{note}）" if note else ""
         detail_text = f"{operator_name} 复核了波形切片 {row.resource_code}（{from_s} → {to_s}）{suffix}。"
+    elif row.action == "session_final_signoff":
+        detail_text = f"{operator_name} 完成了会话 {row.resource_code} 的临床复核定稿并锁定审计。"
     elif row.action == "prescription_issue":
         detail_text = f"{operator_name} 签发并更新了患者处方 {row.resource_code}。"
     elif row.action == "device_register":
-        detail_text = f"{operator_name} 登记了采集设备 {row.resource_code} 并完成科室台账建档。"
+        ws_label = detail_obj.get("workstation")
+        ws_part = f"（工位 {ws_label}）" if ws_label else ""
+        detail_text = f"{operator_name} 登记了采集设备 {row.resource_code}{ws_part}并完成科室台账建档。"
+    elif row.action == "device_lifecycle":
+        hosp = detail_obj.get("hospital_name") or "当前协作机构"
+        ws_label = detail_obj.get("workstation")
+        ws_part = f"，工位：{ws_label}" if ws_label else ""
+        detail_text = (
+            f"{operator_name} 调整设备 {row.resource_code} 状态为「{detail_obj.get('lifecycle_status', '')}」"
+            f"（归属：{hosp}{ws_part}）。"
+        )
+    elif row.action == "device_unbind":
+        detail_text = f"{operator_name} 解除了采集设备 {row.resource_code} 的受试者／终端绑定，历史报告保持不变。"
+    elif row.action == "member_create":
+        role_cn = {
+            "admin": "平台系统管理员",
+            "doctor": "临床医生",
+            "slp": "言语治疗师",
+            "nurse": "临床护士",
+            "researcher": "科研人员",
+        }.get(detail_obj.get("role", ""), detail_obj.get("role", ""))
+        member_name = detail_obj.get("display_name") or row.resource_code
+        detail_text = f"{operator_name} 新增协作机构成员 {member_name}（账号 {row.resource_code}，角色：{role_cn}）。"
+    elif row.action == "binding_update":
+        rel_label = detail_obj.get("relation_label") or "只读授权"
+        detail_text = f"{operator_name} 调整了设备 {row.resource_code} 的受试者只读查阅授权（{rel_label}）。"
     elif row.action == "org_create":
         org_title = detail_obj.get("org_name") or row.resource_code
         detail_text = f"{operator_name} 新增协作科室档案「{org_title}」（编码 {row.resource_code}）。"
     else:
         detail_text = f"{operator_name} 执行了 {row.action}（对象 {row.resource_code}，状态 {row.status}）。"
+
+    detail_text = mask_phone(detail_text)
 
     org = org_map.get(row.organization_id) if (org_map and row.organization_id) else None
     dept_id = org.org_code if org else "unassigned"
@@ -419,6 +453,8 @@ def get_cloud_hub_live(
     sessions_rows = db.query(SwallowSession).order_by(SwallowSession.started_at.desc()).all()
     raw_rows = db.query(RawDataFile).order_by(RawDataFile.uploaded_at.desc()).all()
     users_rows = db.query(User).order_by(User.id.asc()).all()
+    user_map = {u.id: u for u in users_rows}
+    bindings_rows = db.query(CareBinding).order_by(CareBinding.id.asc()).all()
     audit_rows = db.query(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(100).all()
 
     raw_by_session: dict[int, RawDataFile] = {}
@@ -502,9 +538,24 @@ def get_cloud_hub_live(
         else:
             dev_status = "idle"
         impedances = [v for v in (d.z_ref_kohm, d.z_emg1_kohm, d.z_emg2_kohm, d.z_mic_kohm, d.z_pdt_kohm) if v is not None]
+        active_bindings = []
+        if d.patient_id is not None:
+            for b in bindings_rows:
+                if b.device_sn == d.device_sn and b.patient_id == d.patient_id:
+                    bu = user_map.get(b.user_id)
+                    active_bindings.append({
+                        "bindingId": b.id,
+                        "userName": bu.display_name if bu else "授权用户",
+                        "userRole": bu.role if bu else "family",
+                        "relationRole": b.relation_role,
+                        "relationLabel": b.relation_label,
+                        "canViewMedical": bool(b.can_view_medical),
+                        "phoneMasked": mask_phone(bu.phone_masked if bu else None),
+                    })
         devices.append({
             "id": d.device_sn,
             "deviceSn": d.device_sn,
+            "organizationId": d.organization_id,
             "deptId": dept_id,
             "deptName": dept_name,
             "hospitalName": d.hospital_name,
@@ -522,6 +573,7 @@ def get_cloud_hub_live(
             "subjectName": mask_patient_name(pat.full_name) if pat else None,
             "patientCode": pat.patient_code if pat else None,
             "unbound": d.patient_id is None,
+            "bindings": active_bindings,
             "lastHeartbeatAt": d.last_heartbeat_at.strftime("%Y-%m-%d %H:%M"),
         })
 
@@ -563,7 +615,7 @@ def get_cloud_hub_live(
             "username": u.username,
             "displayName": u.display_name,
             "role": u.role,
-            "phoneMasked": u.phone_masked or "—",
+            "phoneMasked": mask_phone(u.phone_masked),
             "deptId": dept_id,
             "deptName": dept_name,
             "badgeNo": u.badge_no or "—",

@@ -5,14 +5,21 @@ from __future__ import annotations
 from datetime import datetime
 import json
 from typing import Optional
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..config import ARCHITECTURE_VERSION, CLOUD_SIGNAL_ANALYSIS_ENABLED
 from ..database import get_db
 from ..models import Alert, AuditLog, CareBinding, Device, Organization, Patient, RawDataFile, SwallowSession, User
-from ..schemas import AdminDeviceLifecycleRequest, AdminDeviceRegisterRequest, OrganizationCreateRequest
-from ..security import RAW_FILE_ROLES, mask_patient_name, require_roles, scope_raw_files
+from ..schemas import (
+    AdminBindingUpdateRequest,
+    AdminDeviceLifecycleRequest,
+    AdminDeviceRegisterRequest,
+    AdminMemberCreateRequest,
+    OrganizationCreateRequest,
+)
+from ..security import RAW_FILE_ROLES, hash_password, mask_patient_name, mask_phone, require_roles, scope_raw_files
 
 router = APIRouter(prefix="/api/v1/admin", tags=["V1.0 云端数据管理平台（组织管理 · 终端台账 · 原始数据索引 · 权限审计）"])
 
@@ -93,15 +100,28 @@ def register_new_device(
     sn = body.device_sn.strip().upper()
     if db.query(Device).filter(Device.device_sn == sn).first():
         raise HTTPException(status_code=409, detail=f"设备 {sn} 已注册")
+    org = None
+    if body.organization_id is not None:
+        org = db.query(Organization).filter(Organization.id == body.organization_id).first()
+        if org is None:
+            raise HTTPException(status_code=404, detail="指定的协作机构不存在")
+    hospital_name = body.hospital_name.strip()
+    if org and "hospital_name" not in body.model_fields_set:
+        hospital_name = org.org_name
+    elif not hospital_name and org:
+        hospital_name = org.org_name
+
+    workstation_id = body.last_workstation_id.strip() or (f"{org.org_code}-WS-01" if org else "PC-WS-LAB-01")
     dev = Device(
         device_sn=sn,
         organization_id=body.organization_id,
-        hospital_name=body.hospital_name,
+        hospital_name=hospital_name or "华南康复随访中心",
         connection_mode=body.connection_mode,
         sensor_channels_label=body.sensor_channels_label,
+        last_workstation_id=workstation_id,
         sim_iccid=body.sim_iccid,
         lifecycle_status="registered",
-        online_status="online",
+        online_status=body.online_status,
         battery_pct=100,
         last_heartbeat_at=datetime.utcnow(),
     )
@@ -116,11 +136,22 @@ def register_new_device(
             resource_type="device",
             resource_code=sn,
             status="success",
-            detail_json=json.dumps({"connection_mode": body.connection_mode}, ensure_ascii=False),
+            detail_json=json.dumps(
+                {"connection_mode": body.connection_mode, "workstation": workstation_id},
+                ensure_ascii=False,
+            ),
         )
     )
     db.commit()
-    return {"registered": True, "device_sn": dev.device_sn, "lifecycle_status": dev.lifecycle_status}
+    return {
+        "registered": True,
+        "device_sn": dev.device_sn,
+        "organization_id": dev.organization_id,
+        "hospital_name": dev.hospital_name,
+        "last_workstation_id": dev.last_workstation_id,
+        "lifecycle_status": dev.lifecycle_status,
+        "online_status": dev.online_status,
+    }
 
 
 @router.patch("/devices/{device_sn}/lifecycle")
@@ -130,18 +161,180 @@ def update_device_lifecycle(
     admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
-    """设备报废/故障/恢复生命周期管理。"""
+    """设备报废/故障/恢复及所属科室调拨生命周期管理。"""
     if body.lifecycle_status not in {"registered", "bound", "fault", "retired"}:
         raise HTTPException(status_code=400, detail="无效的生命周期状态")
     dev = db.query(Device).filter(Device.device_sn == device_sn.strip().upper()).first()
     if dev is None:
         raise HTTPException(status_code=404, detail="设备不存在")
+    if body.organization_id is not None:
+        org = db.query(Organization).filter(Organization.id == body.organization_id).first()
+        if org is None:
+            raise HTTPException(status_code=404, detail="指定的协作机构不存在")
+        dev.organization_id = org.id
+        dev.hospital_name = org.org_name
+    if body.hospital_name:
+        dev.hospital_name = body.hospital_name.strip()
+    if body.last_workstation_id is not None:
+        dev.last_workstation_id = body.last_workstation_id.strip()
+
     dev.lifecycle_status = body.lifecycle_status
     if body.lifecycle_status in {"registered", "retired"}:
         dev.patient_id = None
         dev.online_status = "offline"
+    if body.online_status is not None and body.lifecycle_status != "retired":
+        dev.online_status = body.online_status
+
+    db.add(
+        AuditLog(
+            actor_type="user",
+            actor_id=str(admin.id),
+            actor_name=admin.display_name,
+            organization_id=dev.organization_id,
+            action="device_lifecycle",
+            resource_type="device",
+            resource_code=dev.device_sn,
+            status="success",
+            detail_json=json.dumps(
+                {
+                    "lifecycle_status": dev.lifecycle_status,
+                    "online_status": dev.online_status,
+                    "hospital_name": dev.hospital_name,
+                    "workstation": dev.last_workstation_id,
+                },
+                ensure_ascii=False,
+            ),
+        )
+    )
     db.commit()
-    return {"updated": True, "device_sn": dev.device_sn, "lifecycle_status": dev.lifecycle_status}
+    return {
+        "updated": True,
+        "device_sn": dev.device_sn,
+        "organization_id": dev.organization_id,
+        "hospital_name": dev.hospital_name,
+        "last_workstation_id": dev.last_workstation_id,
+        "lifecycle_status": dev.lifecycle_status,
+        "online_status": dev.online_status,
+    }
+
+
+@router.post("/members")
+def create_admin_member(
+    body: AdminMemberCreateRequest,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    """管理员新增协作机构成员账号（写入数据库与脱敏审计）。"""
+    org = db.query(Organization).filter(Organization.id == body.organization_id).first()
+    if org is None:
+        raise HTTPException(status_code=404, detail="所属协作机构不存在")
+    username = body.username.strip()
+    if not username:
+        raise HTTPException(status_code=422, detail="登录账号不能为空")
+    existing = db.query(User).filter(User.username == username).first()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail=f"账号 {username} 已存在")
+
+    phone_masked = mask_phone(body.phone)
+    display_name = body.display_name.strip()
+    badge_no = body.badge_no.strip()
+    user = User(
+        openid=f"local_{username}_{uuid.uuid4().hex[:8]}",
+        username=username,
+        password_hash=hash_password(body.password),
+        organization_id=org.id,
+        role=body.role,
+        display_name=display_name,
+        phone_masked=phone_masked,
+        hospital_name=org.org_name,
+        badge_no=badge_no,
+        badge_verified=True,
+        consent_signed_at=datetime.utcnow(),
+    )
+    db.add(user)
+    db.flush()
+    db.add(
+        AuditLog(
+            actor_type="user",
+            actor_id=str(admin.id),
+            actor_name=admin.display_name,
+            organization_id=org.id,
+            action="member_create",
+            resource_type="user",
+            resource_code=username,
+            status="success",
+            detail_json=json.dumps(
+                {
+                    "display_name": display_name,
+                    "role": body.role,
+                    "badge_no": badge_no or "—",
+                    "phone_masked": phone_masked,
+                },
+                ensure_ascii=False,
+            ),
+        )
+    )
+    db.commit()
+    db.refresh(user)
+    return {
+        "created": True,
+        "user": {
+            "id": user.id,
+            "username": user.username,
+            "display_name": user.display_name,
+            "role": user.role,
+            "dept_code": org.org_code,
+            "dept_name": org.org_name,
+            "badge_no": user.badge_no or "—",
+            "phone_masked": user.phone_masked,
+        },
+    }
+
+
+@router.patch("/bindings/{binding_id}")
+def update_care_binding(
+    binding_id: int,
+    body: AdminBindingUpdateRequest,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    """管理员更新设备与受试者/家属的只读查阅授权属性。"""
+    binding = db.query(CareBinding).filter(CareBinding.id == binding_id).first()
+    if binding is None:
+        raise HTTPException(status_code=404, detail="授权绑定记录不存在")
+    if body.relation_label is not None:
+        binding.relation_label = body.relation_label.strip()
+    if body.can_view_medical is not None:
+        binding.can_view_medical = body.can_view_medical
+    dev = db.query(Device).filter(Device.device_sn == binding.device_sn).first()
+    db.add(
+        AuditLog(
+            actor_type="user",
+            actor_id=str(admin.id),
+            actor_name=admin.display_name,
+            organization_id=dev.organization_id if dev else admin.organization_id,
+            action="binding_update",
+            resource_type="care_binding",
+            resource_code=binding.device_sn,
+            status="success",
+            detail_json=json.dumps(
+                {
+                    "binding_id": binding.id,
+                    "relation_label": binding.relation_label,
+                    "can_view_medical": bool(binding.can_view_medical),
+                },
+                ensure_ascii=False,
+            ),
+        )
+    )
+    db.commit()
+    return {
+        "updated": True,
+        "binding_id": binding.id,
+        "device_sn": binding.device_sn,
+        "relation_label": binding.relation_label,
+        "can_view_medical": bool(binding.can_view_medical),
+    }
 
 
 @router.get("/bindings")

@@ -2060,3 +2060,166 @@ def test_clinical_seed_builds_isolated_multi_institution_dataset_and_verifiable_
     finally:
         app.dependency_overrides.pop(get_db, None)
         db_engine.dispose()
+
+
+def test_session_final_signoff_persists_across_clinicians_and_enforces_rules(client, phase1_scope):
+    from uuid import uuid4
+
+    from app.database import SessionLocal
+    from app.models import WaveformClip
+
+    (org_id, patient_id, device_sn), (other_org_id, _, _) = phase1_scope
+    with SessionLocal() as db:
+        sess = _phase1_session(db, patient_id, device_sn, "final", recompute_version=2, total_swallows=5)
+        rule_clip = WaveformClip(
+            clip_code=f"CLIP-F1-{uuid4().hex[:6]}",
+            session_id=sess.id,
+            patient_id=patient_id,
+            clip_index=1,
+            trigger_time_label="12:01:00",
+            ai_category="wet_voice",
+            ai_summary="测试湿音切片",
+            channels_json=json.dumps({"emg1_uv": [0.0], "emg2_uv": [0.0], "pvdf_kpa": [0.0], "audio_db": [0.0]}),
+        )
+        ok_clip = WaveformClip(
+            clip_code=f"CLIP-F2-{uuid4().hex[:6]}",
+            session_id=sess.id,
+            patient_id=patient_id,
+            clip_index=2,
+            trigger_time_label="12:02:00",
+            ai_category="normal",
+            ai_summary="正常切片",
+            channels_json=json.dumps({"emg1_uv": [0.0], "emg2_uv": [0.0], "pvdf_kpa": [0.0], "audio_db": [0.0]}),
+        )
+        db.add_all([rule_clip, ok_clip])
+        db.commit()
+        session_id = sess.id
+        rule_clip_id = rule_clip.id
+
+    nurse = _phase1_user("nurse", org_id=org_id, badge=True)
+    doctor = _phase1_user("doctor", org_id=org_id, badge=True, display_name="主治张医生")
+    colleague_slp = _phase1_user("slp", org_id=org_id, badge=True, display_name="协同王治疗师")
+    outsider = _phase1_user("doctor", org_id=other_org_id, badge=True)
+    admin = _headers(_login(client, "admin")["access_token"])
+
+    endpoint = f"/api/v1/hospital/sessions/{session_id}/final"
+    assert client.post(endpoint, headers=nurse, json={"opinion": "无权", "resolutions": []}).status_code == 403
+    assert client.post(endpoint, headers=outsider, json={
+        "opinion": "跨机构", "resolutions": [{"clip_id": rule_clip_id, "decision": "accept"}],
+    }).status_code == 403
+    assert client.post("/api/v1/hospital/sessions/999999/final", headers=doctor, json={
+        "opinion": "不存在", "resolutions": [],
+    }).status_code == 404
+    assert client.post(endpoint, headers=doctor, json={"opinion": "漏规则", "resolutions": []}).status_code == 422
+
+    ok = client.post(endpoint, headers=doctor, json={
+        "opinion": "建议结合 VFSS 复核。",
+        "resolutions": [{"clip_id": rule_clip_id, "decision": "accept"}],
+    })
+    assert ok.status_code == 200, ok.text
+    saved = ok.json()
+    assert saved["signed_by"] == "主治张医生"
+    assert saved["opinion"] == "建议结合 VFSS 复核。"
+    assert saved["resolutions"] == [[rule_clip_id, "accept"]]
+
+    dup = client.post(endpoint, headers=colleague_slp, json={
+        "opinion": "重复定稿", "resolutions": [{"clip_id": rule_clip_id, "decision": "reject"}],
+    })
+    assert dup.status_code == 409
+
+    for h in (doctor, colleague_slp):
+        assess = client.get(
+            f"/api/v1/hospital/patients/{patient_id}/assessment",
+            params={"session_id": session_id},
+            headers=h,
+        )
+        assert assess.status_code == 200
+        assert assess.json()["final_report"]["signed_by"] == "主治张医生"
+        assert assess.json()["final_report"]["opinion"] == "建议结合 VFSS 复核。"
+
+    hub = client.get("/api/v1/cloud-hub/live", headers=admin).json()
+    assert any(log["actionType"] == "定稿" and "临床复核定稿" in log["detail"] for log in hub["operation_logs"])
+
+
+def test_admin_member_device_binding_writes_persist_and_mask_phones(client, phase1_scope):
+    from uuid import uuid4
+
+    from app.database import SessionLocal
+    from app.models import CareBinding, Device, Organization
+
+    (org_id, patient_id, device_sn), (other_org_id, _, _) = phase1_scope
+    family = _phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=False, display_name="家属测试")
+    with SessionLocal() as db:
+        binding_id = (
+            db.query(CareBinding)
+            .filter(CareBinding.device_sn == device_sn, CareBinding.patient_id == patient_id)
+            .order_by(CareBinding.id.desc())
+            .first()
+            .id
+        )
+        other_org_name = db.get(Organization, other_org_id).org_name
+
+    admin = _headers(_login(client, "admin")["access_token"])
+    raw_phone = "13800138899"
+    uname = f"rn_test_{uuid4().hex[:6]}"
+    created = client.post("/api/v1/admin/members", headers=admin, json={
+        "username": uname,
+        "password": "Password123",
+        "display_name": "陈护师",
+        "role": "nurse",
+        "organization_id": org_id,
+        "badge_no": "RN-9988",
+        "phone": raw_phone,
+    })
+    assert created.status_code == 200, created.text
+    assert created.json()["user"]["phone_masked"] == "138****8899"
+    assert client.post("/api/v1/admin/members", headers=admin, json={
+        "username": uname, "password": "Password123", "display_name": "重复", "role": "nurse", "organization_id": org_id,
+    }).status_code == 409
+    assert client.post("/api/v1/auth/login", json={
+        "username": uname, "password": "Password123", "accept_consent": True,
+    }).status_code == 200
+
+    new_sn = f"NS-NEW-{uuid4().hex[:5].upper()}"
+    reg = client.post("/api/v1/admin/devices/register", headers=admin, json={
+        "device_sn": new_sn,
+        "organization_id": org_id,
+        "last_workstation_id": "WS-CHECK-01",
+        "online_status": "online",
+    })
+    assert reg.status_code == 200, reg.text
+    assert reg.json()["last_workstation_id"] == "WS-CHECK-01"
+
+    b_upd = client.patch(f"/api/v1/admin/bindings/{binding_id}", headers=admin, json={
+        "relation_label": "长女（已核验）",
+        "can_view_medical": True,
+    })
+    assert b_upd.status_code == 200, b_upd.text
+    assert b_upd.json()["relation_label"] == "长女（已核验）"
+    assert b_upd.json()["can_view_medical"] is True
+
+    live_before_unbind = client.get("/api/v1/cloud-hub/live", headers=admin).json()
+    dev_entry = next(d for d in live_before_unbind["devices"] if d["id"] == device_sn)
+    assert any(b["bindingId"] == binding_id and b["relationLabel"] == "长女（已核验）" for b in dev_entry["bindings"])
+
+    assert client.post(f"/api/v1/devices/{device_sn}/unbind", headers=admin).status_code == 200
+    rebound = client.patch(f"/api/v1/admin/devices/{device_sn}/lifecycle", headers=admin, json={
+        "lifecycle_status": "registered",
+        "organization_id": other_org_id,
+        "last_workstation_id": "WS-MOVED-02",
+        "online_status": "online",
+    })
+    assert rebound.status_code == 200, rebound.text
+    assert rebound.json()["hospital_name"] == other_org_name
+    assert rebound.json()["last_workstation_id"] == "WS-MOVED-02"
+    assert rebound.json()["online_status"] == "online"
+
+    live_after = client.get("/api/v1/cloud-hub/live", headers=admin).json()
+    logs_blob = client.get("/api/v1/admin/audit-logs", headers=admin).text
+    assert raw_phone not in logs_blob
+    assert raw_phone not in json.dumps(live_after, ensure_ascii=False)
+    assert any(m["username"] == uname and m["phoneMasked"] == "138****8899" for m in live_after["members"])
+    assert any(d["id"] == new_sn and d["lastWorkstationId"] == "WS-CHECK-01" for d in live_after["devices"])
+    with SessionLocal() as db:
+        assert db.query(Device).filter_by(device_sn=device_sn).one().organization_id == other_org_id
+    assert client.get(f"/api/v1/devices/{device_sn}/self-check", headers=family).status_code == 403

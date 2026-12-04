@@ -12,7 +12,7 @@ from ..algorithm_plugin import format_data_watermark
 from .. import config
 from ..config import IMPEDANCE_DETACH_BLOCK_KOHM, PDT_FUSE_LIMIT_KPA
 from ..database import get_db
-from ..models import Alert, CareBinding, Device, Patient, SwallowSession, User, WaveformClip
+from ..models import Alert, AuditLog, CareBinding, Device, Patient, SwallowSession, User, WaveformClip
 from ..schemas import DeviceBindRequest, DeviceResetCheckRequest, DeviceTelemetryIngestRequest
 from ..config import APP_ENV
 from ..security import get_accessible_device, get_current_user, require_workstation_key
@@ -441,6 +441,19 @@ def unbind_device(
         device.patient_id = None
         device.lifecycle_status = "registered"
         device.online_status = "offline"
+    db.add(
+        AuditLog(
+            actor_type="user",
+            actor_id=str(current_user.id),
+            actor_name=current_user.display_name,
+            organization_id=device.organization_id,
+            action="device_unbind",
+            resource_type="device",
+            resource_code=device.device_sn,
+            status="success",
+            detail_json=json.dumps({"device_sn": device.device_sn}, ensure_ascii=False),
+        )
+    )
     db.commit()
 
     return {

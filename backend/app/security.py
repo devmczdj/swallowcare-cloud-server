@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -73,6 +74,14 @@ def mask_patient_name(full_name: str) -> str:
 def mask_surname_badge(full_name: str) -> str:
     name = (full_name or "").strip()
     return name[0] if name else "患"
+
+
+def mask_phone(value: Optional[str]) -> str:
+    """Mask 11-digit mainland mobile numbers while preserving non-phone context."""
+    raw = (value or "").strip()
+    if not raw:
+        return "—"
+    return re.sub(r"(?<!\d)(1[3-9]\d)\d{4}(\d{4})(?!\d)", r"\1****\2", raw)
 
 
 def create_access_token(user_id: int, role: str, openid: str) -> str:
