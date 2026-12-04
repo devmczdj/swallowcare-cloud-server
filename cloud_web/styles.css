@@ -550,6 +550,11 @@ textarea:focus-visible {
 }
 
 .dept-share-item {
+  width: calc(100% + 16px);
+  border: none;
+  background: transparent;
+  text-align: left;
+  display: block;
   padding: 6px 8px;
   margin: 0 -8px;
   border-radius: 6px;
@@ -1410,6 +1415,46 @@ textarea:focus-visible {
   .arch-step-cell:nth-child(1),
   .arch-step-cell:nth-child(2) {
     border-bottom: 1px solid #E2DDD3;
+  }
+}
+
+@media (max-width: 760px) {
+  .app-shell {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 100%;
+    flex: none;
+    height: auto;
+    position: static;
+    border-right: none;
+    border-bottom: 1px solid #E2DDD3;
+    overflow-y: visible;
+  }
+
+  .top-bar,
+  .toolbar-bar {
+    padding: 12px 16px;
+  }
+
+  .toolbar-left,
+  .toolbar-right {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .search-input {
+    width: 100%;
+  }
+
+  .seg-group {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .arch-step-list {
+    grid-template-columns: 1fr;
   }
 }
 

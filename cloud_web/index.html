@@ -88,8 +88,9 @@
         </div>
       </header>
 
-      <div class="toast-banner" id="toast-banner" role="status" aria-live="polite">
-        <span id="toast-message"></span>
+      <div class="toast-banner" id="toast-banner">
+        <span id="toast-message" role="status" aria-live="polite"></span>
+        <span id="toast-alert" role="alert" aria-live="assertive" hidden></span>
         <button type="button" class="toast-close" id="btn-close-toast" aria-label="关闭提示">×</button>
       </div>
 
@@ -163,7 +164,7 @@
       <section class="view-section" id="view-devices">
         <div class="toolbar-bar">
           <div class="toolbar-left">
-            <div class="seg-group" id="device-status-segs" role="tablist" aria-label="设备状态筛选"></div>
+            <div class="seg-group" id="device-status-segs" role="group" aria-label="设备状态筛选"></div>
             <input
               type="search"
               class="search-input"
@@ -211,7 +212,7 @@
               placeholder="搜索受试者姓名、设备编号或日期"
               aria-label="搜索评估报告"
             >
-            <div class="seg-group" id="report-status-segs" role="tablist" aria-label="评估结果筛选"></div>
+            <div class="seg-group" id="report-status-segs" role="group" aria-label="评估结果筛选"></div>
           </div>
           <div class="toolbar-right">
             <button type="button" class="btn" id="btn-export-reports">导出报告表格</button>
@@ -254,7 +255,7 @@
               placeholder="搜索波形编号、受试者姓名或校验尾号"
               aria-label="搜索原始波形文件"
             >
-            <div class="seg-group" id="raw-status-segs" role="tablist" aria-label="原始文件状态筛选"></div>
+            <div class="seg-group" id="raw-status-segs" role="group" aria-label="原始文件状态筛选"></div>
           </div>
           <div class="toolbar-right">
             <span class="pane-meta" id="raw-toolbar-summary"></span>
@@ -293,9 +294,9 @@
             <div class="section-bar-sub" id="member-summary-sub"></div>
           </div>
           <div class="toolbar-right">
-            <div class="seg-group" id="member-view-segs" role="tablist" aria-label="角色边界与成员名册切换">
-              <button type="button" class="seg-btn is-active" data-member-tab="roles">四类角色边界</button>
-              <button type="button" class="seg-btn" data-member-tab="roster" id="seg-btn-roster">科室成员名册</button>
+            <div class="seg-group" id="member-view-segs" role="group" aria-label="角色边界与成员名册切换">
+              <button type="button" class="seg-btn is-active" data-member-tab="roles" aria-pressed="true">四类角色边界</button>
+              <button type="button" class="seg-btn" data-member-tab="roster" id="seg-btn-roster" aria-pressed="false">科室成员名册</button>
             </div>
             <button type="button" class="btn btn-primary" id="btn-open-add-member">添加成员</button>
           </div>
@@ -460,14 +461,15 @@
               <input type="text" class="field-input" id="new-device-station" placeholder="例如：吞咽评估三室 01 号上位机" required>
             </div>
             <div class="field-group">
-              <label class="field-label" for="new-device-custodian">科室保管负责人</label>
-              <input type="text" class="field-input" id="new-device-custodian" placeholder="请输入负责人姓名" required>
+              <label class="field-label" for="new-device-custodian">保管备注（选填）</label>
+              <input type="text" class="field-input" id="new-device-custodian" placeholder="选填，例如：科室公共设备">
             </div>
           </div>
+          <div class="form-error" id="add-device-error" role="alert" hidden></div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-close-modal="modal-add-device">取消</button>
-          <button type="submit" class="btn btn-primary">确认绑定设备</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-add-device">确认绑定设备</button>
         </div>
       </form>
     </div>
@@ -528,10 +530,10 @@
             <div class="field-group">
               <label class="field-label" for="new-member-role">分配成员角色</label>
               <select class="field-select" id="new-member-role">
-                <option value="临床护士">临床护士</option>
-                <option value="言语治疗师">言语治疗师</option>
-                <option value="临床医生">临床医生</option>
-                <option value="平台系统管理员">平台系统管理员</option>
+                <option value="nurse">临床护士</option>
+                <option value="slp">言语治疗师</option>
+                <option value="doctor">临床医生</option>
+                <option value="admin">平台系统管理员</option>
               </select>
             </div>
           </div>
@@ -539,17 +541,34 @@
             <label class="field-label" for="new-member-dept">所属协作科室</label>
             <select class="field-select" id="new-member-dept"></select>
           </div>
-          <div class="field-group">
-            <label class="field-label" for="new-member-contact">工号与联系电话</label>
-            <input type="text" class="field-input" id="new-member-contact" placeholder="例如：工号 20260109 / 13800130109" required>
+          <div class="form-row-2">
+            <div class="field-group">
+              <label class="field-label" for="new-member-username">登录账号（英文/数字）</label>
+              <input type="text" class="field-input mono" id="new-member-username" minlength="3" placeholder="例如：rn_chen" required>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="new-member-password">初始登录密码</label>
+              <input type="password" class="field-input" id="new-member-password" minlength="6" placeholder="至少 6 位" required>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field-group">
+              <label class="field-label" for="new-member-badge">执业工牌号</label>
+              <input type="text" class="field-input mono" id="new-member-badge" placeholder="例如：RN-202609">
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="new-member-phone">联系电话（自动脱敏存储）</label>
+              <input type="text" class="field-input mono" id="new-member-phone" placeholder="选填，例如：13800130109">
+            </div>
           </div>
           <div class="calm-notice" id="new-member-boundary-hint">
             权限边界提示：不同临床与管理角色仅可访问授权范围内的本科室记录与功能。
           </div>
+          <div class="form-error" id="add-member-error" role="alert" hidden></div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn" data-close-modal="modal-add-member">取消</button>
-          <button type="submit" class="btn btn-primary">确认添加成员</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-add-member">确认添加成员</button>
         </div>
       </form>
     </div>
