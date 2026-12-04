@@ -1,7 +1,7 @@
-import { escape, fmt, measurement, syncLabel } from "./doctor.js";
+import { escape, fmt, measurement, syncLabel, timeText } from "./utils.js";
 import { icon } from "./icons.js";
 import { channelsFor, drawEnvelopeSpectrum, drawWaveforms } from "./professional-waveform.js";
-import { loadFinal, storeFinal } from "./clinical-draft.js";
+import { clearDraft, loadDraft, saveDraft } from "./clinical-draft.js";
 
 const grades = [["normal", "正常"], ["delay", "疑似延迟"], ["wet_voice", "疑似湿音"], ["artifact", "伪影"]];
 const gradeLabels = Object.fromEntries(grades);
@@ -24,7 +24,6 @@ const statusText = status => ({
 const abnormal = clip => ["delay", "wet_voice"].includes(effectiveGrade(clip));
 const activeClass = clip => ["normal", "delay", "wet_voice", "artifact"].includes(effectiveGrade(clip)) ? effectiveGrade(clip) : "unknown";
 const roundMillis = value => Math.round(value * 1000) / 1000;
-const timeText = value => new Date(value).toLocaleString("zh-CN", { hour12: false });
 const lastSecond = clip => Math.max(0.001, Math.min(5, roundMillis(clip.window_sec || 5)));
 const errorHTML = message => `<p class="attention-text">${escape(message)}</p>`;
 
@@ -83,8 +82,8 @@ function waveformPanel(clip) {
     <div class="scope-layout"><div class="scope-labels">${channelsFor(clip).map(([, label, unit]) => `<div><strong>${label}</strong><small>${unit}</small></div>`).join("")}</div>
     <div class="scope-plot" data-plot>
       <canvas data-scope aria-label="四个同步通道的五秒波形预览"></canvas>
-      <button class="scope-cursor onset" type="button" data-bound="onset" aria-label="拖动 Onset 游标"><span>Onset</span></button>
-      <button class="scope-cursor offset" type="button" data-bound="offset" aria-label="拖动 Offset 游标"><span>Offset</span></button>
+      <button class="scope-cursor onset" type="button" data-bound="onset" role="slider" aria-label="调整 Onset 游标" aria-valuemin="0" aria-valuemax="${lastSecond(clip)}" aria-valuenow="0" aria-valuetext="0.000 s"><span>Onset</span></button>
+      <button class="scope-cursor offset" type="button" data-bound="offset" role="slider" aria-label="调整 Offset 游标" aria-valuemin="0" aria-valuemax="${lastSecond(clip)}" aria-valuenow="${lastSecond(clip)}" aria-valuetext="${lastSecond(clip).toFixed(3)} s"><span>Offset</span></button>
     </div></div>
     <div class="scope-axis" aria-hidden="true">${[0,1,2,3,4,5].map(v => `<span>${v}s</span>`).join("")}</div>
     <p class="subtle">事件 EMD ${measurement(m.emd_ms, 0, " ms")} · ${Number.isFinite(m.onset_sec) && Number.isFinite(m.pvdf_peak_sec) ? "虚线为预存起动与峰值锚点" : "未上传起动或峰值锚点"}${Number.isFinite(m.wet_voice_sec) ? " · 红圈为预存疑似湿音位置" : ""}</p>
@@ -145,7 +144,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
             <div data-locked></div><p data-review-count class="subtle"></p>
             <label>复核意见（输入 / 插入合规片段）<textarea data-draft rows="4" maxlength="3000" aria-controls="clinical-snippets"></textarea></label>
             <div id="clinical-snippets" data-snippets class="snippet-menu" aria-label="合规片段" hidden></div>
-            <p class="subtle">正式 PDF 由 V1.0 PC 上位机生成并归档；此处定稿保留在当前浏览器标签页。</p>
+            <p class="subtle">正式 PDF 由 V1.0 PC 上位机生成并归档；此处定稿写入云端审计并锁定。</p>
             <div class="pro-final-actions"><button type="button" class="primary" data-action="sign" data-sign disabled>${icon("clipboard-check", "icon-sm")}签发定稿</button>
             <button type="button" data-action="doctor">${icon("clipboard-list", "icon-sm")}返回医生结论页</button></div>
             <p class="sign-blocker subtle" data-sign-blocker role="status"></p><div data-final class="final-result" hidden></div></section>
@@ -225,10 +224,24 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     paintControls();
   }
 
+  function persistDraft() {
+    if (!session || session.final || !session.assessment) return;
+    saveDraft(user, session.assessment, {
+      opinion: get("draft").value,
+      resolutions: [...session.resolutions],
+      calibrations: [...session.calibrations],
+    });
+  }
+
   function updateBounds(skipInput) {
     const { on, off } = draftForClip();
     for (const [name, value] of [["onset", on], ["offset", off]]) {
-      root.querySelector(`[data-bound="${name}"]`).style.left = `${value * 20}%`;
+      const handle = root.querySelector(`[data-bound="${name}"]`);
+      if (handle) {
+        handle.style.left = `${value * 20}%`;
+        handle.setAttribute("aria-valuenow", value.toFixed(3));
+        handle.setAttribute("aria-valuetext", `${value.toFixed(3)} s`);
+      }
       if (name !== skipInput) root.querySelector(`[data-value="${name}"]`).value = value.toFixed(3);
     }
     get("ptt").textContent = `PTT ${roundMillis(off - on).toFixed(3)} s`;
@@ -240,6 +253,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     if (name === "onset") draft.on = roundMillis(Math.max(0, Math.min(value, draft.off - 0.001)));
     else draft.off = roundMillis(Math.min(lastSecond(current()), Math.max(value, draft.on + 0.001)));
     updateBounds(keepInput ? name : undefined);
+    persistDraft();
   }
 
   function paintWaveform() {
@@ -262,10 +276,20 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       handle.addEventListener("pointerdown", event => { handle.setPointerCapture(event.pointerId); });
       handle.addEventListener("pointermove", event => { if (handle.hasPointerCapture(event.pointerId)) changeBound(event); });
       handle.addEventListener("keydown", event => {
-        if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        const key = event.key;
+        if (!["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(key)) return;
         event.preventDefault();
+        const maxSec = lastSecond(clip);
+        const step = event.shiftKey ? 0.05 : event.altKey ? 0.001 : 0.01;
         const currentValue = name === "onset" ? draftForClip().on : draftForClip().off;
-        setBound(name, currentValue + (event.key === "ArrowRight" ? 0.001 : -0.001));
+        let nextVal = currentValue;
+        if (key === "ArrowLeft") nextVal = currentValue - step;
+        else if (key === "ArrowRight") nextVal = currentValue + step;
+        else if (key === "PageDown") nextVal = currentValue - 0.25;
+        else if (key === "PageUp") nextVal = currentValue + 0.25;
+        else if (key === "Home") nextVal = 0;
+        else if (key === "End") nextVal = maxSec;
+        setBound(name, nextVal);
       });
       const input = panel.querySelector(`[data-value="${name}"]`);
       input.disabled = Boolean(session.final);
@@ -316,9 +340,13 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
   function renderFinal() {
     if (!session.final) return;
     const result = session.final;
+    const signedBy = result.signed_by ?? result.signedBy ?? "复核医师";
+    const signedAt = result.signed_at ?? result.signedAt;
+    const archiveStatus = result.archive_status ?? result.archiveStatus;
+    const filename = result.filename ?? session.assessment?.pdf_archive?.filename ?? "";
     get("final").hidden = false;
-    get("final").innerHTML = `<strong>${icon("clipboard-check", "icon-sm")}浏览器标签页已定稿</strong><p>${escape(result.signedBy)} · ${escape(timeText(result.signedAt))}</p>
-      <p>${escape(result.filename)} · ${result.archiveStatus === "archived" ? "上位机已归档" : "待上位机 PDF 归档"}</p>`;
+    get("final").innerHTML = `<strong>${icon("clipboard-check", "icon-sm")}云端已定稿（不可篡改）</strong><p>${escape(signedBy)} · ${escape(timeText(signedAt))}</p>
+      <p>${escape(filename)} · ${archiveStatus === "archived" ? "上位机已归档" : "待上位机 PDF 归档"}</p>`;
     paintRules(); paintWaveform();
   }
 
@@ -344,9 +372,12 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       ]);
       if (!active() || job !== request) return;
       if (waveforms.patient_code !== a.patient_code) throw Error("评估与切片归属不一致。");
-      const final = loadFinal(user, a);
+      const final = a.final_report || null;
+      const draft = final ? null : loadDraft(user, a);
+      const savedResolutions = final?.resolutions ?? draft?.resolutions ?? [];
+      const savedCalibrations = Array.isArray(draft?.calibrations) ? draft.calibrations : [];
       session = { patient, assessment: a, waveforms, audit: auditResult.rows ?? [], auditReady: Boolean(auditResult.rows), clipId: null,
-        calibrations: new Map(), resolutions: new Map(final?.resolutions ?? []), final };
+        calibrations: new Map(savedCalibrations), resolutions: new Map(savedResolutions), final };
       remember({ sessionId: a.session_id });
       showStatus(`上位机至云端：${syncLabel(a)}`);
       get("session").textContent = `${a.masked_name} ／ ${a.patient_code} · ${a.session_code}`;
@@ -354,7 +385,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       get("quality").hidden = false;
       get("quality").classList.toggle("quality-warning", Boolean(quality));
       get("quality").innerHTML = `<strong>${icon(quality ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong> ${quality || "未触发已记录的质量门控提示"}`;
-      get("draft").value = final?.opinion ?? "";
+      get("draft").value = final?.opinion ?? draft?.opinion ?? "";
       get("profile").open = false;
       get("profile-content").replaceChildren();
       get("snippets").hidden = true;
@@ -378,6 +409,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     if (!current() || session.final || session.saving) return;
     draftForClip().grade = code;
     paintControls();
+    persistDraft();
   }
 
   async function confirmReview() {
@@ -392,6 +424,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       if (!active() || session !== f) return;
       clip.review_status = result.review_status;
       draft.grade = null; draft.note = "";
+      persistDraft();
       paintNavigation(); message("定级和边界校准已写入复核记录。");
       await refreshAudit(f);
     } catch (error) {
@@ -406,26 +439,42 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     if (!session || session.final || session.resolutions.has(id)) return;
     session.resolutions.set(id, decision);
     paintRules();
+    persistDraft();
   }
 
   function undoRule(id) {
     if (!session || session.final || !session.resolutions.has(id)) return;
     session.resolutions.delete(id);
     paintRules();
+    persistDraft();
   }
 
-  function finish() {
-    if (get("sign").disabled) return;
-    const a = session.assessment;
-    const final = { signedAt: new Date().toISOString(), signedBy: user.display_name, opinion: get("draft").value.trim(),
-      archiveStatus: a.pdf_archive.status, filename: a.pdf_archive.filename, resolutions: [...session.resolutions] };
+  async function finish() {
+    if (session?.saving || get("sign").disabled) return;
+    const f = session;
+    const a = f.assessment;
+    f.saving = true;
+    paintControls();
+    message("");
     try {
-      storeFinal(user, a, final);
-      session.final = final;
+      const saved = await api(`hospital/sessions/${a.session_id}/final`, {
+        method: "POST",
+        body: {
+          opinion: get("draft").value.trim(),
+          resolutions: [...f.resolutions].map(([clip_id, decision]) => ({ clip_id, decision })),
+        },
+      });
+      if (!active() || session !== f) return;
+      f.final = saved;
+      clearDraft(user, a);
       get("snippets").hidden = true;
-      renderFinal(); message("报告已在当前浏览器标签页定稿。");
-    } catch {
-      message("浏览器存储不可用，未能保存定稿。");
+      renderFinal();
+      message("报告已定稿并写入云端复核审计记录。");
+    } catch (error) {
+      if (active() && session === f) message(error.message);
+    } finally {
+      f.saving = false;
+      if (active() && session === f) paintControls();
     }
   }
 
@@ -440,6 +489,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     const end = Math.max(slashAt + 1, draft.selectionStart);
     draft.setRangeText(snippets[index], slashAt, end, "end");
     slashAt = -1; get("snippets").hidden = true; draft.focus();
+    persistDraft();
   }
 
   async function download(button) {
@@ -499,12 +549,18 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     if (d.insert !== undefined) insertSnippet(Number(d.insert));
     if (d.export) download(button);
   });
-  get("note").addEventListener("input", event => { if (current()) draftForClip().note = event.target.value; });
+  get("note").addEventListener("input", event => {
+    if (current()) {
+      draftForClip().note = event.target.value;
+      persistDraft();
+    }
+  });
   get("draft").addEventListener("input", event => {
     const field = event.target;
     if (field.value[field.selectionStart - 1] === "/") {
       slashAt = field.selectionStart - 1; snippetIndex = 0; openSnippets(snippetIndex);
     } else if (!get("snippets").hidden) { slashAt = -1; get("snippets").hidden = true; }
+    persistDraft();
   });
   function handleKeys(event) {
     if (!active() || !session || event.isComposing || event.metaKey || event.ctrlKey) return;

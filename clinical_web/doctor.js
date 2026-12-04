@@ -1,44 +1,9 @@
-import { loadFinal } from "./clinical-draft.js";
+import { biomarkerRows, dateLabel, escape, fmt, measurement, syncBadge, syncLabel } from "./utils.js";
 import { icon } from "./icons.js";
 
 const riskOrder = { IV: 0, III: 1, II: 2, I: 3 };
 const statusNames = { red: "重点复核", yellow: "关注", normal: "常规" };
-const statusClass = value => Object.hasOwn(statusNames, value) ? value : "normal";
-export const escape = value => String(value ?? "—").replace(/[&<>"']/g, char => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-})[char]);
-export const fmt = (value, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) : "—";
-export const measurement = (value, digits = 0, unit = "") => Number.isFinite(value) ? value.toFixed(digits) + unit : "未测";
-
-function dateLabel(value) {
-  if (!value) return "—";
-  const date = new Date(/(Z|[+-]\d\d:\d\d)$/.test(value) ? value : value + "Z");
-  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("zh-CN", {
-    dateStyle: "short", timeStyle: "short", hourCycle: "h23",
-  }).format(date);
-}
-
-export function syncLabel(record) {
-  return [record.is_offline_capture && "离线采集",
-    ({ synced: "已同步", syncing: "同步中", unsynced: "未同步" })[record.sync_status] || "同步未知",
-    record.abnormal_shutdown && "异常断电",
-  ].filter(Boolean).join(" / ");
-}
-
-export function syncKind(record) {
-  if (record?.abnormal_shutdown) return "power-off";
-  if (record?.is_offline_capture) return "wifi-off";
-  if (record?.sync_status === "synced") return "cloud-check";
-  if (record?.sync_status === "syncing") return "cloud-upload";
-  if (record?.sync_status === "unsynced") return "cloud-off";
-  return "cloud";
-}
-
-export function syncBadge(record, label = syncLabel(record)) {
-  const kind = syncKind(record);
-  const attention = ["power-off", "wifi-off", "cloud-off"].includes(kind);
-  return `<span class="sync-chip${attention ? " attention" : ""}">${icon(kind, "icon-sm")}${escape(label)}</span>`;
-}
+const statusClass = value => (Object.hasOwn(statusNames, value) ? value : "normal");
 
 function patientButton(patient) {
   const risk = statusClass(patient.alert_level);
@@ -48,31 +13,11 @@ function patientButton(patient) {
     abnormal_shutdown: patient.latest_abnormal_shutdown,
   };
   const riskIcon = risk === "normal" ? "clipboard-check" : "flag";
-  return `<button class="patient-row" type="button" data-patient="${escape(patient.patient_id)}" aria-pressed="false">
+  return `<button class="patient-row" type="button" data-patient="${escape(patient.patient_id)}">
     <span class="patient-line"><strong>${escape(patient.masked_name)}</strong><span class="risk ${risk}">${icon(riskIcon)}${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></span>
     <span class="subtle">${escape(patient.patient_code)} · ${escape(patient.diagnosis)}</span>
     ${patient.latest_session_id ? syncBadge(latest) : `<span class="sync-chip">${icon("cloud-off", "icon-sm")}暂无会话</span>`}
   </button>`;
-}
-
-const biomarkers = {
-  latency_ms: ["EMD 咽期启动潜伏期", "<380 ms", "avg_emd_ms", 0, "ms"],
-  total_duration_s: ["PTT 吞咽总时程", "<1.90 s", "avg_ptt_s", 2, "s"],
-  symmetry_pct: ["双侧 sEMG 对称度", ">75%", "avg_symmetry_pct", 1, "%"],
-  wet_voice_hfr: ["HFR 吞咽后声门湿音比", "≥0.35 关注（黄） / ≥0.70 高危（红）", "max_wet_voice_hfr", 2, ""],
-};
-
-export function biomarkerRows(assessment, report) {
-  return Object.entries(biomarkers).map(([key, [label, threshold, reportKey, digits, unit]]) => {
-    const metric = assessment.biomarkers.find(item => item.key === key);
-    const value = metric?.value ?? report?.extended_metrics?.[reportKey];
-    const risk = !Number.isFinite(value) ? "normal" : key === "wet_voice_hfr"
-      ? (value >= 0.70 ? "red" : value >= 0.35 ? "yellow" : "normal")
-      : (metric?.abnormal ? "yellow" : "normal");
-    const match = !Number.isFinite(value) ? "缺测" : risk === "normal" ? "未命中" : statusNames[risk];
-    return `<tr><th scope="row">${label}</th><td class="metric">${measurement(value, digits, unit ? " " + unit : "")}</td>
-      <td>${escape(threshold)}<small>暂定参考／待核实</small></td><td><span class="risk ${risk}">${match}</span></td></tr>`;
-  }).join("");
 }
 
 function trendSummary(rows, unavailable) {
@@ -104,7 +49,7 @@ function reportHTML({ assessment: a, patient, report, trends, user, unavailable 
   else if (flagged) finding = "上位机标记疑似误吸信号";
   const meta = a.exploratory_score_meta;
   const archive = a.pdf_archive;
-  const final = loadFinal(user, a);
+  const final = a.final_report || null;
   const risk = statusClass(patient.alert_level);
   return `
     <header class="report-heading">
@@ -146,8 +91,8 @@ function reportHTML({ assessment: a, patient, report, trends, user, unavailable 
       <p class="subtle">正式 PDF 归档由 V1.0 PC 上位机生成并上传，网页控制台展示归档结果并提供打印版式预览。</p>
       <dl class="signatures"><div><dt>当前复核人／工牌</dt><dd>${escape(user.display_name)} / ${escape(user.badge_no || "未登记")}</dd></div>
       <div><dt>复核时间（打印预览）</dt><dd data-review-date>待预览</dd></div><div><dt>手写签名</dt><dd class="signature-line"></dd></div></dl>
-      ${final ? `<details class="screen-only"><summary>查看本标签页复核定稿</summary>
-        <p>${escape(final.signedBy)} · ${escape(dateLabel(final.signedAt))}</p>
+      ${final ? `<details class="screen-only"><summary>查看云端复核定稿（不可篡改）</summary>
+        <p>${escape(final.signed_by)} · ${escape(dateLabel(final.signed_at))}</p>
         <p class="signed-opinion">${escape(final.opinion || "未填写复核意见")}</p></details>` : ""}
     </section>`;
 }
@@ -177,7 +122,10 @@ export async function renderDoctor({ view, api, active, user, showStatus, profes
     async function select(patient, row) {
       const request = ++selection;
       if (context.patientId !== patient.patient_id) remember({ patientId: patient.patient_id, sessionId: patient.latest_session_id, clipId: null });
-      for (const button of patientList.children) button.setAttribute("aria-pressed", button === row);
+      for (const button of patientList.children) {
+        if (button === row) button.setAttribute("aria-current", "true");
+        else button.removeAttribute("aria-current");
+      }
       showStatus("正在读取云端同步状态");
       report.textContent = "正在读取评估单…";
       if (!patient.latest_session_id) {
@@ -207,17 +155,17 @@ export async function renderDoctor({ view, api, active, user, showStatus, profes
           view.querySelector('[data-action="close"]').focus();
           window.scrollTo(0, 0);
         };
-      } catch {
+      } catch (error) {
         if (active() && request === selection) {
-          report.textContent = "评估单暂不可读。请重选患者重试。";
+          report.textContent = error?.message || "评估单暂不可读，请重选患者重试。";
           showStatus("云端同步状态暂不可读");
         }
       }
     }
     const initial = Math.max(0, patients.findIndex(patient => patient.patient_id === context.patientId));
     await select(patients[initial], patientList.children[initial]);
-  } catch {
-    if (active()) report.textContent = "患者列表暂不可读。请重新登录后重试。";
+  } catch (error) {
+    if (active()) report.textContent = error?.message || "患者列表暂不可读，请稍后重试。";
   }
 
   if (!active()) return;

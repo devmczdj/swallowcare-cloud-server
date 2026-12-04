@@ -1,7 +1,9 @@
-import { escape, renderDoctor } from "./doctor.js";
+import { renderDoctor } from "./doctor.js";
 import { icon } from "./icons.js";
 import { renderProfessional } from "./professional.js";
 import { renderNurse } from "./nurse.js";
+import { clearAllDrafts } from "./clinical-draft.js";
+import { escape, formatApiError } from "./utils.js";
 
 const TOKEN_KEY = "swallowcare.console.token";
 const byId = id => document.getElementById(id);
@@ -25,8 +27,52 @@ let user;
 let generation = 0;
 let pageVersion = 0;
 let disposePage;
-const context = { patientId: null, sessionId: null, clipId: null };
-const remember = next => Object.assign(context, next);
+let currentPage = null;
+let desiredPage = null;
+const context = { patientId: null, sessionId: null, clipId: null, nurseFlow: null };
+
+function readHashState() {
+  const hash = (window.location.hash || "").replace(/^#/, "");
+  if (!hash) return;
+  const params = new URLSearchParams(hash);
+  const p = params.get("page");
+  if (p && Object.hasOwn(pages, p)) desiredPage = p;
+  const numOrNull = key => {
+    const raw = params.get(key);
+    if (!raw) return null;
+    const val = Number(raw);
+    return Number.isInteger(val) && val > 0 ? val : null;
+  };
+  context.patientId = numOrNull("patient");
+  context.sessionId = numOrNull("session");
+  context.clipId = numOrNull("clip");
+}
+
+function writeHashState(page = currentPage) {
+  try {
+    if (!user || !clinicianRoles.has(user.role) || !user.badge_verified) {
+      if (window.location.hash) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+      return;
+    }
+    const params = new URLSearchParams();
+    if (page && Object.hasOwn(pages, page)) params.set("page", page);
+    if (context.patientId) params.set("patient", String(context.patientId));
+    if (context.sessionId) params.set("session", String(context.sessionId));
+    if (context.clipId) params.set("clip", String(context.clipId));
+    const encoded = params.toString();
+    const target = window.location.pathname + window.location.search + (encoded ? `#${encoded}` : "");
+    window.history.replaceState(null, "", target);
+  } catch {
+    /* ignore history restrictions */
+  }
+}
+
+const remember = next => {
+  Object.assign(context, next);
+  writeHashState();
+};
 
 function saveToken(value) {
   token = value || undefined;
@@ -46,21 +92,45 @@ function readStoredToken() {
   }
 }
 
-async function api(path, { method = "GET", body, asText = false } = {}) {
+async function api(path, { method = "GET", body, asText = false, timeoutMs = 15000 } = {}) {
   const headers = new Headers();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (body) headers.set("Content-Type", "application/json");
-  const response = await fetch(`/api/v1/${path}`, {
-    method, headers, body: body ? JSON.stringify(body) : undefined,
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetch(`/api/v1/${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    clearTimeout(timer);
+    if (error?.name === "AbortError") {
+      throw new Error("请求超时，请检查网络连接后重试。");
+    }
+    throw new Error("网络连接失败，请确认服务已启动。");
+  }
+  clearTimeout(timer);
+
   if (response.status === 401 && token && !path.startsWith("auth/")) {
     logout("登录凭证已失效，请重新登录。");
     throw new Error("登录凭证已失效，请重新登录。");
   }
-  if (asText && response.ok) return response.text();
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "请求失败，请检查输入后重试。");
-  return data;
+  const rawText = await response.text();
+  if (asText && response.ok) return rawText;
+  let data = null;
+  try {
+    data = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    throw new Error(formatApiError(response.status, data, rawText));
+  }
+  return data ?? {};
 }
 
 function element(tag, text, className) {
@@ -157,6 +227,8 @@ function renderPage(page) {
   if (user.role === "nurse" && page !== "nurse") return;
   disposePage?.();
   disposePage = undefined;
+  currentPage = page;
+  writeHashState(page);
   document.body.classList.remove("print-preview");
   for (const item of byId("navigation").children) {
     if (item.dataset.page === page) item.setAttribute("aria-current", "page");
@@ -190,7 +262,10 @@ function verifyBadge() {
   form.append(element("button", "核验工牌", "primary"));
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn.disabled) return;
     const request = generation;
+    submitBtn.disabled = true;
     try {
       const result = await api("auth/clinician-verify", {
         method: "POST", body: { ...Object.fromEntries(new FormData(form)), mdt_role: user.role },
@@ -202,6 +277,8 @@ function verifyBadge() {
       renderIdentity();
     } catch (error) {
       if (request === generation) notice(error.message);
+    } finally {
+      if (request === generation && submitBtn.isConnected) submitBtn.disabled = false;
     }
   });
   panel.append(form);
@@ -252,14 +329,22 @@ function renderIdentity() {
     item.dataset.page = page;
     nav.append(item);
   }
-  renderPage(available[0]);
+  const initialPage = available.includes(desiredPage)
+    ? desiredPage
+    : (available.includes(currentPage) ? currentPage : available[0]);
+  desiredPage = null;
+  renderPage(initialPage);
 }
 
 function logout(message = "") {
   ++generation;
   saveToken(undefined);
   user = undefined;
-  remember({ patientId: null, sessionId: null, clipId: null });
+  currentPage = null;
+  desiredPage = null;
+  clearAllDrafts();
+  Object.assign(context, { patientId: null, sessionId: null, clipId: null, nurseFlow: null });
+  writeHashState(null);
   notice(message);
   renderIdentity();
 }
@@ -267,6 +352,7 @@ function logout(message = "") {
 byId("logout").addEventListener("click", () => logout());
 
 async function restoreSession() {
+  readHashState();
   const existing = readStoredToken();
   if (!existing) {
     renderIdentity();

@@ -176,7 +176,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--teal); outl
 .patient-list h2 { display: flex; align-items: center; gap: 8px; padding: 15px 16px; margin: 0; font-size: 17px; }
 .patient-list h2 .icon { color: var(--teal); }
 .patient-row { display: grid; gap: 4px; width: 100%; padding: 13px 16px; text-align: left; border: 0; border-top: 1px solid var(--rule); border-radius: 0; }
-.patient-row[aria-pressed="true"] { background: var(--tint); }
+.patient-row[aria-current="true"] { background: var(--tint); }
 .patient-line { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 .subtle { color: var(--muted); font-size: 13px; }
 .risk { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px; font-size: 12px; white-space: nowrap; }

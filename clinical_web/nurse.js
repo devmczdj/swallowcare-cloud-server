@@ -1,4 +1,4 @@
-import { biomarkerRows, escape, fmt, measurement, syncBadge, syncLabel } from "./doctor.js";
+import { biomarkerRows, escape, fmt, measurement, syncBadge, syncLabel } from "./utils.js";
 import { icon } from "./icons.js";
 
 const stepLabels = ["定位患者", "审阅评估单", "核对切片", "签发处方"];
@@ -135,7 +135,7 @@ const prescriptionForm = () => `<form class="nurse-form" data-form="prescription
   ${field("CTAR 每日组数", "ctar_sets_per_day", 1, 6)}
   ${field("CTAR 每组次数", "ctar_reps_per_set", 3, 15)}
   ${field("CTAR 保持秒数", "ctar_hold_sec", 3, 15)}
-  <label>复诊日期与时间<input name="followup_date" type="datetime-local" required></label>
+  <label>复诊时间（北京时间 UTC+8）<input name="followup_date" type="datetime-local" required></label>
   <label>医嘱备注<textarea name="doctor_note" rows="2"></textarea></label>
   <div class="form-wide"><button type="submit" class="primary">${icon("clipboard-plus", "icon-sm")}确认签发处方</button></div>
 </form>`;
@@ -169,7 +169,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
   view.innerHTML = `<section class="nurse-page">
     <header class="nurse-heading"><div><h1>护士监测页</h1><p class="subtle" data-day>正在读取今日监测…</p></div>
     <button type="button" data-action="refresh">${icon("refresh-cw", "icon-sm")}刷新监测</button></header>
-    <div class="nurse-kpis" data-kpis></div><div class="nurse-filters" data-filters aria-label="按状态筛选"></div>
+    <div class="nurse-kpis" data-kpis></div><div class="nurse-filters" role="group" data-filters aria-label="按状态筛选"></div>
     <p data-message role="status" hidden></p><section data-flow class="nurse-flow" hidden></section>
     <section class="nurse-panel"><h2 class="icon-heading">${icon("users-round")}每日患者监测</h2><div data-patients></div></section>
     <section class="nurse-panel" data-queue><header class="queue-heading"><h2 class="icon-heading">${icon("clipboard-list")}MDT 工单与回访</h2><button type="button" data-action="tickets">${icon("clipboard-list", "icon-sm")}查看全部工单</button></header>
@@ -181,8 +181,9 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
     target.textContent = message;
     target.hidden = !message;
   };
-  let patients = [], tickets = [], filter = "all", ticketPatient = null, flow, stopwatchStarted, refreshId = 0;
+  let patients = [], tickets = [], filter = "all", ticketPatient = null, flow = context.nurseFlow || null, stopwatchStarted, refreshId = 0;
   let pendingHighRisk = 0, pendingTotal = 0;
+  let timer = null;
   const replyDrafts = new Map();
   const pendingReplies = new Set();
   const filters = {
@@ -207,11 +208,34 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
   }
 
   function drawTickets() {
+    const ticketsBox = get("tickets");
+    const activeEl = document.activeElement;
+    let restoreFocus = null;
+    if (activeEl && ticketsBox.contains(activeEl)) {
+      const activeForm = activeEl.closest("form[data-id]");
+      if (activeForm && activeEl.name) {
+        restoreFocus = {
+          id: activeForm.dataset.id,
+          name: activeEl.name,
+          start: typeof activeEl.selectionStart === "number" ? activeEl.selectionStart : null,
+          end: typeof activeEl.selectionEnd === "number" ? activeEl.selectionEnd : null,
+        };
+      }
+    }
     const selected = patients.find(p => p.patient_id === ticketPatient);
     get("ticket-scope").textContent = selected ? `${selected.masked_name} / ${selected.patient_code} 的工单` : `全部患者的近期工单 · 全部未结 ${pendingTotal} 项`;
-    get("tickets").innerHTML = tickets.filter(t => ticketPatient == null || ticketPatient === t.patient_id)
+    ticketsBox.innerHTML = tickets.filter(t => ticketPatient == null || ticketPatient === t.patient_id)
       .sort((a, b) => Number(closedTicket(a)) - Number(closedTicket(b)))
       .map(t => ticketRow(t, replyDrafts.get(String(t.alert_id)), pendingReplies.has(String(t.alert_id)))).join("") || "<p class='subtle'>暂无相关工单。</p>";
+    if (restoreFocus) {
+      const fieldEl = ticketsBox.querySelector(`form[data-id="${restoreFocus.id}"] [name="${restoreFocus.name}"]`);
+      if (fieldEl && !fieldEl.disabled) {
+        fieldEl.focus({ preventScroll: true });
+        if (restoreFocus.start !== null && typeof fieldEl.setSelectionRange === "function") {
+          fieldEl.setSelectionRange(restoreFocus.start, restoreFocus.end ?? restoreFocus.start);
+        }
+      }
+    }
   }
 
   async function refresh() {
@@ -242,7 +266,14 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
       get("stopwatch").textContent = `${((performance.now() - stopwatchStarted) / 1000).toFixed(2)} 秒`;
     }
   }
-  const timer = setInterval(updateTimers, 125);
+  function syncTimer() {
+    const needed = Boolean((flow && !flow.receipt) || stopwatchStarted != null);
+    if (needed && !timer) timer = setInterval(updateTimers, 125);
+    else if (!needed && timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
 
   function drawFlow() {
     const f = flow;
@@ -326,17 +357,31 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
         remember({ patientId: patient.patient_id, sessionId: patient.latest_session_id, clipId: null });
       }
       flow = { patient, step: 0, started: performance.now() };
+      context.nurseFlow = flow;
       stopwatchStarted = null;
-      drawFlow(); panel.scrollIntoView({ block: "start" });
+      drawFlow(); syncTimer(); panel.scrollIntoView({ block: "start" });
     }
-    if (action === "exit" && !flow.saving) { flow = null; panel.hidden = true; panel.replaceChildren(); updateStatus(); }
+    if (action === "exit" && !flow.saving) {
+      flow = null;
+      context.nurseFlow = null;
+      stopwatchStarted = null;
+      syncTimer();
+      panel.hidden = true; panel.replaceChildren(); updateStatus();
+    }
     if (action === "next") next();
     if (action === "back" && !flow.saving && !flow.loading) {
       if (flow.step === 3) flow.form = Object.fromEntries(new FormData(panel.querySelector('[data-form="prescription"]')));
       stopwatchStarted = null;
-      flow.step--; drawFlow();
+      flow.step--; context.nurseFlow = flow; drawFlow(); syncTimer();
     }
-    if (action === "professional") professional();
+    if (action === "professional") {
+      if (flow?.step === 3) {
+        const rxForm = panel.querySelector('[data-form="prescription"]');
+        if (rxForm) flow.form = Object.fromEntries(new FormData(rxForm));
+      }
+      context.nurseFlow = flow;
+      professional();
+    }
     if (action === "stopwatch") {
       if (stopwatchStarted == null) {
         stopwatchStarted = performance.now();
@@ -348,6 +393,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
         button.innerHTML = `${icon("heart-pulse", "icon-sm")}启动秒表`;
         get("stopwatch").textContent = `${button.form.elements.elapsed_sec.value} 秒`;
       }
+      syncTimer();
     }
     if (action === "apply-draft" && flow.draft) {
       const form = panel.querySelector('[data-form="prescription"]');
@@ -367,6 +413,10 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
   root.addEventListener("input", event => {
     if (event.target.matches('form[data-form="reply"] textarea')) {
       replyDrafts.set(event.target.form.dataset.id, event.target.value);
+    } else if (flow && event.target.closest('form[data-form="prescription"]')) {
+      const rxForm = event.target.closest('form[data-form="prescription"]');
+      flow.form = Object.fromEntries(new FormData(rxForm));
+      context.nurseFlow = flow;
     }
   });
 
@@ -403,6 +453,8 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
         if (!active() || flow !== f) return;
         f.elapsed = elapsedSeconds(f.started);
         f.receipt = result;
+        context.nurseFlow = f;
+        syncTimer();
         drawFlow();
       } else if (kind === "wst") {
         const result = await send("scales/wst", { patient_id, elapsed_sec: Number(fields.elapsed_sec), swallow_count: Number(fields.swallow_count), choking_level: fields.choking_level });
@@ -436,6 +488,15 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
       submits.forEach(button => { button.disabled = false; });
     }
   });
+  if (flow) {
+    drawFlow();
+    syncTimer();
+  }
   refresh();
-  return () => clearInterval(timer);
+  return () => {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  };
 }
