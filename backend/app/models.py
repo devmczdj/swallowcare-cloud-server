@@ -35,6 +35,8 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     openid: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    username: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    password_hash: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
     organization_id: Mapped[Optional[int]] = mapped_column(ForeignKey("organizations.id"), nullable=True, index=True)
     role: Mapped[str] = mapped_column(String(24), default="family")
     display_name: Mapped[str] = mapped_column(String(64))

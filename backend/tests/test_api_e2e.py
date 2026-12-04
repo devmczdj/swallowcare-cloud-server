@@ -1948,3 +1948,115 @@ def test_phase2_sqlite_migration_preserves_existing_rows_references_and_indexes(
             assert inspect(connection).get_indexes("waveform_clips")[0]["name"] == "clip_session_index"
     finally:
         engine.dispose()
+
+
+def test_real_password_login_works_in_production_and_rejects_bad_credentials(client, monkeypatch):
+    from app.routers import auth as auth_router
+
+    monkeypatch.setattr(auth_router, "APP_ENV", "production")
+    bad_pw = client.post("/api/v1/auth/login", json={
+        "username": "dr_li", "password": "wrong-password", "accept_consent": True,
+    })
+    assert bad_pw.status_code == 401
+    bad_user = client.post("/api/v1/auth/login", json={
+        "username": "nobody_here", "password": "Swallow@2026", "accept_consent": True,
+    })
+    assert bad_user.status_code == 401
+    no_consent = client.post("/api/v1/auth/login", json={
+        "username": "dr_li", "password": "Swallow@2026", "accept_consent": False,
+    })
+    assert no_consent.status_code == 400
+
+    ok = client.post("/api/v1/auth/login", json={
+        "username": "DR_LI", "password": "Swallow@2026", "accept_consent": True,
+    })
+    assert ok.status_code == 200, ok.text
+    payload = ok.json()
+    assert payload["user"]["username"] == "dr_li"
+    assert payload["user"]["role"] == "doctor"
+    h = _headers(payload["access_token"])
+    me = client.get("/api/v1/auth/me", headers=h)
+    assert me.status_code == 200 and me.json()["user"]["username"] == "dr_li"
+    assert client.get("/api/v1/hospital/triage", headers=h).status_code == 200
+
+
+def test_cloud_hub_live_returns_real_db_records_and_natural_audit_logs(client):
+    assert client.get("/api/v1/cloud-hub/live").status_code == 401
+    dr_token = client.post("/api/v1/auth/login", json={
+        "username": "dr_li", "password": "Swallow@2026", "accept_consent": True,
+    }).json()["access_token"]
+    assert client.get("/api/v1/cloud-hub/live", headers=_headers(dr_token)).status_code == 403
+
+    admin_token = client.post("/api/v1/auth/login", json={
+        "username": "admin", "password": "Admin@2026", "accept_consent": True,
+    }).json()["access_token"]
+    live = client.get("/api/v1/cloud-hub/live", headers=_headers(admin_token))
+    assert live.status_code == 200, live.text
+    body = live.json()
+    assert "baseline_report_count" not in body["summary"]
+    assert body["summary"]["department_count"] >= 2
+    assert body["summary"]["total_report_count"] == len(body["reports"])
+    assert all("张建国" not in str(row) for row in body["reports"])
+    assert all("****" in m["phoneMasked"] or m["phoneMasked"] == "—" for m in body["members"])
+    assert any(log["actionType"] == "复核" and "波形切片" in log["detail"] for log in body["operation_logs"])
+
+
+def test_clinical_seed_builds_isolated_multi_institution_dataset_and_verifiable_raw_files(tmp_path, monkeypatch):
+    import hashlib
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app import config
+    from app.clinical_seed import seed_realistic_clinical_data
+    from app.database import Base, get_db
+    from app.models import Organization, Patient, RawDataFile, User
+    from app.routers import workstation as ws_router
+
+    raw_dir = tmp_path / "raw_files"
+    db_engine = create_engine(f"sqlite:///{tmp_path / 'clinical.db'}", connect_args={"check_same_thread": False})
+    TestingSession = sessionmaker(bind=db_engine, autocommit=False, autoflush=False)
+    Base.metadata.create_all(bind=db_engine)
+    monkeypatch.setattr(config, "RAW_STORAGE_DIR", raw_dir)
+    monkeypatch.setattr(ws_router, "RAW_STORAGE_DIR", raw_dir)
+
+    with TestingSession() as db:
+        assert seed_realistic_clinical_data(db, raw_storage_dir=raw_dir) is True
+        assert seed_realistic_clinical_data(db, raw_storage_dir=raw_dir) is False
+        assert db.query(Organization).count() == 2
+        assert db.query(User).count() == 7
+        assert db.query(Patient).count() == 8
+        rf = db.query(RawDataFile).filter_by(file_code="RAW-1001-03").one()
+
+    def _override_db():
+        with TestingSession() as s:
+            yield s
+
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        with TestClient(app) as tc:
+            li_token = tc.post("/api/v1/auth/login", json={
+                "username": "dr_li", "password": "Swallow@2026", "accept_consent": True,
+            }).json()["access_token"]
+            zhou_token = tc.post("/api/v1/auth/login", json={
+                "username": "dr_zhou", "password": "Swallow@2026", "accept_consent": True,
+            }).json()["access_token"]
+            admin_token = tc.post("/api/v1/auth/login", json={
+                "username": "admin", "password": "Admin@2026", "accept_consent": True,
+            }).json()["access_token"]
+
+            li_codes = {p["patient_code"] for p in tc.get("/api/v1/hospital/triage", headers=_headers(li_token)).json()["patients"]}
+            zhou_codes = {p["patient_code"] for p in tc.get("/api/v1/hospital/triage", headers=_headers(zhou_token)).json()["patients"]}
+            assert li_codes == {"#1001", "#1002", "#1003", "#1004", "#1005", "#1006"}
+            assert zhou_codes == {"#2001", "#2002"}
+
+            hub = tc.get("/api/v1/cloud-hub/live", headers=_headers(admin_token)).json()
+            assert hub["summary"]["department_count"] == 2
+            assert hub["summary"]["device_total"] == 9
+            assert hub["summary"]["patient_count"] == 8
+
+            dl = tc.get("/api/v1/workstation/raw-files/RAW-1001-03/download", headers=_headers(admin_token))
+            assert dl.status_code == 200
+            assert hashlib.sha256(dl.content).hexdigest() == rf.sha256_checksum
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        db_engine.dispose()

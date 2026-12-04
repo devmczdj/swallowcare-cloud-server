@@ -19,6 +19,12 @@ class WechatLoginRequest(BaseModel):
     accept_consent: bool = Field(default=True, description="是否勾选《知情同意书与隐私保护指引》")
 
 
+class PasswordLoginRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=64, description="登录账号或工号")
+    password: str = Field(..., min_length=6, max_length=128, description="登录密码")
+    accept_consent: bool = Field(default=True, description="是否已阅读并同意临床数据访问与隐私保护规范")
+
+
 class SwitchModeRequest(BaseModel):
     target_role: str = Field(..., description="patient | family | doctor")
 

@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS organizations (
 CREATE TABLE IF NOT EXISTS users (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     openid              VARCHAR(64) NOT NULL UNIQUE,
+    username            VARCHAR(64) NULL UNIQUE,
+    password_hash       VARCHAR(256) NULL,
     organization_id     INTEGER NULL,
     role                VARCHAR(24) NOT NULL DEFAULT 'family', -- patient | family | doctor | slp | nurse | admin | researcher
     display_name        VARCHAR(64) NOT NULL,

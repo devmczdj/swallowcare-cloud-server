@@ -11,11 +11,12 @@ from ..database import get_db
 from ..models import CareBinding, Device, Patient, User
 from ..schemas import (
     ClinicianVerifyRequest,
+    PasswordLoginRequest,
     PrivacySettingsRequest,
     SwitchModeRequest,
     WechatLoginRequest,
 )
-from ..security import create_access_token, get_current_user
+from ..security import create_access_token, get_current_user, verify_password
 
 router = APIRouter(prefix="/api/v1/auth", tags=["01/13/19/20 认证、模式切换与合规"])
 
@@ -28,6 +29,67 @@ DEMO_OPENID_MAP = {
     "nurse": "wx_demo_nurse_lin",
     "admin": "wx_demo_admin_ops",
 }
+
+
+def _issue_session_payload(user: User, db: Session) -> dict:
+    """Build standard JWT login response shared by password and WeChat logins."""
+    if user.consent_signed_at is None:
+        user.consent_signed_at = datetime.utcnow()
+        db.commit()
+
+    bindings = db.query(CareBinding).filter(CareBinding.user_id == user.id).all()
+    default_patient_id = bindings[0].patient_id if bindings else None
+    default_device = db.query(Device).join(CareBinding, CareBinding.device_sn == Device.device_sn).filter(
+        CareBinding.user_id == user.id, CareBinding.patient_id == Device.patient_id,
+        Device.patient_id == default_patient_id, Device.lifecycle_status != "retired",
+    ).first() if default_patient_id else None
+    default_device_sn = default_device.device_sn if default_device else None
+    token = create_access_token(user_id=user.id, role=user.role, openid=user.openid)
+
+    if user.role in {"doctor", "slp", "nurse"}:
+        next_screen = "09" if user.badge_verified else "19"
+    elif user.role == "admin":
+        next_screen = "ADMIN"
+    elif not default_device_sn:
+        next_screen = "17"
+    elif user.role == "patient":
+        next_screen = "03"
+    else:
+        next_screen = "06"
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "next_screen": next_screen,
+        "network_declaration": "4G Cat.1 颈环直连云端，全程免手机蓝牙配对",
+        "user": {
+            "id": user.id,
+            "username": user.username,
+            "role": user.role,
+            "display_name": user.display_name,
+            "phone_masked": user.phone_masked,
+            "hospital_name": user.hospital_name,
+            "mdt_group": user.mdt_group,
+            "badge_no": user.badge_no,
+            "badge_verified": user.badge_verified,
+            "default_patient_id": default_patient_id,
+            "default_device_sn": default_device_sn,
+        },
+    }
+
+
+@router.post("/login")
+def password_login(body: PasswordLoginRequest, db: Session = Depends(get_db)):
+    """标准账号密码登录接口（开发与生产环境均可用）。"""
+    if not body.accept_consent:
+        raise HTTPException(status_code=400, detail="请先阅读并同意《临床数据访问与隐私保护规范》")
+
+    uname = body.username.strip().lower()
+    user = db.query(User).filter(User.username == uname).first()
+    if user is None or not verify_password(body.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="账号或密码错误")
+
+    return _issue_session_payload(user, db)
 
 
 @router.post("/wx-login")
@@ -69,48 +131,7 @@ def wx_login(body: WechatLoginRequest, db: Session = Depends(get_db)):
     if user is None:
         raise HTTPException(status_code=404, detail="未找到对应演示账号")
 
-    if user.consent_signed_at is None:
-        user.consent_signed_at = datetime.utcnow()
-        db.commit()
-
-    bindings = db.query(CareBinding).filter(CareBinding.user_id == user.id).all()
-    default_patient_id = bindings[0].patient_id if bindings else None
-    default_device = db.query(Device).join(CareBinding, CareBinding.device_sn == Device.device_sn).filter(
-        CareBinding.user_id == user.id, CareBinding.patient_id == Device.patient_id,
-        Device.patient_id == default_patient_id, Device.lifecycle_status != "retired",
-    ).first() if default_patient_id else None
-    default_device_sn = default_device.device_sn if default_device else None
-    token = create_access_token(user_id=user.id, role=user.role, openid=user.openid)
-
-    # 决定登录后首跳落地页（对齐 v13.0 导航拓扑）
-    if user.role in {"doctor", "slp", "nurse"}:
-        next_screen = "09" if user.badge_verified else "19"
-    elif user.role == "admin":
-        next_screen = "ADMIN"
-    elif not default_device_sn:
-        next_screen = "17"
-    elif user.role == "patient":
-        next_screen = "03"
-    else:
-        next_screen = "06"
-
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "next_screen": next_screen,
-        "network_declaration": "4G Cat.1 颈环直连云端，全程免手机蓝牙配对",
-        "user": {
-            "id": user.id,
-            "role": user.role,
-            "display_name": user.display_name,
-            "phone_masked": user.phone_masked,
-            "hospital_name": user.hospital_name,
-            "mdt_group": user.mdt_group,
-            "badge_verified": user.badge_verified,
-            "default_patient_id": default_patient_id,
-            "default_device_sn": default_device_sn,
-        },
-    }
+    return _issue_session_payload(user, db)
 
 
 @router.get("/me")
@@ -136,6 +157,7 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
     return {
         "user": {
             "id": current_user.id,
+            "username": current_user.username,
             "role": current_user.role,
             "display_name": current_user.display_name,
             "phone_masked": current_user.phone_masked,

@@ -89,10 +89,30 @@ def _upgrade_sqlite(database_engine) -> None:
             db.execute(f"PRAGMA foreign_keys={fk_state}")
 
 
+def ensure_user_credential_columns(database_engine) -> None:
+    """Idempotently add username & password_hash columns to existing users tables."""
+    with database_engine.begin() as connection:
+        inspector = inspect(connection)
+        if not inspector.has_table("users"):
+            return
+        existing = {col["name"] for col in inspector.get_columns("users")}
+        if "username" not in existing:
+            connection.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR(64) NULL"))
+        if "password_hash" not in existing:
+            connection.execute(text("ALTER TABLE users ADD COLUMN password_hash VARCHAR(256) NULL"))
+        existing_indexes = {idx["name"] for idx in inspector.get_indexes("users")}
+        if "ix_users_username" not in existing_indexes:
+            if database_engine.dialect.name == "mysql":
+                connection.execute(text("CREATE UNIQUE INDEX ix_users_username ON users (username)"))
+            else:
+                connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"))
+
+
 def upgrade(database_engine) -> None:
     dialect = database_engine.dialect.name
     if dialect == "sqlite":
         _upgrade_sqlite(database_engine)
+        ensure_user_credential_columns(database_engine)
         return
     if dialect not in {"mysql", "postgresql"}:
         raise RuntimeError(f"不支持的数据库方言 {dialect}")
@@ -117,6 +137,7 @@ def upgrade(database_engine) -> None:
             if inspector.has_table(table):
                 for name in names:
                     connection.execute(text(f"ALTER TABLE {table} ALTER COLUMN {name} SET DEFAULT ''"))
+    ensure_user_credential_columns(database_engine)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from .algorithm_plugin import format_data_watermark
 from .hw_alignment import DEFAULT_SEMG_UV_PER_LSB
+from .security import hash_password
 from .models import (
     Alert,
     AuditLog,
@@ -134,9 +135,13 @@ def seed_demo_data_if_empty(db: Session) -> None:
     db.add_all([org_lab, org_rehab])
     db.flush()
 
-    # 1. Users across all roles (supports instant role switch & real RBAC enforcement)
+    # 1. Users across all roles (supports both password login & legacy test role lookup)
+    default_staff_pw = hash_password("Swallow@2026")
+    default_admin_pw = hash_password("Admin@2026")
     u_patient = User(
         openid="wx_demo_patient_zhang",
+        username="pat_zhang",
+        password_hash=default_staff_pw,
         organization_id=org_rehab.id,
         role="patient",
         display_name="张伯伯",
@@ -145,6 +150,8 @@ def seed_demo_data_if_empty(db: Session) -> None:
     )
     u_family_main = User(
         openid="wx_demo_family_xiaoyun",
+        username="fam_zhang",
+        password_hash=default_staff_pw,
         organization_id=org_rehab.id,
         role="family",
         display_name="张晓芸（女儿）",
@@ -153,6 +160,8 @@ def seed_demo_data_if_empty(db: Session) -> None:
     )
     u_family_collab = User(
         openid="wx_demo_family_xiaomin",
+        username="fam_xiaomin",
+        password_hash=default_staff_pw,
         organization_id=org_rehab.id,
         role="family",
         display_name="张晓敏（次女）",
@@ -161,6 +170,8 @@ def seed_demo_data_if_empty(db: Session) -> None:
     )
     u_doctor = User(
         openid="wx_demo_doctor_li",
+        username="dr_li",
+        password_hash=default_staff_pw,
         organization_id=org_rehab.id,
         role="doctor",
         display_name="李哲康主任医师",
@@ -173,6 +184,8 @@ def seed_demo_data_if_empty(db: Session) -> None:
     )
     u_slp = User(
         openid="wx_demo_slp_chen",
+        username="slp_chen",
+        password_hash=default_staff_pw,
         organization_id=org_rehab.id,
         role="slp",
         display_name="陈思涵 SLP",
@@ -185,6 +198,8 @@ def seed_demo_data_if_empty(db: Session) -> None:
     )
     u_nurse = User(
         openid="wx_demo_nurse_lin",
+        username="rn_lin",
+        password_hash=default_staff_pw,
         organization_id=org_rehab.id,
         role="nurse",
         display_name="林清婉 延续护师",
@@ -197,6 +212,8 @@ def seed_demo_data_if_empty(db: Session) -> None:
     )
     u_admin = User(
         openid="wx_demo_admin_ops",
+        username="admin",
+        password_hash=default_admin_pw,
         organization_id=org_lab.id,
         role="admin",
         display_name="中心信息管理员",

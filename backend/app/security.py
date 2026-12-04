@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -23,6 +25,30 @@ def valid_workstation_key(key: Optional[str]) -> bool:
     return bool(key and WORKSTATION_API_KEY and hmac.compare_digest(
         key.encode("utf-8"), WORKSTATION_API_KEY.encode("utf-8")
     ))
+
+
+def hash_password(password: str) -> str:
+    """Hash a password with stdlib scrypt and a 16-byte random salt."""
+    salt_hex = secrets.token_hex(16)
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=bytes.fromhex(salt_hex), n=16384, r=8, p=1, dklen=32)
+    return f"scrypt${salt_hex}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: Optional[str]) -> bool:
+    """Verify a password against a stored scrypt hash in constant time."""
+    if not password or not stored_hash or not stored_hash.startswith("scrypt$"):
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 3:
+        return False
+    _, salt_hex, dk_hex = parts
+    try:
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(dk_hex)
+    except ValueError:
+        return False
+    actual = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
+    return hmac.compare_digest(actual, expected)
 
 
 def require_workstation_key(
