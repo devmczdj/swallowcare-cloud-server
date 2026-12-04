@@ -26,13 +26,13 @@
           <li>
             <button type="button" class="nav-btn" data-view="devices">
               <span class="nav-btn-label">设备管理</span>
-              <span class="nav-count mono" id="nav-count-devices">18</span>
+              <span class="nav-count mono" id="nav-count-devices">0</span>
             </button>
           </li>
           <li>
             <button type="button" class="nav-btn" data-view="reports">
               <span class="nav-btn-label">评估报告</span>
-              <span class="nav-count mono" id="nav-count-reports">284</span>
+              <span class="nav-count mono" id="nav-count-reports">0</span>
             </button>
           </li>
           <li>
@@ -41,13 +41,13 @@
                 <span>原始文件</span>
                 <span class="dot-cinnabar" id="nav-dot-raw" title="存在待重传波形"></span>
               </span>
-              <span class="nav-count mono" id="nav-count-raw">284</span>
+              <span class="nav-count mono" id="nav-count-raw">0</span>
             </button>
           </li>
           <li>
             <button type="button" class="nav-btn" data-view="members">
               <span class="nav-btn-label">成员与记录</span>
-              <span class="nav-count mono" id="nav-count-members">23</span>
+              <span class="nav-count mono" id="nav-count-members">0</span>
             </button>
           </li>
         </ul>
@@ -70,18 +70,19 @@
         <div class="top-bar-left">
           <h2 class="page-title" id="page-title">数据总览</h2>
           <div class="scope-pill" id="scope-pill">
-            <span id="scope-pill-text">当前范围：全部 4 个协作科室</span>
+            <span id="scope-pill-text">当前范围：全部协作科室</span>
             <button type="button" class="scope-reset-btn" id="btn-reset-dept" hidden>切回全部科室</button>
           </div>
         </div>
         <div class="top-bar-right">
           <div class="sync-indicator" id="sync-indicator">
             <span class="dot-qingdai" id="sync-dot"></span>
-            <span id="sync-status-text">本地基准账本已就绪（只存不管算）</span>
+            <span id="sync-status-text">等待管理员登录连接云端</span>
           </div>
+          <a href="/console/" class="btn btn-soft" id="link-clinical-console">临床控制台</a>
           <button type="button" class="btn btn-soft" id="btn-open-guide">使用引导说明</button>
           <div class="identity-chip" id="identity-chip">
-            <span class="identity-text" id="identity-text">未登录 · 仅显示本地基准账本</span>
+            <span class="identity-text" id="identity-text">未登录</span>
             <button type="button" class="btn btn-sm" id="btn-identity-action">登录</button>
           </div>
         </div>
@@ -92,8 +93,22 @@
         <button type="button" class="toast-close" id="btn-close-toast" aria-label="关闭提示">×</button>
       </div>
 
+      <section class="auth-gate" id="auth-gate" aria-label="管理员登录入口">
+        <div class="auth-gate-card">
+          <p class="auth-gate-eyebrow">咽安护多中心数据管理与归档台账</p>
+          <h3 class="auth-gate-title">请先以平台管理员身份登录</h3>
+          <p class="auth-gate-desc">
+            数据中心汇集各协作机构上位机加密上传的吞咽评估报告、四通道原始波形（含 SHA-256 校验与字节核验下载）、设备绑定及审计日志。为严格遵循隐私隔离与零云端算法原则，仅限平台管理员（admin）查看实时库数据。
+          </p>
+          <div class="auth-gate-actions">
+            <button type="button" class="btn btn-primary" id="btn-open-admin-login">管理员登录</button>
+            <a href="/console/" class="btn">前往临床控制台（医生 / SLP / 护士）</a>
+          </div>
+        </div>
+      </section>
+
       <!-- 栏目 1：数据总览 -->
-      <section class="view-section is-active" id="view-overview" aria-labelledby="page-title">
+      <section class="view-section" id="view-overview" aria-labelledby="page-title">
         <div class="kpi-strip" id="overview-kpi-strip"></div>
 
         <div class="overview-upper-grid">
@@ -280,7 +295,7 @@
           <div class="toolbar-right">
             <div class="seg-group" id="member-view-segs" role="tablist" aria-label="角色边界与成员名册切换">
               <button type="button" class="seg-btn is-active" data-member-tab="roles">四类角色边界</button>
-              <button type="button" class="seg-btn" data-member-tab="roster" id="seg-btn-roster">科室成员名册 23</button>
+              <button type="button" class="seg-btn" data-member-tab="roster" id="seg-btn-roster">科室成员名册</button>
             </div>
             <button type="button" class="btn btn-primary" id="btn-open-add-member">添加成员</button>
           </div>
@@ -387,7 +402,7 @@
         <div class="kv-grid">
           <div class="calm-notice">
             <strong>第一步：核对各科室今日上传</strong><br>
-            在「数据总览」查看 <span class="mono">4</span> 个协作科室存档占比与最近上传登记簿，点击任意一行的「查看报告」即可直达该受试者的评估详情。
+            在「数据总览」查看各协作科室存档占比与最近上传登记簿，点击任意一行的「查看报告」即可直达该受试者的评估详情。
           </div>
           <div class="calm-notice">
             <strong>第二步：查阅指标与导出台账</strong><br>
@@ -404,7 +419,7 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn" data-guide-jump="reports">前往查看张建国标杆报告</button>
+        <button type="button" class="btn" data-guide-jump="reports">前往评估报告台账</button>
         <button type="button" class="btn btn-primary" data-close-modal="modal-guide">开始使用</button>
       </div>
     </div>
@@ -425,7 +440,7 @@
           <div class="form-row-2">
             <div class="field-group">
               <label class="field-label" for="new-device-id">设备编号</label>
-              <input type="text" class="field-input mono" id="new-device-id" value="NS-0115" required>
+              <input type="text" class="field-input mono" id="new-device-id" placeholder="例如：NS-1010" required>
             </div>
             <div class="field-group">
               <label class="field-label" for="new-device-status">初始运行状态</label>
@@ -513,8 +528,9 @@
             <div class="field-group">
               <label class="field-label" for="new-member-role">分配成员角色</label>
               <select class="field-select" id="new-member-role">
-                <option value="科室采集操作员">科室采集操作员</option>
-                <option value="科室负责人">科室负责人</option>
+                <option value="临床护士">临床护士</option>
+                <option value="言语治疗师">言语治疗师</option>
+                <option value="临床医生">临床医生</option>
                 <option value="平台系统管理员">平台系统管理员</option>
               </select>
             </div>
@@ -528,7 +544,7 @@
             <input type="text" class="field-input" id="new-member-contact" placeholder="例如：工号 20260109 / 13800130109" required>
           </div>
           <div class="calm-notice" id="new-member-boundary-hint">
-            权限边界提示：科室采集操作员仅可上传与核对本科室评估报告及原始波形，不可跨科室查阅他人资料，不可解除设备绑定。
+            权限边界提示：不同临床与管理角色仅可访问授权范围内的本科室记录与功能。
           </div>
         </div>
         <div class="modal-footer">
@@ -539,7 +555,36 @@
     </div>
   </div>
 
-  <script src="./data.js"></script>
+  <!-- 弹窗 6：管理员登录 -->
+  <div class="modal-backdrop" id="modal-admin-login" aria-hidden="true">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-login-title">
+      <div class="modal-header">
+        <h3 class="modal-title" id="admin-login-title">管理员登录数据中心</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-admin-login" aria-label="关闭">×</button>
+      </div>
+      <form id="form-admin-login">
+        <div class="modal-body form-stack">
+          <div class="calm-notice">
+            请使用平台系统管理员账号与密码登录。如需进入医生、言语治疗师或护士临床工作台，请访问 <a href="/console/">临床控制台</a>。
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="admin-login-username">管理员账号</label>
+            <input type="text" class="field-input" id="admin-login-username" autocomplete="username" placeholder="请输入账号" required>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="admin-login-password">密码</label>
+            <input type="password" class="field-input" id="admin-login-password" autocomplete="current-password" placeholder="请输入密码" required>
+          </div>
+          <div class="form-error" id="admin-login-error" role="alert" hidden></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="modal-admin-login">取消</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-admin-login">登录数据中心</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script src="./app.js"></script>
 </body>
 </html>

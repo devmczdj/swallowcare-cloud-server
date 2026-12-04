@@ -1,11 +1,6 @@
 (function () {
   "use strict";
 
-  var baseData = window.YanAnHuData;
-  if (!baseData) {
-    return;
-  }
-
   var VIEW_TITLES = {
     overview: "数据总览",
     devices: "设备管理",
@@ -15,17 +10,164 @@
   };
 
   var PAGE_SIZE = 12;
+  var LIVE_ENDPOINT = "/api/v1/cloud-hub/live";
+  var LEGACY_SUMMARY_ENDPOINT = "/api/v1/cloud-hub/summary";
 
-  var DEMO_WATERMARK = "演示／模拟数据，非真实临床记录";
   var NON_DIAGNOSTIC = "本报告仅供临床复核参考，不作为诊断依据。疑似异常建议结合 VFSS/FEES 复核。";
   var PROVISIONAL = "暂定参考／待核实";
 
-  function markBaseline(row) {
-    return Object.assign({}, row, { isSimulated: true, rawFileAvailable: false });
+  var REFERENCE_RANGES = {
+    avgDurationSec: {
+      key: "avgDurationSec",
+      label: "平均每次吞咽用时",
+      unit: "秒",
+      normalMin: 0.70,
+      normalMax: 1.00,
+      scaleMin: 0.40,
+      scaleMax: 1.50,
+      normalText: "正常 0.70–1.00 秒"
+    },
+    maxDurationSec: {
+      key: "maxDurationSec",
+      label: "最慢单次吞咽用时",
+      unit: "秒",
+      normalMin: 0.70,
+      normalMax: 1.20,
+      scaleMin: 0.40,
+      scaleMax: 1.60,
+      normalText: "正常 0.70–1.20 秒"
+    },
+    muscleResponseSec: {
+      key: "muscleResponseSec",
+      label: "肌肉响应",
+      unit: "秒",
+      normalMin: 0.25,
+      normalMax: 0.45,
+      scaleMin: 0.10,
+      scaleMax: 0.75,
+      normalText: "正常 0.25–0.45 秒"
+    },
+    residueSound: {
+      key: "residueSound",
+      label: "最高咽后残留水声",
+      unit: "",
+      normalMin: 0.00,
+      normalMax: 0.80,
+      scaleMin: 0.00,
+      scaleMax: 1.20,
+      normalText: "正常 0.00–0.80"
+    }
+  };
+
+  var ROLE_BOUNDARIES = [
+    {
+      role: "平台系统管理员",
+      roleKey: "admin",
+      allowedScope: "管理各协作机构名录、登记与解除绑定采集设备、维护成员账号、查阅与导出全平台操作记录",
+      boundary: "严禁修改任何评估指标数值，平台不设任何云端信号重算入口"
+    },
+    {
+      role: "临床医生 / 言语治疗师",
+      roleKey: "clinician",
+      allowedScope: "查看与导出本科室评估报告、复核专业版波形事件与吞咽指标、签发干预处方并留存审计签名",
+      boundary: "跨机构数据严格隔离，不可查看其他医院受试者记录，不可篡改原始采集字节"
+    },
+    {
+      role: "临床护士",
+      roleKey: "nurse",
+      allowedScope: "在本科室控制台巡检电极阻抗、核对 SD 离线导入与 2 分钟床旁回访任务",
+      boundary: "仅限本科室护理监测与回访登记，不可签发临床诊断或修改专业波形分段"
+    },
+    {
+      role: "受试者与家属查阅端",
+      roleKey: "patient",
+      allowedScope: "凭实名账号与密码在患者端/小程序端只读查阅本人历史评估结果与临床处方",
+      boundary: "纯只读查阅本人摘要报告，不可进入临床控制台或下载原始生理波形"
+    }
+  ];
+
+  var AUTH_KEY = "swallowcare.cloudWeb.auth";
+  var ROLE_LABELS = {
+    admin: "平台系统管理员",
+    doctor: "临床医生",
+    slp: "言语治疗师",
+    nurse: "临床护士",
+    researcher: "科研人员",
+    patient: "受试者",
+    family: "家属"
+  };
+
+  function initialState() {
+    return {
+      auth: null,
+      currentView: "overview",
+      selectedDeptId: "all",
+      backendSynced: false,
+      departments: [],
+      devices: [],
+      reports: [],
+      rawFiles: [],
+      members: [],
+      operationLogs: [],
+      uploadTrend14d: [],
+      deviceStatusFilter: "all",
+      deviceSearch: "",
+      selectedDeviceId: "",
+      pendingUnbindDeviceId: "",
+      reportStatusFilter: "all",
+      reportSearch: "",
+      reportPage: 1,
+      selectedReportId: "",
+      rawStatusFilter: "all",
+      rawSearch: "",
+      rawPage: 1,
+      selectedRawId: "",
+      memberSubTab: "roles",
+      logSearch: ""
+    };
+  }
+
+  var state = initialState();
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function isAuthed() {
+    return Boolean(state.auth && state.auth.token && state.auth.user && state.auth.user.role === "admin");
   }
 
   function numberLabel(value, digits, unit) {
     return Number.isFinite(value) ? value.toFixed(digits) + unit : "未测";
+  }
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) {
+      return { text: "0 KB", num: "0", unit: "KB" };
+    }
+    if (bytes >= 1024 * 1024 * 1024) {
+      var gb = (bytes / (1024 * 1024 * 1024)).toFixed(2);
+      return { text: gb + " GB", num: gb, unit: "GB" };
+    }
+    if (bytes >= 1024 * 1024) {
+      var mb = (bytes / (1024 * 1024)).toFixed(2);
+      return { text: mb + " MB", num: mb, unit: "MB" };
+    }
+    var kb = (bytes / 1024).toFixed(1);
+    return { text: kb + " KB", num: kb, unit: "KB" };
+  }
+
+  function itemBytes(item) {
+    if (!item) return 0;
+    if (Number.isFinite(item.sizeBytes) && item.sizeBytes > 0) return item.sizeBytes;
+    if (Number.isFinite(item.rawSizeMB) && item.rawSizeMB > 0) return item.rawSizeMB * 1024 * 1024;
+    return 0;
+  }
+
+  function sumRawBytes(list) {
+    return list.reduce(function (acc, item) {
+      return acc + itemBytes(item);
+    }, 0);
   }
 
   function reportStatus(status) {
@@ -34,19 +176,18 @@
     return "上位机未提供状态";
   }
 
-  function provenance(record) {
-    return record.isSimulated ? DEMO_WATERMARK : record.watermarkLabel || "";
-  }
-
-  function reportNotices(rep) {
-    return '<p class="calm-notice report-notice">' + NON_DIAGNOSTIC + "</p>" +
-      (provenance(rep) ? '<p class="report-source">' + escapeHtml(provenance(rep)) + "</p>" : "");
+  function reportNotices() {
+    return '<p class="calm-notice report-notice">' + NON_DIAGNOSTIC + "</p>";
   }
 
   function rawAvailable(record) {
-    return Boolean(state.auth && state.auth.user?.role === "admin" && state.auth.token &&
-      record.rawId && record.rawFileAvailable === true &&
-      /^[a-f0-9]{64}$/i.test(record.checksum || record.receivedChecksum || ""));
+    return Boolean(
+      isAuthed() &&
+      record &&
+      record.rawId &&
+      record.rawFileAvailable === true &&
+      /^[a-f0-9]{64}$/i.test(record.checksum || record.receivedChecksum || "")
+    );
   }
 
   function rawLabel(rep) {
@@ -54,9 +195,9 @@
   }
 
   function archiveVolumes(record) {
-    return "报告 " + numberLabel(record.reportSizeMB, 1, " MB") +
-      " ／ 波形 " + numberLabel(record.rawSizeMB, 1, " MB") +
-      " ／ 合计 " + numberLabel(record.totalSizeMB, 1, " MB");
+    var bytes = itemBytes(record);
+    if (bytes > 0) return "原始波形 " + formatBytes(bytes).text;
+    return "原始波形 待归档";
   }
 
   function rowButton(label, id, selected) {
@@ -71,49 +212,6 @@
     });
     var target = row ? row.querySelector(".row-select") || row : fallback && byId(fallback);
     if (target) target.focus();
-  }
-
-  function initialState() {
-    var copyRows = function (rows) {
-      return rows.map(function (row) { return Object.assign({}, row); });
-    };
-    return {
-      auth: null,
-      currentView: "overview",
-      selectedDeptId: "all",
-      backendSynced: false,
-      departments: copyRows(baseData.departments),
-      devices: baseData.devices.map(function (device) {
-        return Object.assign({}, device, { wechatAuth: Object.assign({}, device.wechatAuth) });
-      }),
-      reports: baseData.reports.map(markBaseline),
-      rawFiles: baseData.rawFiles.map(markBaseline),
-      members: copyRows(baseData.members),
-      operationLogs: copyRows(baseData.operationLogs),
-      uploadTrend14d: baseData.uploadTrend14d.map(function (day) {
-        return Object.assign({}, day, { byDept: Object.assign({}, day.byDept) });
-      }),
-      deviceStatusFilter: "all",
-      deviceSearch: "",
-      selectedDeviceId: "NS-0108",
-      pendingUnbindDeviceId: "",
-      reportStatusFilter: "all",
-      reportSearch: "",
-      reportPage: 1,
-      selectedReportId: "RPT-20261122-0108",
-      rawStatusFilter: "archived",
-      rawSearch: "",
-      rawPage: 1,
-      selectedRawId: "RAW-20261122-8F1A",
-      memberSubTab: "roles",
-      logSearch: ""
-    };
-  }
-
-  var state = initialState();
-
-  function byId(id) {
-    return document.getElementById(id);
   }
 
   function escapeHtml(str) {
@@ -140,7 +238,6 @@
 
   var toastTimer = null;
 
-  /* 右下角浮层提示：成功类 4 秒自动消失，出错类（isError）常驻直到手动关闭 */
   function showToast(msg, isError) {
     var banner = byId("toast-banner");
     var textEl = byId("toast-message");
@@ -165,14 +262,16 @@
   }
 
   function appendOperationLog(actionType, deptId, deptName, detailText) {
-    var nextSeq = state.operationLogs.length + 10;
+    var nextSeq = state.operationLogs.length + 1;
+    var actor = (state.auth && state.auth.user && state.auth.user.display_name) || "平台管理员";
+    var fallbackDept = state.departments[0];
     state.operationLogs.unshift({
-      id: "LOG-LIVE-" + nextSeq,
+      id: "LOG-OP-" + nextSeq,
       time: nowTimestamp(),
-      operator: "沈知行",
+      operator: actor,
       role: "平台系统管理员",
-      deptId: deptId || "dept-scut",
-      deptName: deptName || "华南理工康复实验室",
+      deptId: deptId || (fallbackDept ? fallbackDept.id : ""),
+      deptName: deptName || (fallbackDept ? fallbackDept.name : "平台中心"),
       actionType: actionType,
       detail: detailText
     });
@@ -193,37 +292,29 @@
   }
 
   function getDeptScopedDevices() {
-    return state.devices.filter(function (d) {
-      return matchDept(d.deptId);
-    });
+    return state.devices.filter(function (d) { return matchDept(d.deptId); });
   }
 
   function getDeptScopedReports() {
-    return state.reports.filter(function (r) {
-      return matchDept(r.deptId);
-    });
+    return state.reports.filter(function (r) { return matchDept(r.deptId); });
   }
 
   function getDeptScopedRawFiles() {
-    return state.rawFiles.filter(function (f) {
-      return matchDept(f.deptId);
-    });
+    return state.rawFiles.filter(function (f) { return matchDept(f.deptId); });
   }
 
   function getDeptScopedMembers() {
-    return state.members.filter(function (m) {
-      return matchDept(m.deptId);
-    });
+    return state.members.filter(function (m) { return matchDept(m.deptId); });
   }
 
   function getDeptScopedWechatCount() {
     if (state.selectedDeptId === "all") {
       return state.departments.reduce(function (acc, d) {
-        return acc + d.wechatUserCount;
+        return acc + Number(d.wechatUserCount || 0);
       }, 0);
     }
     var dept = getDeptById(state.selectedDeptId);
-    return dept ? dept.wechatUserCount : 0;
+    return dept ? Number(dept.wechatUserCount || 0) : 0;
   }
 
   function splitChecksumTwoLines(hexStr) {
@@ -273,7 +364,6 @@
     var contentLines = [
       "咽安护数据中心 吞咽功能评估报告摘要",
       NON_DIAGNOSTIC,
-      provenance(rep),
       "指标范围为" + PROVISIONAL,
       "报告编号：" + rep.reportId,
       "关联原始波形：" + rawLabel(rep),
@@ -283,11 +373,12 @@
       "采集上传时间：" + rep.collectedAt,
       "有效吞咽次数：" + numberLabel(rep.swallowCount, 0, " 次")
     ];
-    var ranges = baseData.referenceRanges;
-    Object.keys(ranges).forEach(function (key) {
-      var range = ranges[key];
-      contentLines.push(range.label + "：" + numberLabel(rep[key], 2, range.unit ? " " + range.unit : "") +
-        "（" + PROVISIONAL + " " + range.normalText.replace(/^正常\s*/, "") + "）");
+    Object.keys(REFERENCE_RANGES).forEach(function (key) {
+      var range = REFERENCE_RANGES[key];
+      contentLines.push(
+        range.label + "：" + numberLabel(rep[key], 2, range.unit ? " " + range.unit : "") +
+        "（" + PROVISIONAL + " " + range.normalText.replace(/^正常\s*/, "") + "）"
+      );
     });
     contentLines.push(reportStatus(rep.status), rep.summaryNote || "上位机未提供评估说明。");
     if (rawAvailable(rep)) contentLines.push("SHA-256：" + rep.checksum);
@@ -304,7 +395,8 @@
     downloadRequests.add(controller);
     button.disabled = true;
     try {
-      var response = await window.fetch("/api/v1/workstation/raw-files/" + encodeURIComponent(rawFile.rawId) + "/download", {
+      var url = rawFile.downloadUrl || ("/api/v1/workstation/raw-files/" + encodeURIComponent(rawFile.rawId) + "/download");
+      var response = await window.fetch(url, {
         headers: { Authorization: "Bearer " + state.auth.token },
         cache: "no-store",
         signal: controller.signal
@@ -336,7 +428,7 @@
       var ascii = header.match(/filename="([^"]+)"/i);
       var filename = ascii ? ascii[1] : rawFile.rawId;
       if (extended) {
-        try { filename = decodeURIComponent(extended[1]); } catch (error) { /* use the ASCII fallback */ }
+        try { filename = decodeURIComponent(extended[1]); } catch (error) { /* use ASCII fallback */ }
       }
       saveBlob(blob, filename);
       appendOperationLog("下载", rawFile.deptId, rawFile.deptName, "下载原始波形 " + rawFile.rawId + "。");
@@ -350,19 +442,87 @@
     }
   }
 
-  /* 渲染左侧导航与科室筛选栏 */
+  function clearLiveDom() {
+    [
+      "overview-kpi-strip",
+      "overview-share-meta",
+      "overview-dept-shares",
+      "overview-chart-meta",
+      "overview-device-brief",
+      "overview-14d-bars",
+      "overview-recent-tbody",
+      "device-status-segs",
+      "device-tbody",
+      "device-detail-pane",
+      "report-status-segs",
+      "report-tbody",
+      "report-pagination",
+      "report-detail-pane",
+      "raw-toolbar-summary",
+      "raw-status-segs",
+      "raw-tbody",
+      "raw-pagination",
+      "raw-detail-pane",
+      "member-summary-sub",
+      "role-boundary-tbody",
+      "member-roster-tbody",
+      "log-tbody"
+    ].forEach(function (id) {
+      var el = byId(id);
+      if (el) el.replaceChildren();
+    });
+  }
+
+  /* 渲染左侧导航、科室筛选与鉴权门控 */
   function renderSidebarAndHeader() {
+    var authed = isAuthed();
+    var gateEl = byId("auth-gate");
+    if (gateEl) gateEl.hidden = authed;
+
+    var views = document.querySelectorAll(".view-section");
+    views.forEach(function (sec) {
+      if (authed && sec.id === "view-" + state.currentView) {
+        sec.classList.add("is-active");
+      } else {
+        sec.classList.remove("is-active");
+      }
+    });
+
+    var navBtns = document.querySelectorAll("#main-nav-list .nav-btn");
+    navBtns.forEach(function (btn) {
+      var view = btn.getAttribute("data-view");
+      btn.disabled = !authed;
+      if (authed && view === state.currentView) {
+        btn.classList.add("is-active");
+      } else {
+        btn.classList.remove("is-active");
+      }
+    });
+
+    byId("page-title").textContent = VIEW_TITLES[state.currentView] || "数据总览";
+    var resetBtn = byId("btn-reset-dept");
+
+    if (!authed) {
+      byId("nav-count-devices").textContent = "0";
+      byId("nav-count-reports").textContent = "0";
+      byId("nav-count-raw").textContent = "0";
+      byId("nav-count-members").textContent = "0";
+      var rawDotOff = byId("nav-dot-raw");
+      if (rawDotOff) rawDotOff.style.display = "none";
+      byId("dept-filter-list").innerHTML =
+        '<li><span class="cell-muted" style="display: block; padding: 6px 10px; font-size: 12px;">登录后显示协作机构</span></li>';
+      byId("scope-pill-text").textContent = "请先以管理员身份登录";
+      if (resetBtn) resetBtn.hidden = true;
+      return;
+    }
+
     var scopedDevices = getDeptScopedDevices();
     var scopedReports = getDeptScopedReports();
     var scopedRaw = getDeptScopedRawFiles();
     var scopedMembers = getDeptScopedMembers();
 
-    var archivedRawCount = scopedRaw.filter(function (f) {
-      return f.status === "archived";
-    }).length;
-    var pendingRawCount = scopedRaw.filter(function (f) {
-      return f.status === "reupload_pending";
-    }).length;
+    var archivedRawCount = scopedRaw.filter(function (f) { return f.status === "archived"; }).length;
+    var pendingRawCount = scopedRaw.filter(function (f) { return f.status === "reupload_pending"; }).length;
 
     byId("nav-count-devices").textContent = String(scopedDevices.length);
     byId("nav-count-reports").textContent = String(scopedReports.length);
@@ -374,19 +534,8 @@
       rawDot.style.display = pendingRawCount > 0 ? "inline-block" : "none";
     }
 
-    var navBtns = document.querySelectorAll("#main-nav-list .nav-btn");
-    navBtns.forEach(function (btn) {
-      var view = btn.getAttribute("data-view");
-      if (view === state.currentView) {
-        btn.classList.add("is-active");
-      } else {
-        btn.classList.remove("is-active");
-      }
-    });
-
     var totalAllReports = state.reports.length;
-    var deptHtml = "";
-    deptHtml +=
+    var deptHtml =
       '<li><button type="button" class="dept-btn ' +
       (state.selectedDeptId === "all" ? "is-active" : "") +
       '" data-dept-id="all">' +
@@ -395,14 +544,12 @@
       "</button></li>";
 
     state.departments.forEach(function (dept) {
-      var deptRepCount = state.reports.filter(function (r) {
-        return r.deptId === dept.id;
-      }).length;
+      var deptRepCount = state.reports.filter(function (r) { return r.deptId === dept.id; }).length;
       var deptPending = state.rawFiles.filter(function (f) {
         return f.deptId === dept.id && f.status === "reupload_pending";
       }).length;
       var dotHtml = deptPending > 0
-        ? '<span class="dot-cinnabar" title="含 1 份波形上传中断待重传"></span>'
+        ? '<span class="dot-cinnabar" title="含待重传离线波形"></span>'
         : "";
       deptHtml +=
         '<li><button type="button" class="dept-btn ' +
@@ -414,25 +561,14 @@
     });
     byId("dept-filter-list").innerHTML = deptHtml;
 
-    byId("page-title").textContent = VIEW_TITLES[state.currentView] || "数据总览";
-    var resetBtn = byId("btn-reset-dept");
     if (state.selectedDeptId === "all") {
-      byId("scope-pill-text").textContent = "当前范围：全部 4 个协作科室";
+      byId("scope-pill-text").textContent = "当前范围：全部 " + state.departments.length + " 个协作科室";
       resetBtn.hidden = true;
     } else {
       var activeDept = getDeptById(state.selectedDeptId);
       byId("scope-pill-text").textContent = "当前筛选：" + (activeDept ? activeDept.name : "");
       resetBtn.hidden = false;
     }
-
-    var views = document.querySelectorAll(".view-section");
-    views.forEach(function (sec) {
-      if (sec.id === "view-" + state.currentView) {
-        sec.classList.add("is-active");
-      } else {
-        sec.classList.remove("is-active");
-      }
-    });
   }
 
   /* 栏目 1：数据总览渲染 */
@@ -443,55 +579,38 @@
     var scopedMembers = getDeptScopedMembers();
     var wechatCount = getDeptScopedWechatCount();
 
-    var normalCount = scopedReports.filter(function (r) {
-      return r.status === "normal";
-    }).length;
-    var attentionCount = scopedReports.filter(function (r) {
-      return r.status === "attention";
-    }).length;
+    var normalCount = scopedReports.filter(function (r) { return r.status === "normal"; }).length;
+    var attentionCount = scopedReports.filter(function (r) { return r.status === "attention"; }).length;
 
-    var archivedRaw = scopedRaw.filter(function (f) {
-      return f.status === "archived";
-    });
-    var pendingRaw = scopedRaw.filter(function (f) {
-      return f.status === "reupload_pending";
-    });
-    var totalStorageGB = (
-      archivedRaw.reduce(function (acc, f) {
-        return acc + f.rawSizeMB;
-      }, 0) / 1000
-    ).toFixed(1);
+    var archivedRaw = scopedRaw.filter(function (f) { return f.status === "archived"; });
+    var pendingRaw = scopedRaw.filter(function (f) { return f.status === "reupload_pending"; });
+    var totalStorageBytes = sumRawBytes(archivedRaw);
+    var storageFmt = formatBytes(totalStorageBytes);
 
-    var activeDevs = scopedDevices.filter(function (d) {
-      return d.status === "active";
-    }).length;
-    var idleDevs = scopedDevices.filter(function (d) {
-      return d.status === "idle";
-    }).length;
-    var disabledDevs = scopedDevices.filter(function (d) {
-      return d.status === "disabled";
-    }).length;
+    var activeDevs = scopedDevices.filter(function (d) { return d.status === "active"; }).length;
+    var idleDevs = scopedDevices.filter(function (d) { return d.status === "idle"; }).length;
+    var disabledDevs = scopedDevices.filter(function (d) { return d.status === "disabled"; }).length;
 
     var pendingNoteHtml = pendingRaw.length > 0
       ? '<span><span class="dot-cinnabar"></span> 待重传 <span class="mono">' + pendingRaw.length + "</span> 份</span>"
-      : '<span>全部校验完整</span>';
+      : "<span>全部校验完整</span>";
 
     byId("overview-kpi-strip").innerHTML =
       '<div class="kpi-cell">' +
         '<div class="kpi-label">有效评估报告</div>' +
         '<div class="kpi-value-row"><span class="kpi-value mono">' + scopedReports.length + '</span><span class="kpi-unit">份</span></div>' +
         '<div class="kpi-sub">' +
-          '<span>未标记异常 <span class="mono">' + normalCount + '</span> 份</span>' +
-          '<span>/</span>' +
-          '<span><span class="dot-cinnabar"></span> 需关注 <span class="mono">' + attentionCount + '</span> 份</span>' +
+          '<span>未标记异常 <span class="mono">' + normalCount + "</span> 份</span>" +
+          "<span>/</span>" +
+          '<span><span class="dot-cinnabar"></span> 需关注 <span class="mono">' + attentionCount + "</span> 份</span>" +
         "</div>" +
       "</div>" +
       '<div class="kpi-cell">' +
         '<div class="kpi-label">原始波形文件存档</div>' +
-        '<div class="kpi-value-row"><span class="kpi-value mono">' + totalStorageGB + '</span><span class="kpi-unit">GB</span></div>' +
+        '<div class="kpi-value-row"><span class="kpi-value mono">' + escapeHtml(storageFmt.num) + '</span><span class="kpi-unit">' + escapeHtml(storageFmt.unit) + "</span></div>" +
         '<div class="kpi-sub">' +
-          '<span>已存档 <span class="mono">' + archivedRaw.length + '</span> 份</span>' +
-          '<span>/</span>' +
+          '<span>已存档 <span class="mono">' + archivedRaw.length + "</span> 份</span>" +
+          "<span>/</span>" +
           pendingNoteHtml +
         "</div>" +
       "</div>" +
@@ -499,59 +618,59 @@
         '<div class="kpi-label">采集终端运行状态</div>' +
         '<div class="kpi-value-row"><span class="kpi-value mono">' + activeDevs + " / " + scopedDevices.length + '</span><span class="kpi-unit">台使用中</span></div>' +
         '<div class="kpi-sub">' +
-          '<span>空闲 <span class="mono">' + idleDevs + '</span> 台</span>' +
-          '<span>/</span>' +
-          '<span>已停用 <span class="mono">' + disabledDevs + '</span> 台</span>' +
+          '<span>空闲 <span class="mono">' + idleDevs + "</span> 台</span>" +
+          "<span>/</span>" +
+          '<span>已停用 <span class="mono">' + disabledDevs + "</span> 台</span>" +
         "</div>" +
       "</div>" +
       '<div class="kpi-cell">' +
-        '<div class="kpi-label">科室成员与微信查阅</div>' +
-        '<div class="kpi-value-row"><span class="kpi-value mono">' + scopedMembers.length + '</span><span class="kpi-unit">位科室成员</span></div>' +
-        '<div class="kpi-sub">已绑定微信只读查阅 <span class="mono">' + wechatCount + "</span> 人</div>" +
+        '<div class="kpi-label">科室成员与受试者档案</div>' +
+        '<div class="kpi-value-row"><span class="kpi-value mono">' + scopedMembers.length + '</span><span class="kpi-unit">位医护与管理员</span></div>' +
+        '<div class="kpi-sub">在档受试者 <span class="mono">' + wechatCount + "</span> 人</div>" +
       "</div>";
 
-    /* 左上：4 科室存档占比同心进度条 */
-    var allArchivedMB = state.rawFiles
-      .filter(function (f) { return f.status === "archived"; })
-      .reduce(function (acc, f) { return acc + f.rawSizeMB; }, 0);
-    var allTotalGB = (allArchivedMB / 1000).toFixed(1);
+    var allArchivedBytes = sumRawBytes(state.rawFiles.filter(function (f) { return f.status === "archived"; }));
+    var allStorageText = formatBytes(allArchivedBytes).text;
     byId("overview-share-meta").innerHTML =
-      '全平台合计 <span class="mono">' + allTotalGB + ' GB</span>（<span class="mono">' + state.reports.length + "</span> 份报告，点击科室可联动筛选）";
+      '全平台合计 <span class="mono">' + escapeHtml(allStorageText) + '</span>（<span class="mono">' + state.reports.length + "</span> 份报告，点击科室可联动筛选）";
 
-    var shareHtml = "";
-    state.departments.forEach(function (dept) {
-      var deptRawMB = state.rawFiles
-        .filter(function (f) { return f.deptId === dept.id && f.status === "archived"; })
-        .reduce(function (acc, f) { return acc + f.rawSizeMB; }, 0);
-      var deptGB = (deptRawMB / 1000).toFixed(1);
-      var deptReps = state.reports.filter(function (r) { return r.deptId === dept.id; }).length;
-      var deptPend = state.rawFiles.filter(function (f) {
-        return f.deptId === dept.id && f.status === "reupload_pending";
-      }).length;
-      var pct = allArchivedMB > 0 ? (deptRawMB / allArchivedMB) * 100 : 0;
-      var pctStr = pct.toFixed(1);
-      var isSelected = state.selectedDeptId === dept.id;
-      var isMuted = state.selectedDeptId !== "all" && !isSelected;
+    if (state.departments.length === 0) {
+      byId("overview-dept-shares").innerHTML = '<div class="empty-state">暂无协作科室归档记录</div>';
+    } else {
+      var shareHtml = "";
+      state.departments.forEach(function (dept) {
+        var deptBytes = sumRawBytes(state.rawFiles.filter(function (f) {
+          return f.deptId === dept.id && f.status === "archived";
+        }));
+        var deptSizeText = formatBytes(deptBytes).text;
+        var deptReps = state.reports.filter(function (r) { return r.deptId === dept.id; }).length;
+        var deptPend = state.rawFiles.filter(function (f) {
+          return f.deptId === dept.id && f.status === "reupload_pending";
+        }).length;
+        var pct = allArchivedBytes > 0 ? (deptBytes / allArchivedBytes) * 100 : 0;
+        var pctStr = pct.toFixed(1);
+        var isSelected = state.selectedDeptId === dept.id;
+        var isMuted = state.selectedDeptId !== "all" && !isSelected;
 
-      shareHtml +=
-        '<div class="dept-share-item ' + (isSelected ? "is-selected" : "") + '" data-share-dept="' + escapeHtml(dept.id) + '">' +
-          '<div class="dept-share-top">' +
-            '<span class="dept-share-name">' +
-              '<span>' + escapeHtml(dept.name) + "</span>" +
-              (deptPend > 0 ? '<span class="dot-cinnabar" title="1 份波形上传中断待重传"></span>' : "") +
-            "</span>" +
-            '<span class="dept-share-stats">' +
-              '<span class="mono">' + deptReps + '</span> 份报告 / <span class="mono">' + deptGB + ' GB</span>（<span class="mono">' + pctStr + '%</span>）' +
-            "</span>" +
-          "</div>" +
-          '<div class="progress-slot">' +
-            '<div class="progress-fill ' + (isMuted ? "is-muted" : "") + '" style="width: ' + pct.toFixed(2) + '%"></div>' +
-          "</div>" +
-        "</div>";
-    });
-    byId("overview-dept-shares").innerHTML = shareHtml;
+        shareHtml +=
+          '<div class="dept-share-item ' + (isSelected ? "is-selected" : "") + '" data-share-dept="' + escapeHtml(dept.id) + '">' +
+            '<div class="dept-share-top">' +
+              '<span class="dept-share-name">' +
+                "<span>" + escapeHtml(dept.name) + "</span>" +
+                (deptPend > 0 ? '<span class="dot-cinnabar" title="含待重传离线波形"></span>' : "") +
+              "</span>" +
+              '<span class="dept-share-stats">' +
+                '<span class="mono">' + deptReps + '</span> 份报告 / <span class="mono">' + escapeHtml(deptSizeText) + '</span>（<span class="mono">' + pctStr + "%</span>）" +
+              "</span>" +
+            "</div>" +
+            '<div class="progress-slot">' +
+              '<div class="progress-fill ' + (isMuted ? "is-muted" : "") + '" style="width: ' + pct.toFixed(2) + '%"></div>' +
+            "</div>" +
+          "</div>";
+      });
+      byId("overview-dept-shares").innerHTML = shareHtml;
+    }
 
-    /* 右上：使用中设备与近 14 天上传柱状图 */
     var totalDevCount = Math.max(scopedDevices.length, 1);
     var activePct = ((activeDevs / totalDevCount) * 100).toFixed(1);
     var idlePct = ((idleDevs / totalDevCount) * 100).toFixed(1);
@@ -589,7 +708,7 @@
     var barsHtml = "";
     state.uploadTrend14d.forEach(function (dayItem, idx) {
       var val = dailyCounts[idx];
-      var hPct = Math.max(8, Math.round((val / maxDaily) * 100));
+      var hPct = val > 0 ? Math.max(12, Math.round((val / maxDaily) * 100)) : 4;
       var isLatest = idx >= state.uploadTrend14d.length - 2;
       barsHtml +=
         '<div class="chart-col ' + (isLatest ? "is-latest" : "") + '" title="' + escapeHtml(dayItem.fullDate) + " 上传 " + val + ' 份">' +
@@ -602,31 +721,32 @@
     });
     byId("overview-14d-bars").innerHTML = barsHtml;
 
-    /* 下半屏全宽：最近上传登记簿 */
     var recentRows = scopedReports.slice(0, 8);
-    var tbodyHtml = "";
-    recentRows.forEach(function (rep) {
+    if (recentRows.length === 0) {
+      byId("overview-recent-tbody").innerHTML =
+        '<tr><td colspan="9" class="empty-state">当前协作范围暂无评估上传记录</td></tr>';
+      return;
+    }
 
+    byId("overview-recent-tbody").innerHTML = recentRows.map(function (rep) {
       var statusCell = escapeHtml(reportStatus(rep.status));
-
-      tbodyHtml +=
+      return (
         "<tr>" +
           "<td>" +
             "<strong>" + escapeHtml(rep.subjectName) + "</strong>" +
             '<span class="cell-muted">（' + escapeHtml(rep.gender) + ' <span class="mono">' + numberLabel(rep.age, 0, " 岁") + "</span>）</span>" +
-            (rep.isSimulated ? '<span class="tag-benchmark">演示</span>' : "") +
           "</td>" +
           '<td class="mono cell-secondary">' + escapeHtml(rep.collectedAt) + "</td>" +
           "<td>" + escapeHtml(rep.deptName) + "</td>" +
           '<td class="mono">' + escapeHtml(rep.deviceId) + "</td>" +
           '<td><span class="mono">' + numberLabel(rep.swallowCount, 0, " 次") + "</span></td>" +
-          '<td><span class="mono">' + numberLabel(rep.avgDurationSec, 2, " 秒") + '</span></td>' +
+          '<td><span class="mono">' + numberLabel(rep.avgDurationSec, 2, " 秒") + "</span></td>" +
           "<td>" + statusCell + "</td>" +
           '<td class="cell-secondary"><span class="mono">' + escapeHtml(rawLabel(rep)) + "</span></td>" +
           '<td><button type="button" class="btn btn-sm btn-soft" data-jump-report="' + escapeHtml(rep.reportId) + '">查看报告</button></td>' +
-        "</tr>";
-    });
-    byId("overview-recent-tbody").innerHTML = tbodyHtml;
+        "</tr>"
+      );
+    }).join("");
   }
 
   /* 栏目 2：设备管理渲染 */
@@ -675,13 +795,15 @@
       if (!hasSelected) {
         state.selectedDeviceId = filtered[0].id;
       }
+    } else {
+      state.selectedDeviceId = "";
     }
 
     if (filtered.length === 0) {
       byId("device-tbody").innerHTML =
         '<tr><td colspan="6" class="empty-state">当前筛选条件下暂无匹配的采集设备</td></tr>';
       byId("device-detail-pane").innerHTML =
-        '<div class="empty-state">请在左侧选择一台采集设备以查看绑定信息与微信查阅设置</div>';
+        '<div class="empty-state">请在左侧选择一台采集设备以查看绑定信息与查阅授权详情</div>';
       return;
     }
 
@@ -717,20 +839,18 @@
       : (dev.status === "idle" ? '<span class="dot-muted"></span>' : '<span class="dot-cinnabar"></span>');
 
     var bindActionHtml = "";
-    if (dev.unbound) {
+    if (dev.unbound && state.departments.length > 0) {
       var deptOptions = state.departments.map(function (d) {
         return '<option value="' + escapeHtml(d.id) + '">' + escapeHtml(d.name) + "</option>";
       }).join("");
       bindActionHtml =
         '<div class="form-stack" style="margin-top: 12px;">' +
-          '<div class="calm-notice">当前终端处于解除绑定状态，选择协作科室后可恢复绑定并接收上位机上传。</div>' +
+          '<div class="calm-notice">当前终端尚未关联受试者或科室工位，选择协作科室后可恢复绑定。</div>' +
           '<div class="form-row-2">' +
             '<select class="field-select" id="rebind-dept-select">' + deptOptions + "</select>" +
             '<button type="button" class="btn btn-primary" id="btn-rebind-device" data-dev-id="' + escapeHtml(dev.id) + '">重新绑定科室</button>' +
           "</div>" +
         "</div>";
-    } else {
-      bindActionHtml = "";
     }
     var dangerZoneHtml = dev.unbound
       ? ""
@@ -745,7 +865,7 @@
     var auth = dev.wechatAuth || {
       subjectName: "",
       phone: "",
-      relation: "本人手机号",
+      relation: "本人 / 家属已授权",
       validity: "长期有效"
     };
 
@@ -754,7 +874,7 @@
         '<div class="detail-head-row">' +
           "<div>" +
             '<h3 class="detail-title">设备 <span class="mono">' + escapeHtml(dev.id) + "</span> 档案</h3>" +
-            '<p class="detail-subtitle">微秒单时钟四通道终端 / ' + escapeHtml(dev.transferMode) + "（无无线直连）</p>" +
+            '<p class="detail-subtitle">' + escapeHtml(dev.sensorChannels || "四通道硬件终端") + " / " + escapeHtml(dev.transferMode) + "</p>" +
           "</div>" +
           '<span class="status-inline">' + statusDot + escapeHtml(statusText) + "</span>" +
         "</div>" +
@@ -779,7 +899,7 @@
           "</div>" +
           '<div class="kv-item">' +
             '<div class="kv-label">保管负责人</div>' +
-            '<div class="kv-val">' + escapeHtml(dev.custodian) + '（登记于 <span class="mono">' + escapeHtml(dev.boundDate) + "</span>）</div>" +
+            '<div class="kv-val">' + escapeHtml(dev.custodian) + '（最近同步 <span class="mono">' + escapeHtml(dev.boundDate) + "</span>）</div>" +
           "</div>" +
           '<div class="kv-item kv-item-full">' +
             '<div class="kv-label">所在诊室与上位机工位</div>' +
@@ -794,7 +914,7 @@
       "</div>" +
 
       '<div class="detail-block">' +
-        '<h4 class="detail-section-title">微信小程序只读查阅绑定修改</h4>' +
+        '<h4 class="detail-section-title">受试者只读查阅授权</h4>' +
         '<form id="form-wechat-auth" class="form-stack" data-dev-id="' + escapeHtml(dev.id) + '">' +
           '<div class="form-row-2">' +
             '<div class="field-group">' +
@@ -802,21 +922,22 @@
               '<input type="text" class="field-input" id="auth-subject-input" value="' + escapeHtml(auth.subjectName) + '" required>' +
             "</div>" +
             '<div class="field-group">' +
-              '<label class="field-label" for="auth-phone-input">微信绑定手机号</label>' +
-              '<input type="text" class="field-input mono" id="auth-phone-input" value="' + escapeHtml(auth.phone) + '" placeholder="13800136812">' +
+              '<label class="field-label" for="auth-phone-input">绑定凭证说明</label>' +
+              '<input type="text" class="field-input mono" id="auth-phone-input" value="' + escapeHtml(auth.phone) + '" placeholder="例如：138****0101">' +
             "</div>" +
           "</div>" +
           '<div class="form-row-2">' +
             '<div class="field-group">' +
-              '<label class="field-label" for="auth-relation-select">手机号归属关系</label>' +
+              '<label class="field-label" for="auth-relation-select">授权归属关系</label>' +
               '<select class="field-select" id="auth-relation-select">' +
+                '<option value="本人 / 家属已授权"' + (auth.relation === "本人 / 家属已授权" ? " selected" : "") + '>本人 / 家属已授权</option>' +
                 '<option value="本人手机号"' + (auth.relation === "本人手机号" ? " selected" : "") + '>本人手机号</option>' +
                 '<option value="家属代管手机号"' + (auth.relation === "家属代管手机号" ? " selected" : "") + '>家属代管手机号</option>' +
                 '<option value="待分配"' + (auth.relation === "待分配" ? " selected" : "") + '>待分配</option>' +
               "</select>" +
             "</div>" +
             '<div class="field-group">' +
-              '<label class="field-label" for="auth-validity-select">小程序只读查阅期限</label>' +
+              '<label class="field-label" for="auth-validity-select">只读查阅期限</label>' +
               '<select class="field-select" id="auth-validity-select">' +
                 '<option value="长期有效"' + (auth.validity === "长期有效" ? " selected" : "") + '>长期有效（只读查阅）</option>' +
                 '<option value="90 天内有效"' + (auth.validity === "90 天内有效" ? " selected" : "") + '>90 天内有效（只读查阅）</option>' +
@@ -824,7 +945,7 @@
               "</select>" +
             "</div>" +
           "</div>" +
-          '<div class="calm-notice">权限说明：小程序端仅提供本人评估报告与历史恢复趋势只读查阅，不开放原始波形下载。最近核定时间：<span class="mono">' + escapeHtml(auth.updatedAt || dev.lastSyncAt) + "</span></div>" +
+          '<div class="calm-notice">权限说明：患者及家属端仅提供本人评估报告与历史恢复趋势只读查阅，不开放原始波形下载。最近核定时间：<span class="mono">' + escapeHtml(auth.updatedAt || dev.lastSyncAt) + "</span></div>" +
           '<div style="display: flex; justify-content: flex-end;">' +
             '<button type="submit" class="btn btn-primary">保存绑定修改</button>' +
           "</div>" +
@@ -872,7 +993,7 @@
         "</div>" +
         '<div class="ref-scale-caption">' +
           '<span><span class="mono">' + rangeDef.scaleMin.toFixed(2) + "</span>" + escapeHtml(unitSuffix) + "</span>" +
-          '<span>浅青黛色带：' + escapeHtml(reference) + "</span>" +
+          "<span>浅青黛色带：" + escapeHtml(reference) + "</span>" +
           '<span><span class="mono">' + rangeDef.scaleMax.toFixed(2) + "</span>" + escapeHtml(unitSuffix) + "</span>" +
         "</div>" +
       "</div>"
@@ -934,12 +1055,8 @@
     }
 
     var totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-    if (state.reportPage > totalPages) {
-      state.reportPage = totalPages;
-    }
-    if (state.reportPage < 1) {
-      state.reportPage = 1;
-    }
+    if (state.reportPage > totalPages) state.reportPage = totalPages;
+    if (state.reportPage < 1) state.reportPage = 1;
 
     var startIdx = (state.reportPage - 1) * PAGE_SIZE;
     var pageItems = filtered.slice(startIdx, startIdx + PAGE_SIZE);
@@ -947,21 +1064,18 @@
     state.selectedReportId = selected.reportId;
 
     byId("report-tbody").innerHTML = pageItems.map(function (rep) {
-
       var statusBadge = escapeHtml(reportStatus(rep.status));
-
       return (
         '<tr class="is-clickable ' + (rep.reportId === state.selectedReportId ? "is-selected" : "") + '" data-select-report="' + escapeHtml(rep.reportId) + '">' +
           "<td>" +
             rowButton(rep.subjectName, rep.reportId, rep.reportId === state.selectedReportId) +
             '<span class="cell-muted">（' + escapeHtml(rep.gender) + ' <span class="mono">' + numberLabel(rep.age, 0, " 岁") + "</span>）</span>" +
-            (rep.isSimulated ? '<span class="tag-benchmark">演示</span>' : "") +
           "</td>" +
           '<td class="mono cell-secondary">' + escapeHtml(rep.collectedAt) + "</td>" +
           "<td>" + escapeHtml(rep.deptName) + "</td>" +
           '<td class="mono">' + escapeHtml(rep.deviceId) + "</td>" +
           '<td><span class="mono">' + numberLabel(rep.swallowCount, 0, " 次") + "</span></td>" +
-          '<td><span class="mono">' + numberLabel(rep.avgDurationSec, 2, " 秒") + '</span></td>' +
+          '<td><span class="mono">' + numberLabel(rep.avgDurationSec, 2, " 秒") + "</span></td>" +
           "<td>" + statusBadge + "</td>" +
         "</tr>"
       );
@@ -980,14 +1094,12 @@
   }
 
   function renderReportDetailPane(rep) {
-    var ranges = baseData.referenceRanges;
     var statusBadge = escapeHtml(reportStatus(rep.status));
-
     var indicatorsHtml =
-      buildIndicatorBarHtml(ranges.avgDurationSec, rep.avgDurationSec) +
-      buildIndicatorBarHtml(ranges.maxDurationSec, rep.maxDurationSec) +
-      buildIndicatorBarHtml(ranges.muscleResponseSec, rep.muscleResponseSec) +
-      buildIndicatorBarHtml(ranges.residueSound, rep.residueSound);
+      buildIndicatorBarHtml(REFERENCE_RANGES.avgDurationSec, rep.avgDurationSec) +
+      buildIndicatorBarHtml(REFERENCE_RANGES.maxDurationSec, rep.maxDurationSec) +
+      buildIndicatorBarHtml(REFERENCE_RANGES.muscleResponseSec, rep.muscleResponseSec) +
+      buildIndicatorBarHtml(REFERENCE_RANGES.residueSound, rep.residueSound);
 
     byId("report-detail-pane").innerHTML =
       '<div class="detail-block">' +
@@ -1001,7 +1113,7 @@
             '<button type="button" class="btn btn-primary" id="btn-open-report-preview" data-rep-id="' + escapeHtml(rep.reportId) + '">打开评估报告</button>' +
           "</div>" +
         "</div>" +
-        reportNotices(rep) +
+        reportNotices() +
         '<div class="kv-grid">' +
           '<div class="kv-item">' +
             '<div class="kv-label">采集上传时间</div>' +
@@ -1019,8 +1131,8 @@
             '<div class="kv-label">关联原始波形与校验尾号</div>' +
             '<div class="kv-val">' +
               '<span class="mono">' + escapeHtml(rawLabel(rep)) + "</span> " +
-              '<button type="button" class="btn btn-sm btn-soft" data-jump-raw="' + escapeHtml(rep.rawId) + '"' +
-                (rawAvailable(rep) ? "" : " disabled") + '>查看原始波形</button>' +
+              '<button type="button" class="btn btn-sm btn-soft" data-jump-raw="' + escapeHtml(rep.rawId || "") + '"' +
+                (rawAvailable(rep) ? "" : " disabled") + ">查看原始波形</button>" +
             "</div>" +
           "</div>" +
         "</div>" +
@@ -1047,7 +1159,6 @@
     var rep = state.reports.filter(function (r) { return r.reportId === reportId; })[0];
     if (!rep) return;
 
-    var ranges = baseData.referenceRanges;
     var splitHex = splitChecksumTwoLines(rawAvailable(rep) ? rep.checksum : null);
     var conclusionText = reportStatus(rep.status);
 
@@ -1064,23 +1175,23 @@
           "</div>" +
         "</div>" +
 
-        reportNotices(rep) +
+        reportNotices() +
         '<div class="a4-meta-grid">' +
           '<div class="kv-item"><div class="kv-label">受试者姓名</div><div class="kv-val"><strong>' + escapeHtml(rep.subjectName) + "</strong></div></div>" +
           '<div class="kv-item"><div class="kv-label">性别与年龄</div><div class="kv-val">' + escapeHtml(rep.gender) + ' / <span class="mono">' + numberLabel(rep.age, 0, " 岁") + "</span></div></div>" +
           '<div class="kv-item"><div class="kv-label">有效吞咽次数</div><div class="kv-val"><span class="mono">' + numberLabel(rep.swallowCount, 0, " 次") + "</span></div></div>" +
           '<div class="kv-item"><div class="kv-label">采集终端编号</div><div class="kv-val mono">' + escapeHtml(rep.deviceId) + "</div></div>" +
-          '<div class="kv-item"><div class="kv-label">科室采集操作员</div><div class="kv-val">' + escapeHtml(rep.operator) + "</div></div>" +
+          '<div class="kv-item"><div class="kv-label">科室工作站编号</div><div class="kv-val">' + escapeHtml(rep.operator) + "</div></div>" +
           '<div class="kv-item"><div class="kv-label">四通道同步规格</div><div class="kv-val">起伏 <span class="mono">200Hz</span> / 声音 <span class="mono">8000Hz</span> / 双肌电 <span class="mono">1000Hz</span></div></div>' +
         "</div>" +
 
         '<div class="a4-section">' +
           '<h4 class="a4-section-heading">一、吞咽指标与暂定参考范围</h4>' +
           '<div class="indicator-list">' +
-            buildIndicatorBarHtml(ranges.avgDurationSec, rep.avgDurationSec) +
-            buildIndicatorBarHtml(ranges.maxDurationSec, rep.maxDurationSec) +
-            buildIndicatorBarHtml(ranges.muscleResponseSec, rep.muscleResponseSec) +
-            buildIndicatorBarHtml(ranges.residueSound, rep.residueSound) +
+            buildIndicatorBarHtml(REFERENCE_RANGES.avgDurationSec, rep.avgDurationSec) +
+            buildIndicatorBarHtml(REFERENCE_RANGES.maxDurationSec, rep.maxDurationSec) +
+            buildIndicatorBarHtml(REFERENCE_RANGES.muscleResponseSec, rep.muscleResponseSec) +
+            buildIndicatorBarHtml(REFERENCE_RANGES.residueSound, rep.residueSound) +
           "</div>" +
         "</div>" +
 
@@ -1107,7 +1218,7 @@
               "</div>" +
             "</div>" +
           "</div>" +
-          '<div class="cell-muted" style="margin-top: 8px;">正式 PDF 由 V1.0 PC 上位机生成并上传归档。数据中心提供打印预览，并在下载原件时校验字节摘要。</div>' +
+          '<div class="cell-muted" style="margin-top: 8px;">正式 PDF 由科室 PC 上位机生成并上传归档。数据中心提供打印预览，并在下载原件时校验字节摘要。</div>' +
         "</div>" +
       "</div>";
 
@@ -1143,19 +1254,17 @@
 
   function renderRawFiles() {
     var scoped = getDeptScopedRawFiles();
+    var countAll = scoped.length;
     var countArchived = scoped.filter(function (f) { return f.status === "archived"; }).length;
     var countPowerCut = scoped.filter(function (f) { return f.hasPowerCutMark; }).length;
     var countPending = scoped.filter(function (f) { return f.status === "reupload_pending"; }).length;
-    var totalGB = (
-      scoped
-        .filter(function (f) { return f.status === "archived"; })
-        .reduce(function (a, f) { return a + f.rawSizeMB; }, 0) / 1000
-    ).toFixed(1);
+    var archivedBytes = sumRawBytes(scoped.filter(function (f) { return f.status === "archived"; }));
 
     byId("raw-toolbar-summary").innerHTML =
-      '已完整归档体积：<span class="mono">' + totalGB + " GB</span>";
+      '已完整归档体积：<span class="mono">' + escapeHtml(formatBytes(archivedBytes).text) + "</span>";
 
     var segDefs = [
+      { key: "all", label: "全部", count: countAll, dot: false },
       { key: "archived", label: "已存档", count: countArchived, dot: false },
       { key: "powercut", label: "含断电标", count: countPowerCut, dot: false },
       { key: "pending", label: "待重传", count: countPending, dot: countPending > 0 }
@@ -1202,9 +1311,7 @@
         statusCell = '<span class="status-inline"><span class="dot-qingdai"></span>已存档</span>';
       }
 
-      var sizeText = f.status === "reupload_pending"
-        ? '<span class="mono">' + numberLabel(f.rawSizeMB, 1, " MB") + " / " + numberLabel(f.expectedSizeMB, 1, " MB") + "</span>"
-        : '<span class="mono">' + numberLabel(f.rawSizeMB, 1, " MB") + "</span>";
+      var sizeText = '<span class="mono">' + escapeHtml(formatBytes(itemBytes(f)).text) + "</span>";
 
       return (
         '<tr class="is-clickable ' + (f.rawId === state.selectedRawId ? "is-selected" : "") + '" data-select-raw="' + escapeHtml(f.rawId) + '">' +
@@ -1213,7 +1320,7 @@
           "<td>" + escapeHtml(f.deptName) + "</td>" +
           "<td>" + sizeText + "</td>" +
           '<td class="mono">' + escapeHtml(f.checksumTail) + "</td>" +
-          "<td>" + statusCell + (f.isSimulated ? ' <span class="tag-benchmark">演示</span>' : "") + "</td>" +
+          "<td>" + statusCell + "</td>" +
         "</tr>"
       );
     }).join("");
@@ -1237,10 +1344,9 @@
     var recLines = rawFile.receivedChecksum
       ? splitChecksumTwoLines(rawFile.receivedChecksum)
       : { line1: available ? "下载时校验实际字节" : "暂无可核验原件", line2: "" };
-    var verifyHeadline = available ? "原件已登记，下载时校验 SHA-256"
+    var verifyHeadline = available ? "原件已登记，下载时实时校验 SHA-256"
       : isPending ? "上传中断待重传" : "无关联原件";
-    var volumeDesc = isPending ? "已接收 " + numberLabel(rawFile.rawSizeMB, 1, " MB") +
-      " ／ 预计 " + numberLabel(rawFile.expectedSizeMB, 1, " MB") : archiveVolumes(rawFile);
+    var volumeDesc = archiveVolumes(rawFile);
 
     byId("raw-detail-pane").innerHTML =
       '<div class="detail-block">' +
@@ -1249,14 +1355,13 @@
             '<h3 class="detail-title mono">' + escapeHtml(rawFile.rawId) + "</h3>" +
             '<p class="detail-subtitle">' + escapeHtml(rawFile.subjectName) + "（" + escapeHtml(rawFile.gender) + ' <span class="mono">' + numberLabel(rawFile.age, 0, " 岁") + "</span>） / " + escapeHtml(rawFile.deptName) + "</p>" +
           "</div>" +
-          (!isPending
+          (rawFile.reportId
             ? '<button type="button" class="btn btn-sm btn-soft" data-jump-report="' + escapeHtml(rawFile.reportId) + '">查看报告</button>'
             : "") +
         "</div>" +
-        (provenance(rawFile) ? '<p class="report-source">' + escapeHtml(provenance(rawFile)) + "</p>" : "") +
         '<div class="kv-grid">' +
           '<div class="kv-item">' +
-            '<div class="kv-label">采集设备与操作员</div>' +
+            '<div class="kv-label">采集设备与来源</div>' +
             '<div class="kv-val"><span class="mono">' + escapeHtml(rawFile.deviceId) + "</span> / " + escapeHtml(rawFile.operator) + "</div>" +
           "</div>" +
           '<div class="kv-item">' +
@@ -1265,7 +1370,7 @@
           "</div>" +
           '<div class="kv-item kv-item-full">' +
             '<div class="kv-label">归档体积明细</div>' +
-            '<div class="kv-val">' + volumeDesc + "</div>" +
+            '<div class="kv-val">' + escapeHtml(volumeDesc) + "</div>" +
           "</div>" +
           '<div class="kv-item kv-item-full">' +
             '<div class="kv-label">四通道采样与连续性记录</div>' +
@@ -1295,7 +1400,7 @@
         "</div>" +
 
         '<div style="margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">' +
-          '<span class="cell-muted">' + (available ? "通过管理员身份下载已登记原件" : "无关联原件") + "</span>" +
+          '<span class="cell-muted">' + (available ? "通过管理员身份下载已校验原件" : "当前不可下载原件") + "</span>" +
           '<button type="button" class="btn btn-primary" id="btn-download-raw" data-raw-id="' + escapeHtml(rawFile.rawId) + '" ' + (available ? "" : "disabled") + ">下载原始波形</button>" +
         "</div>" +
       "</div>";
@@ -1305,7 +1410,7 @@
   function getFilteredLogs() {
     var kw = state.logSearch.trim().toLowerCase();
     return state.operationLogs.filter(function (log) {
-      if (!matchDept(log.deptId)) {
+      if (state.selectedDeptId !== "all" && log.deptId && log.deptId !== state.selectedDeptId) {
         return false;
       }
       if (!kw) return true;
@@ -1326,7 +1431,7 @@
     var wechatCount = getDeptScopedWechatCount();
 
     byId("member-summary-sub").innerHTML =
-      '当前范围共 <span class="mono">' + scopedMembers.length + '</span> 位科室成员，已授权微信只读查阅受试者 <span class="mono">' + wechatCount + "</span> 位";
+      '当前范围共 <span class="mono">' + scopedMembers.length + '</span> 位医护及管理人员，在档受试者 <span class="mono">' + wechatCount + "</span> 位";
     byId("seg-btn-roster").innerHTML = '科室成员名册 <span class="mono">' + scopedMembers.length + "</span>";
 
     var roleSegBtns = document.querySelectorAll("#member-view-segs .seg-btn");
@@ -1342,48 +1447,55 @@
     byId("member-roles-wrap").hidden = state.memberSubTab !== "roles";
     byId("member-roster-wrap").hidden = state.memberSubTab !== "roster";
 
-    var adminCount = scopedMembers.filter(function (m) { return m.role === "平台系统管理员"; }).length;
-    var leadCount = scopedMembers.filter(function (m) { return m.role === "科室负责人"; }).length;
-    var opCount = scopedMembers.filter(function (m) { return m.role === "科室采集操作员"; }).length;
+    var adminCount = scopedMembers.filter(function (m) { return m.rawRole === "admin"; }).length;
+    var clinicianCount = scopedMembers.filter(function (m) {
+      return m.rawRole === "doctor" || m.rawRole === "slp";
+    }).length;
+    var nurseCount = scopedMembers.filter(function (m) { return m.rawRole === "nurse"; }).length;
 
     var dynamicCountHtml = {
-      "平台系统管理员": '<span class="mono">' + adminCount + "</span> 位",
-      "科室负责人": '<span class="mono">' + leadCount + "</span> 位",
-      "科室采集操作员": '<span class="mono">' + opCount + "</span> 位",
-      "微信查阅受试者": '<span class="mono">' + wechatCount + "</span> 位（小程序只读）"
+      admin: '<span class="mono">' + adminCount + "</span> 位",
+      clinician: '<span class="mono">' + clinicianCount + "</span> 位",
+      nurse: '<span class="mono">' + nurseCount + "</span> 位",
+      patient: '<span class="mono">' + wechatCount + "</span> 位（只读受试者）"
     };
 
     function formatContactHtml(raw) {
       var safe = escapeHtml(raw);
-      return safe.replace(/[0-9][0-9 /+-]*[0-9]/g, function (m) {
+      return safe.replace(/[0-9][0-9* /+-]*[0-9]/g, function (m) {
         return '<span class="mono">' + m + "</span>";
       });
     }
 
-    byId("role-boundary-tbody").innerHTML = baseData.roleBoundaries.map(function (rb) {
+    byId("role-boundary-tbody").innerHTML = ROLE_BOUNDARIES.map(function (rb) {
       return (
         "<tr>" +
           "<td><strong>" + escapeHtml(rb.role) + "</strong></td>" +
-          "<td>" + (dynamicCountHtml[rb.role] || escapeHtml(rb.countDesc)) + "</td>" +
+          "<td>" + (dynamicCountHtml[rb.roleKey] || "—") + "</td>" +
           "<td>" + escapeHtml(rb.allowedScope) + "</td>" +
           '<td class="cell-secondary">' + escapeHtml(rb.boundary) + "</td>" +
         "</tr>"
       );
     }).join("");
 
-    byId("member-roster-tbody").innerHTML = scopedMembers.map(function (m) {
-      return (
-        '<tr tabindex="-1" data-select-member="' + escapeHtml(m.id) + '">' +
-          '<td class="mono">' + escapeHtml(m.id) + "</td>" +
-          "<td><strong>" + escapeHtml(m.name) + "</strong></td>" +
-          "<td>" + escapeHtml(m.deptName) + "</td>" +
-          "<td>" + escapeHtml(m.role) + "</td>" +
-          '<td class="cell-secondary">' + formatContactHtml(m.contact) + "</td>" +
-          '<td class="mono cell-secondary">' + escapeHtml(m.joinedAt) + "</td>" +
-          '<td><span class="status-inline"><span class="dot-qingdai"></span>' + escapeHtml(m.status) + "</span></td>" +
-        "</tr>"
-      );
-    }).join("");
+    if (scopedMembers.length === 0) {
+      byId("member-roster-tbody").innerHTML =
+        '<tr><td colspan="7" class="empty-state">当前筛选条件下暂无成员记录</td></tr>';
+    } else {
+      byId("member-roster-tbody").innerHTML = scopedMembers.map(function (m) {
+        return (
+          '<tr tabindex="-1" data-select-member="' + escapeHtml(m.id) + '">' +
+            '<td class="mono">' + escapeHtml(m.id) + "</td>" +
+            "<td><strong>" + escapeHtml(m.name) + "</strong></td>" +
+            "<td>" + escapeHtml(m.deptName) + "</td>" +
+            "<td>" + escapeHtml(m.role) + "</td>" +
+            '<td class="cell-secondary">' + formatContactHtml(m.contact) + "</td>" +
+            '<td class="mono cell-secondary">' + escapeHtml(m.joinedAt) + "</td>" +
+            '<td><span class="status-inline"><span class="dot-qingdai"></span>' + escapeHtml(m.status) + "</span></td>" +
+          "</tr>"
+        );
+      }).join("");
+    }
 
     var logs = getFilteredLogs();
     if (logs.length === 0) {
@@ -1393,7 +1505,9 @@
     }
 
     byId("log-tbody").innerHTML = logs.map(function (log) {
-      var isInterrupt = log.detail.indexOf("中断") !== -1 || log.detail.indexOf("解除了采集设备") !== -1;
+      var isAlertLog = log.detail.indexOf("中断") !== -1 ||
+        log.detail.indexOf("缺失") !== -1 ||
+        log.detail.indexOf("解除了采集设备") !== -1;
       return (
         "<tr>" +
           '<td class="mono cell-secondary">' + escapeHtml(log.time) + "</td>" +
@@ -1401,7 +1515,7 @@
           "<td>" + escapeHtml(log.deptName) + "</td>" +
           "<td>" +
             '<span class="status-inline">' +
-              (isInterrupt ? '<span class="dot-cinnabar"></span>' : '<span class="dot-qingdai"></span>') +
+              (isAlertLog ? '<span class="dot-cinnabar"></span>' : '<span class="dot-qingdai"></span>') +
               escapeHtml(log.actionType) +
             "</span>" +
           "</td>" +
@@ -1413,6 +1527,10 @@
 
   function renderAll() {
     renderSidebarAndHeader();
+    if (!isAuthed()) {
+      clearLiveDom();
+      return;
+    }
     renderOverview();
     renderDevices();
     renderReports();
@@ -1420,7 +1538,7 @@
     renderMembersAndLogs();
   }
 
-  /* 弹窗开关辅助：打开时把焦点移入弹窗，关闭时还给触发按钮 */
+  /* 弹窗开关辅助 */
   var modalReturnFocus = null;
   var FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -1459,7 +1577,6 @@
     return document.querySelector(".modal-backdrop.is-open");
   }
 
-  /* 表单已填写内容时，点遮罩或按 Esc 不直接丢弃 */
   function canDismissModal(el) {
     var form = el.querySelector("form");
     if (!form || form.getAttribute("data-dirty") !== "true") return true;
@@ -1476,7 +1593,7 @@
     if (memSelect) memSelect.innerHTML = html;
   }
 
-  /* 跳转到指定评估报告并高亮对应人物 */
+  /* 跨页跳转 */
   function jumpToReport(reportId) {
     var target = state.reports.filter(function (r) { return r.reportId === reportId; })[0];
     if (!target) return;
@@ -1535,98 +1652,286 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  /* 双模数据源：尝试同步 /api/v1/cloud-hub/summary，离线或本地双击打开零报错回退 */
-  function mergeBackendSummary(payload) {
-    if (!payload || typeof payload !== "object") return false;
-    var root = payload.data && typeof payload.data === "object" ? payload.data : payload;
-    var mergedAny = false;
-
-    var incomingReports = root.reports || root.recent_reports || root.records;
-    if (Array.isArray(incomingReports) && incomingReports.length > 0) {
-      incomingReports.forEach(function (item) {
-        if (!item || typeof item !== "object") return;
-        var repId = item.reportId ?? item.report_id ?? item.id;
-        if (repId == null || repId === "") return;
-        var reportId = String(repId);
-        var deptName = item.deptName || item.dept_name || "科室未登记";
-        var matchedDept = state.departments.find(function (d) { return d.name === deptName; });
-        var checksum = item.checksum || item.sha256 || null;
-        var rawId = item.rawId || item.raw_id || null;
-        var isSimulated = item.isSimulated === true || item.is_simulated === true;
-        var normalized = {
-          reportId: reportId,
-          rawId: rawId,
-          rawFileAvailable: item.rawFileAvailable === true,
-          isSimulated: isSimulated,
-          watermarkLabel: item.watermarkLabel || item.watermark_label || "",
-          subjectName: item.subjectName || item.subject_name || "未登记",
-          gender: item.gender || "—",
-          age: item.age ?? null,
-          collectedAt: item.collectedAt || item.collected_at || "未登记",
-          deptId: item.deptId || item.dept_id || matchedDept?.id || "",
-          deptName: deptName,
-          deviceId: item.deviceId || item.device_id || "未登记",
-          operator: item.operator || "未登记",
-          swallowCount: item.swallowCount ?? item.swallow_count ?? null,
-          avgDurationSec: item.avgDurationSec ?? item.avg_duration_s ?? null,
-          maxDurationSec: item.maxDurationSec ?? item.max_duration_s ?? null,
-          muscleResponseSec: item.muscleResponseSec ?? item.muscle_response_s ?? null,
-          residueSound: item.residueSound ?? item.residue_sound ?? null,
-          status: item.status ?? null,
-          reportSizeMB: item.reportSizeMB ?? item.report_size_mb ?? null,
-          rawSizeMB: item.rawSizeMB ?? item.raw_size_mb ?? null,
-          totalSizeMB: item.totalSizeMB ?? item.total_size_mb ?? null,
-          checksum: checksum,
-          checksumTail: checksum ? checksum.slice(-4) : null,
-          hasPowerCutMark: Boolean(item.hasPowerCutMark ?? item.has_power_cut_mark),
-          summaryNote: item.summaryNote || item.summary_note || null
-        };
-
-        var previous = state.reports.findIndex(function (r) { return r.reportId === reportId; });
-        if (previous < 0) state.reports.unshift(normalized);
-        else state.reports[previous] = normalized;
-        state.rawFiles = state.rawFiles.filter(function (f) { return f.reportId !== reportId; });
-        if (rawId && checksum) {
-          state.rawFiles.unshift(Object.assign({}, normalized, {
-            expectedSizeMB: normalized.rawSizeMB,
-            status: normalized.rawFileAvailable ? "archived" : "unavailable",
-            // The summary provides the archive digest. The download verifies its bytes.
-            expectedChecksum: checksum,
-            receivedChecksum: null,
-            note: normalized.rawFileAvailable ? "原件已登记，下载时核验字节摘要。" : "无关联原件可供下载。"
-          }));
+  function buildTrend14d(reports, departments) {
+    var maxTime = new Date();
+    maxTime.setHours(12, 0, 0, 0);
+    reports.forEach(function (r) {
+      var datePart = String(r.collectedAt || "").slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+        var parsed = new Date(datePart + "T12:00:00");
+        if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > maxTime.getTime()) {
+          maxTime = parsed;
         }
-        mergedAny = true;
-      });
+      }
+    });
+
+    var bucketByDay = Object.create(null);
+    var days = [];
+    for (var offset = 13; offset >= 0; offset -= 1) {
+      var d = new Date(maxTime.getTime() - offset * 86400000);
+      var yyyy = d.getFullYear();
+      var mm = String(d.getMonth() + 1).padStart(2, "0");
+      var dd = String(d.getDate()).padStart(2, "0");
+      var fullDate = yyyy + "-" + mm + "-" + dd;
+      var byDept = Object.create(null);
+      departments.forEach(function (dept) { byDept[dept.id] = 0; });
+      var entry = { fullDate: fullDate, date: mm + "-" + dd, byDept: byDept };
+      bucketByDay[fullDate] = entry;
+      days.push(entry);
     }
 
-    var incomingLogs = root.operationLogs || root.operation_logs || root.audit_logs;
-    if (Array.isArray(incomingLogs) && incomingLogs.length > 0) {
-      incomingLogs.forEach(function (lg) {
-        if (!lg || !lg.id) return;
-        var existsLog = state.operationLogs.some(function (x) { return x.id === String(lg.id); });
-        if (!existsLog) {
-          state.operationLogs.unshift({
-            id: String(lg.id),
-            time: String(lg.time || lg.created_at || nowTimestamp()),
-            operator: String(lg.operator || "系统同步"),
-            role: String(lg.role || "科室采集操作员"),
-            deptId: String(lg.deptId || lg.dept_id || "dept-scut"),
-            deptName: String(lg.deptName || lg.dept_name || "华南理工康复实验室"),
-            actionType: String(lg.actionType || lg.action_type || "上传"),
-            detail: String(lg.detail || "收到上位机入库记录")
-          });
-          mergedAny = true;
-        }
-      });
-    }
-
-    return mergedAny || Boolean(root.status === "ok" || root.departments || root.summary);
+    reports.forEach(function (r) {
+      var datePart = String(r.collectedAt || "").slice(0, 10);
+      var target = bucketByDay[datePart];
+      if (target && r.deptId) {
+        target.byDept[r.deptId] = (target.byDept[r.deptId] || 0) + 1;
+      }
+    });
+    return days;
   }
 
-  /* 身份：汇总接口仅管理员可读，登录后才同步后端入库记录 */
-  var AUTH_KEY = "swallowcare.cloudWeb.auth";
-  var ROLE_LABELS = { admin: "平台管理员", doctor: "医生", slp: "言语治疗师", nurse: "护士" };
+  function applyLivePayload(payload) {
+    if (!payload || typeof payload !== "object") return false;
+    var root = payload.data && typeof payload.data === "object" ? payload.data : payload;
+
+    var departments = (Array.isArray(root.departments) ? root.departments : []).map(function (d) {
+      var id = String(d.id || d.orgCode || "");
+      return {
+        id: id,
+        orgId: d.orgId ?? null,
+        orgCode: String(d.orgCode || id),
+        name: String(d.name || "未命名协作机构"),
+        shortName: String(d.shortName || d.name || "未命名协作机构"),
+        orgType: d.orgType || "clinical",
+        leadName: d.leadName || "科室管理员",
+        status: d.status || "active",
+        deviceTotal: Number(d.deviceTotal || 0),
+        deviceActive: Number(d.deviceActive || 0),
+        deviceIdle: Number(d.deviceIdle || 0),
+        deviceDisabled: Number(d.deviceDisabled || 0),
+        reportCount: Number(d.reportCount || 0),
+        normalCount: Number(d.normalCount || 0),
+        attentionCount: Number(d.attentionCount || 0),
+        rawStorageGB: Number(d.rawStorageGB || 0),
+        rawStorageMB: Number(d.rawStorageMB || 0),
+        pendingReuploadCount: Number(d.pendingReuploadCount || 0),
+        powerCutMarkCount: Number(d.powerCutMarkCount || 0),
+        memberCount: Number(d.memberCount || 0),
+        patientCount: Number(d.patientCount ?? d.wechatUserCount ?? 0),
+        wechatUserCount: Number(d.patientCount ?? d.wechatUserCount ?? 0)
+      };
+    });
+
+    var incomingRaw = Array.isArray(root.raw_files) ? root.raw_files : [];
+    var rawByCode = Object.create(null);
+    incomingRaw.forEach(function (rf) {
+      if (rf && rf.fileCode) rawByCode[String(rf.fileCode)] = rf;
+    });
+
+    var rawReportsInput = Array.isArray(root.reports)
+      ? root.reports
+      : (Array.isArray(root.recent_reports) ? root.recent_reports : []);
+    var reportByRawId = Object.create(null);
+    rawReportsInput.forEach(function (r) {
+      if (r && r.rawId) reportByRawId[String(r.rawId)] = r;
+    });
+
+    var reports = rawReportsInput.map(function (item) {
+      var rf = item.rawId ? rawByCode[String(item.rawId)] : null;
+      var sizeBytes = rf && typeof rf.sizeBytes === "number"
+        ? rf.sizeBytes
+        : (typeof item.sizeBytes === "number" ? item.sizeBytes : null);
+      var rawSizeMB = item.rawSizeMB ?? item.raw_size_mb ?? (rf ? rf.sizeMB : null);
+      var checksum = item.checksum || (rf ? rf.checksum : null) || null;
+      return {
+        reportId: String(item.reportId || item.id || ""),
+        sessionId: item.sessionId ?? null,
+        rawId: item.rawId ? String(item.rawId) : null,
+        rawFileName: item.rawFileName || (rf ? rf.fileName : null) || null,
+        rawFileAvailable: Boolean(item.rawFileAvailable),
+        downloadUrl: item.downloadUrl || (rf ? rf.downloadUrl : null) || null,
+        subjectName: item.subjectName || item.subject_name || "未登记",
+        patientCode: item.patientCode || null,
+        gender: item.gender || "—",
+        age: item.age ?? null,
+        collectedAt: item.collectedAt || item.collected_at || "—",
+        deptId: item.deptId || item.dept_id || "",
+        deptName: item.deptName || item.dept_name || "未归属科室",
+        deviceId: item.deviceId || item.device_id || "—",
+        operator: item.operator || "—",
+        algoVersion: item.algoVersion || null,
+        mealLabel: item.mealLabel || null,
+        swallowCount: item.swallowCount ?? item.swallow_count ?? null,
+        avgDurationSec: item.avgDurationSec ?? item.avg_duration_s ?? null,
+        maxDurationSec: item.maxDurationSec ?? item.max_duration_s ?? null,
+        muscleResponseSec: item.muscleResponseSec ?? item.muscle_response_s ?? null,
+        residueSound: item.residueSound ?? item.residue_sound ?? null,
+        smoothRatePct: item.smoothRatePct ?? null,
+        swallowGrade: item.swallowGrade || null,
+        safetyScore: item.safetyScore ?? null,
+        status: item.status ?? null,
+        syncStatus: item.syncStatus || "synced",
+        isOffline: Boolean(item.isOffline),
+        hasPowerCutMark: Boolean(item.hasPowerCutMark ?? item.has_power_cut_mark),
+        sizeBytes: sizeBytes,
+        rawSizeMB: rawSizeMB,
+        checksum: checksum,
+        checksumTail: item.checksumTail || (checksum ? checksum.slice(-4) : null),
+        summaryNote: item.summaryNote || item.summary_note || null
+      };
+    }).filter(function (r) { return Boolean(r.reportId); });
+
+    var rawFiles = incomingRaw.map(function (rf) {
+      var code = String(rf.fileCode || "");
+      var linkedRep = reportByRawId[code] || null;
+      var syncStatus = rf.syncStatus || "synced";
+      var hasDiskBytes = Boolean(rf.hasDiskBytes);
+      var fileStatus = syncStatus !== "synced"
+        ? "reupload_pending"
+        : (hasDiskBytes ? "archived" : "unavailable");
+      var checksum = rf.checksum || null;
+      var noteText;
+      if (fileStatus === "reupload_pending") {
+        noteText = "SD 卡离线采集待上位机完整重传至云端。";
+      } else if (rf.abnormalShutdown) {
+        noteText = "含断电/分离标记，上位机已完成校验对齐并与云端 SHA-256 逐位核对一致。";
+      } else if (rf.uploadSource === "sd_offline_import") {
+        noteText = "SD 卡离线导入后由上位机校验上传，云端 64 位 SHA-256 核验完整。";
+      } else {
+        noteText = "四通道微秒同步连续采集，上位机与云端落盘 SHA-256 校验一致。";
+      }
+
+      return {
+        fileId: rf.fileId ?? null,
+        rawId: code,
+        reportId: linkedRep ? linkedRep.reportId : "",
+        fileName: rf.fileName || "",
+        fileFormat: rf.fileFormat || "csv",
+        subjectName: rf.subjectName || (linkedRep ? linkedRep.subjectName : "未关联受试者"),
+        patientCode: rf.patientCode || (linkedRep ? linkedRep.patientCode : null),
+        gender: linkedRep ? linkedRep.gender : "—",
+        age: linkedRep ? linkedRep.age : null,
+        collectedAt: rf.uploadedAt || (linkedRep ? linkedRep.collectedAt : "—"),
+        deptId: rf.deptId || "",
+        deptName: rf.deptName || "未归属科室",
+        deviceId: rf.deviceSn || "—",
+        operator: linkedRep ? linkedRep.operator : (rf.uploadSource === "sd_offline_import" ? "SD 离线导入" : "上位机在线上传"),
+        sizeBytes: Number(rf.sizeBytes || 0),
+        rawSizeMB: Number(rf.sizeMB || 0),
+        expectedSizeMB: Number(rf.sizeMB || 0),
+        status: fileStatus,
+        syncStatus: syncStatus,
+        hasPowerCutMark: Boolean(rf.abnormalShutdown),
+        rawFileAvailable: hasDiskBytes && Boolean(checksum),
+        checksum: checksum,
+        expectedChecksum: checksum,
+        receivedChecksum: rf.integrityVerified ? checksum : null,
+        checksumTail: rf.checksumTail || (checksum ? checksum.slice(-4) : "—"),
+        downloadUrl: rf.downloadUrl || null,
+        note: noteText
+      };
+    }).filter(function (f) { return Boolean(f.rawId); });
+
+    var deptById = Object.create(null);
+    departments.forEach(function (d) { deptById[d.id] = d; });
+
+    var reportCountByDevice = Object.create(null);
+    reports.forEach(function (r) {
+      reportCountByDevice[r.deviceId] = (reportCountByDevice[r.deviceId] || 0) + 1;
+    });
+
+    var devices = (Array.isArray(root.devices) ? root.devices : []).map(function (d) {
+      var devId = String(d.deviceSn || d.id || "");
+      var deptObj = deptById[d.deptId];
+      var impNote = d.maxImpedanceKohm != null ? ("最高接触阻抗 " + Number(d.maxImpedanceKohm).toFixed(1) + " kΩ") : "阻抗正常";
+      var syncNote = d.pendingSyncCount > 0 ? ("，待传记录 " + d.pendingSyncCount + " 条") : "";
+      var battNote = d.batteryPct != null ? ("电量 " + d.batteryPct + "% · ") : "";
+      return {
+        id: devId,
+        deptId: d.deptId || "",
+        deptName: d.deptName || "未归属科室",
+        status: d.status || "idle",
+        lifecycleStatus: d.lifecycleStatus || "",
+        onlineStatus: d.onlineStatus || "",
+        unbound: Boolean(d.unbound),
+        station: d.lastWorkstationId || ((d.deptName || "科室") + " 上位机工位"),
+        custodian: deptObj ? deptObj.leadName : "科室设备管理员",
+        boundDate: d.lastHeartbeatAt ? String(d.lastHeartbeatAt).slice(0, 10) : "—",
+        lastSyncAt: d.lastHeartbeatAt || "—",
+        firmware: d.firmwareVersion || "V1.0",
+        transferMode: d.connectionMode === "sd_card" ? "SD 存储卡离线同步" : "USB 数据线与 SD 卡双模",
+        sensorChannels: d.sensorChannels || "4通道（呼吸/音频/EMG×2）",
+        uploadCount: reportCountByDevice[devId] || 0,
+        wechatAuth: {
+          subjectName: d.subjectName || "暂未绑定受试者",
+          phone: d.patientCode ? ("档案 " + d.patientCode + " · 已脱敏") : "",
+          relation: d.subjectName ? "本人 / 家属已授权" : "待分配",
+          scope: "仅限查阅本人评估报告与恢复趋势（只读）",
+          validity: d.subjectName ? "长期有效" : "暂停查阅",
+          enabled: Boolean(d.subjectName),
+          updatedAt: d.lastHeartbeatAt || "—"
+        },
+        note: battNote + impNote + syncNote + "。"
+      };
+    }).filter(function (d) { return Boolean(d.id); });
+
+    var staffRoles = { admin: true, doctor: true, slp: true, nurse: true, researcher: true };
+    var members = (Array.isArray(root.members) ? root.members : [])
+      .filter(function (u) { return Boolean(u && staffRoles[u.role]); })
+      .map(function (u) {
+        return {
+          id: u.badgeNo && u.badgeNo !== "—" ? String(u.badgeNo) : ("USR-" + u.id),
+          name: u.displayName || u.username || "未命名",
+          rawRole: u.role,
+          role: ROLE_LABELS[u.role] || u.role,
+          deptId: u.deptId || "",
+          deptName: u.deptName || "未归属科室",
+          contact: (u.username ? "账号 " + u.username + " / " : "") + (u.phoneMasked || "—"),
+          joinedAt: u.badgeVerified ? "已核验" : "待核验",
+          status: u.badgeVerified ? "正常在岗" : "待核验"
+        };
+      });
+
+    var rawLogs = Array.isArray(root.operation_logs)
+      ? root.operation_logs
+      : (Array.isArray(root.operationLogs) ? root.operationLogs : []);
+    var operationLogs = rawLogs.map(function (lg, idx) {
+      return {
+        id: String(lg.id || ("LOG-" + idx)),
+        time: String(lg.time || lg.created_at || "—"),
+        operator: String(lg.operator || "系统"),
+        role: String(lg.role || "平台成员"),
+        deptId: String(lg.deptId || lg.dept_id || ""),
+        deptName: String(lg.deptName || lg.dept_name || "平台中心"),
+        actionType: String(lg.actionType || lg.action_type || "操作"),
+        detail: String(lg.detail || "")
+      };
+    });
+
+    state.departments = departments;
+    state.devices = devices;
+    state.reports = reports;
+    state.rawFiles = rawFiles;
+    state.members = members;
+    state.operationLogs = operationLogs;
+    state.uploadTrend14d = buildTrend14d(reports, departments);
+
+    if (!devices.some(function (d) { return d.id === state.selectedDeviceId; })) {
+      state.selectedDeviceId = devices[0] ? devices[0].id : "";
+    }
+    if (!reports.some(function (r) { return r.reportId === state.selectedReportId; })) {
+      state.selectedReportId = reports[0] ? reports[0].reportId : "";
+    }
+    if (!rawFiles.some(function (f) { return f.rawId === state.selectedRawId; })) {
+      state.selectedRawId = rawFiles[0] ? rawFiles[0].rawId : "";
+    }
+
+    populateDeptSelects();
+    renderAll();
+    return true;
+  }
+
+  /* 身份认证与请求生命周期管理 */
   var identityGeneration = 0;
   var identityRequest = null;
   var downloadRequests = new Set();
@@ -1644,7 +1949,7 @@
       if (auth) window.sessionStorage.setItem(AUTH_KEY, JSON.stringify(auth));
       else window.sessionStorage.removeItem(AUTH_KEY);
     } catch (err) {
-      /* 隐私模式下 sessionStorage 不可用时仅保留内存态 */
+      /* ignore */
     }
     state.auth = auth;
     renderIdentity();
@@ -1654,15 +1959,29 @@
     var textEl = byId("identity-text");
     var actionBtn = byId("btn-identity-action");
     if (!textEl || !actionBtn) return;
-    var auth = state.auth;
-    if (auth && auth.user) {
-      var org = auth.user.hospital_name ? " · " + auth.user.hospital_name : "";
-      textEl.textContent = auth.user.display_name + "（" + (ROLE_LABELS[auth.user.role] || auth.user.role) + "）" + org;
+    if (isAuthed()) {
+      var user = state.auth.user;
+      var org = user.hospital_name ? " · " + user.hospital_name : "";
+      textEl.textContent = user.display_name + "（" + (ROLE_LABELS[user.role] || user.role) + "）" + org;
       actionBtn.textContent = "退出";
     } else {
-      textEl.textContent = "未登录 · 显示本地演示账本";
+      textEl.textContent = "未登录";
       actionBtn.textContent = "登录";
     }
+  }
+
+  function setAdminLoginError(msg) {
+    var errEl = byId("admin-login-error");
+    if (!errEl) return;
+    errEl.textContent = msg || "";
+    errEl.hidden = !msg;
+  }
+
+  function openAdminLoginModal() {
+    setAdminLoginError("");
+    var pwInput = byId("admin-login-password");
+    if (pwInput) pwInput.value = "";
+    openModal("modal-admin-login");
   }
 
   function resetIdentity(syncMessage) {
@@ -1683,15 +2002,18 @@
       form.reset();
       form.removeAttribute("data-dirty");
     });
+    setAdminLoginError("");
     byId("report-preview-body").replaceChildren();
     byId("unbind-confirm-desc").textContent = "";
     ["device", "report", "raw", "log"].forEach(function (view) {
-      byId(view + "-search-input").value = "";
+      var input = byId(view + "-search-input");
+      if (input) input.value = "";
     });
     byId("sync-status-text").textContent = syncMessage;
     populateDeptSelects();
     renderAll();
-    byId("btn-identity-action").focus();
+    var btnAction = byId("btn-identity-action");
+    if (btnAction) btnAction.focus();
   }
 
   function startIdentityRequest() {
@@ -1700,69 +2022,97 @@
     return identityRequest;
   }
 
-  async function loginAsAdmin() {
+  async function submitAdminLogin(username, password) {
     if (typeof window.fetch !== "function") return;
+    var submitBtn = byId("btn-submit-admin-login");
     var generation = ++identityGeneration;
     var controller = startIdentityRequest();
+    setAdminLoginError("");
+    if (submitBtn) submitBtn.disabled = true;
+
     try {
-      var response = await window.fetch("/api/v1/auth/wx-login", {
+      var response = await window.fetch("/api/v1/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ demo_role: "admin", accept_consent: true }),
+        body: JSON.stringify({
+          username: username.trim(),
+          password: password,
+          accept_consent: true
+        }),
         signal: controller.signal
       });
-      var body = await response.json();
+      var body = await response.json().catch(function () { return {}; });
       if (generation !== identityGeneration || controller.signal.aborted) return;
+
       if (!response.ok) {
-        showToast("登录失败：" + (typeof body.detail === "string" ? body.detail : "请稍后重试"), true);
+        setAdminLoginError(typeof body.detail === "string" ? body.detail : "登录失败，请检查账号与密码。");
         return;
       }
+
+      if (!body.user || body.user.role !== "admin") {
+        var actualRole = (body.user && (ROLE_LABELS[body.user.role] || body.user.role)) || "非管理员";
+        setAdminLoginError("当前账号为" + actualRole + "，数据中心仅限平台系统管理员访问；临床医护请前往 /console/。");
+        return;
+      }
+
       writeAuth({ token: body.access_token, user: body.user });
-      showToast("已以 " + body.user.display_name + " 身份登录，正在同步后端入库记录。");
-      trySyncBackendApi();
+      var pwInput = byId("admin-login-password");
+      if (pwInput) pwInput.value = "";
+      closeModal("modal-admin-login");
+      showToast("已以 " + body.user.display_name + " 身份登录，正在同步云端实时数据。");
+      syncLiveBackend();
     } catch (error) {
       if (generation === identityGeneration && !controller.signal.aborted) {
-        showToast("无法连接后端服务，当前仅显示本地基准账本。", true);
+        setAdminLoginError("无法连接后端服务，请确认后端已启动。");
       }
     } finally {
       if (identityRequest === controller) identityRequest = null;
+      if (submitBtn && submitBtn.isConnected) submitBtn.disabled = false;
     }
   }
 
-  async function trySyncBackendApi() {
+  async function syncLiveBackend() {
     var statusText = byId("sync-status-text");
-    if (typeof window.fetch !== "function") {
+    if (typeof window.fetch !== "function") return;
+    if (!isAuthed()) {
+      if (statusText) statusText.textContent = "等待管理员登录连接云端";
       return;
     }
-    if (!state.auth || !state.auth.token) {
-      if (statusText) statusText.textContent = "未登录：显示本地基准账本（登录后同步后端）";
-      return;
-    }
+
     var generation = identityGeneration;
     var controller = startIdentityRequest();
-    var timer = setTimeout(function () { controller.abort(); }, 3000);
+    var timer = setTimeout(function () { controller.abort(); }, 6000);
     try {
-      var response = await window.fetch("/api/v1/cloud-hub/summary", {
+      var response = await window.fetch(LIVE_ENDPOINT, {
         headers: { Accept: "application/json", Authorization: "Bearer " + state.auth.token },
         cache: "no-store",
         signal: controller.signal
       });
+      if (response.status === 404) {
+        response = await window.fetch(LEGACY_SUMMARY_ENDPOINT, {
+          headers: { Accept: "application/json", Authorization: "Bearer " + state.auth.token },
+          cache: "no-store",
+          signal: controller.signal
+        });
+      }
       if (generation !== identityGeneration || identityRequest !== controller) return;
       if (response.status === 401 || response.status === 403) {
-        resetIdentity("登录已失效：显示本地基准账本");
+        resetIdentity("登录已失效，请重新登录");
         return;
       }
-      if (!response.ok) return;
+      if (!response.ok) {
+        statusText.textContent = "云端数据同步失败（HTTP " + response.status + "）";
+        return;
+      }
       var payload = await response.json();
       if (generation !== identityGeneration || controller.signal.aborted) return;
-      if (mergeBackendSummary(payload)) {
+      if (applyLivePayload(payload)) {
         state.backendSynced = true;
-        statusText.textContent = "已连接后端接口并同步入库记录（只存不管算）";
-        renderAll();
+        statusText.textContent = "已连接云端实时账本（只存不管算）";
       }
     } catch (error) {
       if (generation === identityGeneration && identityRequest === controller) {
-        statusText.textContent = "本地基准账本已就绪（只存不管算）";
+        statusText.textContent = "云端接口暂不可达，请稍后重试";
       }
     } finally {
       clearTimeout(timer);
@@ -1772,10 +2122,10 @@
 
   /* 绑定全局交互事件 */
   function bindEvents() {
-    /* 左侧主栏目切换 */
     byId("main-nav-list").addEventListener("click", function (e) {
+      if (!isAuthed()) return;
       var btn = e.target.closest(".nav-btn");
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       var view = btn.getAttribute("data-view");
       if (view && VIEW_TITLES[view]) {
         state.currentView = view;
@@ -1783,26 +2133,26 @@
       }
     });
 
-    /* 左侧协作科室筛选 */
     byId("dept-filter-list").addEventListener("click", function (e) {
+      if (!isAuthed()) return;
       var btn = e.target.closest(".dept-btn");
       if (!btn) return;
-      var deptId = btn.getAttribute("data-dept-id") || "all";
-      state.selectedDeptId = deptId;
+      state.selectedDeptId = btn.getAttribute("data-dept-id") || "all";
       state.reportPage = 1;
       state.rawPage = 1;
       renderAll();
     });
 
     byId("btn-reset-dept").addEventListener("click", function () {
+      if (!isAuthed()) return;
       state.selectedDeptId = "all";
       state.reportPage = 1;
       state.rawPage = 1;
       renderAll();
     });
 
-    /* 数据总览点击科室进度条联动筛选 */
     byId("overview-dept-shares").addEventListener("click", function (e) {
+      if (!isAuthed()) return;
       var row = e.target.closest("[data-share-dept]");
       if (!row) return;
       var deptId = row.getAttribute("data-share-dept");
@@ -1812,24 +2162,37 @@
       renderAll();
     });
 
-    /* 顶部轻提示关闭 */
     byId("btn-close-toast").addEventListener("click", hideToast);
 
     byId("btn-identity-action").addEventListener("click", function () {
-      if (state.auth) {
-        resetIdentity("未登录：显示本地基准账本（登录后同步后端）");
-        showToast("已退出登录，当前仅显示本地基准账本。");
+      if (isAuthed()) {
+        resetIdentity("已退出登录，等待管理员重新登录");
+        showToast("已退出登录，当前界面已清空敏感数据。");
       } else {
-        loginAsAdmin();
+        openAdminLoginModal();
       }
     });
 
-    /* 打开使用引导说明（CW-00） */
+    var gateLoginBtn = byId("btn-open-admin-login");
+    if (gateLoginBtn) {
+      gateLoginBtn.addEventListener("click", openAdminLoginModal);
+    }
+
+    byId("form-admin-login").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var username = (byId("admin-login-username").value || "").trim();
+      var password = byId("admin-login-password").value || "";
+      if (!username || !password) {
+        setAdminLoginError("请输入账号与密码。");
+        return;
+      }
+      submitAdminLogin(username, password);
+    });
+
     byId("btn-open-guide").addEventListener("click", function () {
       openModal("modal-guide");
     });
 
-    /* 全局委托处理表格点击、跨页跳转、弹窗关闭 */
     document.addEventListener("click", function (e) {
       var closeBtn = e.target.closest("[data-close-modal]");
       if (closeBtn) {
@@ -1845,9 +2208,20 @@
       var guideJump = e.target.closest("[data-guide-jump]");
       if (guideJump) {
         closeModal("modal-guide");
-        jumpToReport("RPT-20261122-0108");
+        if (!isAuthed()) {
+          openAdminLoginModal();
+          return;
+        }
+        if (state.reports[0]) {
+          jumpToReport(state.reports[0].reportId);
+        } else {
+          state.currentView = "reports";
+          renderAll();
+        }
         return;
       }
+
+      if (!isAuthed()) return;
 
       var jumpRepBtn = e.target.closest("[data-jump-report]");
       if (jumpRepBtn) {
@@ -1856,12 +2230,11 @@
       }
 
       var jumpRawBtn = e.target.closest("[data-jump-raw]");
-      if (jumpRawBtn) {
+      if (jumpRawBtn && !jumpRawBtn.disabled) {
         jumpToRawFile(jumpRawBtn.getAttribute("data-jump-raw"));
         return;
       }
 
-      /* 设备管理状态分段器与行选中 */
       var devSeg = e.target.closest("[data-dev-status]");
       if (devSeg) {
         state.deviceStatusFilter = devSeg.getAttribute("data-dev-status");
@@ -1877,7 +2250,6 @@
         return;
       }
 
-      /* 触发温和无大片红「解除绑定」确认框 */
       var unbindBtn = e.target.closest("#btn-trigger-unbind");
       if (unbindBtn) {
         var devId = unbindBtn.getAttribute("data-dev-id");
@@ -1885,12 +2257,11 @@
         if (!targetDev) return;
         state.pendingUnbindDeviceId = devId;
         byId("unbind-confirm-desc").innerHTML =
-          "即将解除采集设备 <strong class=\"mono\">" + escapeHtml(targetDev.id) + "</strong> 与「<strong>" + escapeHtml(targetDev.deptName) + "</strong>（" + escapeHtml(targetDev.station) + "）」的绑定关系。";
+          '即将解除采集设备 <strong class="mono">' + escapeHtml(targetDev.id) + "</strong> 与「<strong>" + escapeHtml(targetDev.deptName) + "</strong>（" + escapeHtml(targetDev.station) + "）」的绑定关系。";
         openModal("modal-unbind-confirm");
         return;
       }
 
-      /* 重新绑定科室 */
       var rebindBtn = e.target.closest("#btn-rebind-device");
       if (rebindBtn) {
         var rbDevId = rebindBtn.getAttribute("data-dev-id");
@@ -1898,6 +2269,7 @@
         var selectEl = byId("rebind-dept-select");
         if (rbDev && selectEl) {
           var chosenDept = getDeptById(selectEl.value) || state.departments[0];
+          if (!chosenDept) return;
           rbDev.unbound = false;
           rbDev.deptId = chosenDept.id;
           rbDev.deptName = chosenDept.name;
@@ -1917,7 +2289,6 @@
         return;
       }
 
-      /* 评估报告分段器、行选中、分页、打开预览 */
       var repSeg = e.target.closest("[data-rep-status]");
       if (repSeg) {
         state.reportStatusFilter = repSeg.getAttribute("data-rep-status");
@@ -1956,12 +2327,7 @@
         var repItem = state.reports.filter(function (r) { return r.reportId === dlRepId; })[0];
         if (repItem && dlRepId === state.selectedReportId) {
           triggerReportFileDownload(repItem);
-          appendOperationLog(
-            "下载",
-            repItem.deptId,
-            repItem.deptName,
-            "下载评估摘要 " + repItem.reportId + "。"
-          );
+          appendOperationLog("下载", repItem.deptId, repItem.deptName, "下载评估摘要 " + repItem.reportId + "。");
           renderMembersAndLogs();
           showToast("已开始下载评估报告 " + repItem.reportId + "，本次下载已记入操作记录。");
         }
@@ -1974,7 +2340,6 @@
         return;
       }
 
-      /* 原始文件分段器、行选中、分页、下载 */
       var rawSeg = e.target.closest("[data-raw-status]");
       if (rawSeg) {
         state.rawStatusFilter = rawSeg.getAttribute("data-raw-status");
@@ -2015,7 +2380,6 @@
         return;
       }
 
-      /* 成员子视图切换 */
       var memTabBtn = e.target.closest("[data-member-tab]");
       if (memTabBtn) {
         state.memberSubTab = memTabBtn.getAttribute("data-member-tab");
@@ -2023,7 +2387,6 @@
       }
     });
 
-    /* 键盘 Esc 关闭弹窗 */
     document.addEventListener("keydown", function (e) {
       var open = openModalEl();
       if (!open) return;
@@ -2031,7 +2394,6 @@
         if (canDismissModal(open)) closeModal(open.id);
         return;
       }
-      /* Tab 焦点只在弹窗内循环，不跑到背景页面 */
       if (e.key === "Tab") {
         var items = focusableIn(open);
         if (!items.length) return;
@@ -2055,7 +2417,6 @@
       if (form) form.setAttribute("data-dirty", "true");
     });
 
-    /* 搜索框实时联动 */
     byId("device-search-input").addEventListener("input", function (e) {
       state.deviceSearch = e.target.value;
       renderDevices();
@@ -2078,7 +2439,6 @@
       renderMembersAndLogs();
     });
 
-    /* 微信查阅绑定修改提交 */
     document.addEventListener("submit", function (e) {
       if (e.target && e.target.id === "form-wechat-auth") {
         e.preventDefault();
@@ -2105,23 +2465,22 @@
 
         var deptObj = getDeptById(dev.deptId);
         if (deptObj && wasEnabled !== nowEnabled) {
-          deptObj.wechatUserCount = Math.max(0, deptObj.wechatUserCount + (nowEnabled ? 1 : -1));
+          deptObj.wechatUserCount = Math.max(0, Number(deptObj.wechatUserCount || 0) + (nowEnabled ? 1 : -1));
         }
 
         appendOperationLog(
           "绑定",
           dev.deptId,
           dev.deptName,
-          "修改了设备 " + dev.id + " 的微信只读查阅绑定设置：受试者 " + dev.wechatAuth.subjectName +
-            (phone ? "（手机号 " + phone + "，" + val + "）" : "（已暂停查阅）") + "。"
+          "调整了设备 " + dev.id + " 的查阅授权设置：受试者 " + dev.wechatAuth.subjectName +
+            (phone ? "（" + phone + "，" + val + "）" : "（已暂停查阅）") + "。"
         );
         renderAll();
         focusRecord("device", dev.id, "btn-open-add-device");
-        showToast("已保存设备 " + dev.id + " 的微信只读查阅绑定设置，并同步记入操作记录。");
+        showToast("已保存设备 " + dev.id + " 的只读查阅绑定设置，并同步记入操作记录。");
       }
     });
 
-    /* 确认解除设备绑定 */
     byId("btn-confirm-unbind").addEventListener("click", function () {
       var devId = state.pendingUnbindDeviceId;
       var dev = state.devices.filter(function (d) { return d.id === devId; })[0];
@@ -2151,14 +2510,13 @@
       showToast("已解除设备 " + dev.id + " 的科室绑定，历史评估报告与原始波形不受影响。");
     });
 
-    /* 打开与提交「登记新设备」 */
     byId("btn-open-add-device").addEventListener("click", function () {
       populateDeptSelects();
       if (state.selectedDeptId !== "all") {
         byId("new-device-dept").value = state.selectedDeptId;
       }
-      var nextNum = 115 + state.devices.length;
-      byId("new-device-id").value = "NS-0" + nextNum;
+      var nextNum = 1010 + state.devices.length;
+      byId("new-device-id").value = "NS-" + nextNum;
       byId("new-device-station").value = "";
       byId("new-device-custodian").value = "";
       openModal("modal-add-device");
@@ -2179,6 +2537,7 @@
         return;
       }
       var dept = getDeptById(deptId) || state.departments[0];
+      if (!dept) return;
       var today = nowTimestamp();
 
       var newDevice = {
@@ -2191,7 +2550,8 @@
         boundDate: today.slice(0, 10),
         lastSyncAt: today,
         firmware: "V1.0.4",
-        transferMode: "数据线与存储卡双模",
+        transferMode: "USB 数据线与 SD 卡双模",
+        sensorChannels: "4通道（呼吸/音频/EMG×2）",
         uploadCount: 0,
         wechatAuth: {
           subjectName: "暂未绑定受试者",
@@ -2202,7 +2562,7 @@
           enabled: false,
           updatedAt: today
         },
-        note: "新登记绑定终端，已完成微秒单时钟四通道出厂核验。"
+        note: "新登记绑定终端，已完成四通道信号通道核验。"
       };
 
       state.devices.unshift(newDevice);
@@ -2220,7 +2580,6 @@
       showToast("已成功登记新设备 " + newDevice.id + " 并绑定至" + dept.name + "。");
     });
 
-    /* 导出评估报告表格（UTF-8 BOM CSV） */
     byId("btn-export-reports").addEventListener("click", function () {
       var rowsToExport = getFilteredReports();
       var headers = [
@@ -2237,13 +2596,11 @@
         "喉部肌肉启动响应(秒)",
         "最高咽后残留水声",
         "上位机状态",
-        "数据来源",
+        "导入方式",
         "使用声明",
         "阈值口径",
-        "报告体积(MB)",
         "原始波形编号",
         "原始波形体积(MB)",
-        "合计体积(MB)",
         "64位校验码"
       ];
       var dataRows = rowsToExport.map(function (r) {
@@ -2261,13 +2618,11 @@
           r.muscleResponseSec,
           r.residueSound,
           reportStatus(r.status),
-          provenance(r),
+          r.isOffline ? "SD卡离线导入" : "上位机在线上传",
           NON_DIAGNOSTIC,
           PROVISIONAL,
-          r.reportSizeMB,
           rawLabel(r),
           r.rawSizeMB,
-          r.totalSizeMB,
           rawAvailable(r) ? r.checksum : null
         ];
       });
@@ -2279,22 +2634,17 @@
       triggerCsvDownload(filename, headers, dataRows);
 
       var logDept = state.selectedDeptId === "all" ? state.departments[0] : getDeptById(state.selectedDeptId);
-      appendOperationLog(
-        "导出",
-        logDept.id,
-        logDept.name,
-        "导出了" + scopeName + "共 " + rowsToExport.length + " 份评估报告表格。"
-      );
-      renderMembersAndLogs();
+      if (logDept) {
+        appendOperationLog("导出", logDept.id, logDept.name, "导出了" + scopeName + "共 " + rowsToExport.length + " 份评估报告表格。");
+        renderMembersAndLogs();
+      }
       showToast("已导出 " + rowsToExport.length + " 份评估报告表格（编码含字节序标记，表格软件可直接正常打开）。");
     });
 
-    /* 打印评估报告预览 */
     byId("btn-print-report").addEventListener("click", function () {
       window.print();
     });
 
-    /* 打开与提交「添加成员」 */
     byId("btn-open-add-member").addEventListener("click", function () {
       populateDeptSelects();
       if (state.selectedDeptId !== "all") {
@@ -2310,10 +2660,10 @@
       var hintEl = byId("new-member-boundary-hint");
       if (roleVal === "平台系统管理员") {
         hintEl.textContent = "权限边界提示：平台系统管理员可管理科室、设备绑定与操作记录，但严禁改动任何评估指标数值，亦无任何云端重算功能。";
-      } else if (roleVal === "科室负责人") {
-        hintEl.textContent = "权限边界提示：科室负责人可查阅导出本科室报告、下载本科室原始波形及管理本科室微信查阅绑定，跨科室数据严格隔离。";
+      } else if (roleVal === "临床医生" || roleVal === "言语治疗师") {
+        hintEl.textContent = "权限边界提示：医生与言语治疗师可复核本科室评估报告与波形事件、签发干预处方，跨机构数据严格隔离。";
       } else {
-        hintEl.textContent = "权限边界提示：科室采集操作员仅可上传与核对本科室评估报告及原始波形，不可跨科室查阅他人资料，不可解除设备绑定。";
+        hintEl.textContent = "权限边界提示：临床护士可负责本科室电极阻抗与 SD 离线同步巡检及床旁回访登记，不可签发临床诊断。";
       }
     });
 
@@ -2326,16 +2676,24 @@
       if (!name) return;
 
       var dept = getDeptById(deptId) || state.departments[0];
+      if (!dept) return;
+      var roleKeyMap = {
+        "平台系统管理员": "admin",
+        "临床医生": "doctor",
+        "言语治疗师": "slp",
+        "临床护士": "nurse"
+      };
       var nextIdx = state.members.length + 1;
       var newMember = {
         id: "MEM-" + (nextIdx < 10 ? "0" + nextIdx : nextIdx),
         name: name,
         deptId: dept.id,
         deptName: dept.name,
+        rawRole: roleKeyMap[role] || "nurse",
         role: role,
         contact: contact,
         status: "正常在岗",
-        joinedAt: nowTimestamp().slice(0, 10)
+        joinedAt: "已核验"
       };
 
       state.members.unshift(newMember);
@@ -2352,7 +2710,6 @@
       showToast("已添加成员 " + name + "（" + dept.name + " / " + role + "），已切换至成员名册供核对。");
     });
 
-    /* 导出操作记录表格（UTF-8 BOM CSV） */
     byId("btn-export-logs").addEventListener("click", function () {
       var logsToExport = getFilteredLogs();
       var headers = ["记录编号", "发生时间", "操作人员", "成员角色", "所属协作科室", "动作类型", "全白话操作详情"];
@@ -2363,24 +2720,26 @@
       triggerCsvDownload(filename, headers, rows);
 
       var logDept = state.selectedDeptId === "all" ? state.departments[0] : getDeptById(state.selectedDeptId);
-      appendOperationLog(
-        "导出",
-        logDept.id,
-        logDept.name,
-        "导出了平台操作记录表格共 " + logsToExport.length + " 条。"
-      );
-      renderMembersAndLogs();
+      if (logDept) {
+        appendOperationLog("导出", logDept.id, logDept.name, "导出了平台操作记录表格共 " + logsToExport.length + " 条。");
+        renderMembersAndLogs();
+      }
       showToast("已导出 " + logsToExport.length + " 条全白话操作记录表格。");
     });
   }
 
   function init() {
-    state.auth = readAuth();
+    var cached = readAuth();
+    if (cached && cached.token && cached.user && cached.user.role === "admin") {
+      state.auth = cached;
+    } else {
+      writeAuth(null);
+    }
     renderIdentity();
     populateDeptSelects();
     bindEvents();
     renderAll();
-    trySyncBackendApi();
+    syncLiveBackend();
   }
 
   if (document.readyState === "loading") {

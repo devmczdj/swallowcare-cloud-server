@@ -1,4 +1,4 @@
-import { biomarkerRows, escape, fmt, isDemo, latestProvenance, measurement, recordWatermark, syncBadge, syncLabel, watermark } from "./doctor.js";
+import { biomarkerRows, escape, fmt, measurement, syncBadge, syncLabel } from "./doctor.js";
 import { icon } from "./icons.js";
 
 const stepLabels = ["定位患者", "审阅评估单", "核对切片", "签发处方"];
@@ -6,7 +6,6 @@ const stageLabels = { WAIT_SLP: "待言语治疗师", WAIT_DOCTOR: "待医生", 
 const riskLabels = { red: "高危红标", yellow: "关注黄标", normal: "常规" };
 const channelLabels = { ref: "参考", emg1: "肌电 1", emg2: "肌电 2", mic: "声学", pdt: "机械" };
 const eventLabels = { delay: "疑似延迟", wet_cough: "疑似湿音", wet_voice: "疑似湿音", normal: "未触发事件规则", artifact: "疑似伪影" };
-const patientDemo = p => isDemo(latestProvenance(p)) || p.daily_training?.some(isDemo);
 const closedTicket = t => t.workflow_stage === "CLOSED" || ["RESOLVED", "ARTIFACT_DISMISSED"].includes(t.status);
 const risk = p => Object.hasOwn(riskLabels, p.alert_level) ? p.alert_level : "normal";
 const syncRisk = p => Boolean(p.latest_is_offline_capture || p.latest_abnormal_shutdown || p.latest_sync_status && p.latest_sync_status !== "synced" || p.pending_sync_count || p.daily_training?.some(d => d.sync_attention_count));
@@ -37,7 +36,6 @@ function dailySummary(patient) {
     <span>顺畅率 <strong>${measurement(d.smooth_rate_pct, 1, "%")}</strong></span>
     <span>疑似 <strong>${fmt(d.suspected_count)} 次</strong></span>
     ${d.sync_attention_count ? `<strong class="attention-text">${fmt(d.sync_attention_count)} 次会话需查同步</strong>` : ""}
-    ${recordWatermark(d)}
   </div>`).join("");
 }
 
@@ -49,8 +47,7 @@ function patientRow(p) {
     abnormal_shutdown: p.latest_abnormal_shutdown,
   };
   return `<article class="nurse-patient">
-    <div><h3>${patientTitle(p)}</h3><span class="risk ${level}">${icon(level === "normal" ? "clipboard-check" : "flag")}${escape(p.current_grade)} 级 · ${riskLabels[level]}</span>
-      ${recordWatermark(latestProvenance(p))}</div>
+    <div><h3>${patientTitle(p)}</h3><span class="risk ${level}">${icon(level === "normal" ? "clipboard-check" : "flag")}${escape(p.current_grade)} 级 · ${riskLabels[level]}</span></div>
     <div>${dailySummary(p)}</div>
     <div><div class="patient-sync">${p.latest_session_id ? syncBadge(latest) : `<span class="sync-chip">${icon("cloud-off", "icon-sm")}暂无同步会话</span>`}
       ${p.pending_sync_count ? `<span class="sync-chip attention">${icon("cloud-upload", "icon-sm")}设备待同步 ${fmt(p.pending_sync_count)} 项</span>` : ""}</div>
@@ -66,7 +63,7 @@ function ticketRow(ticket, draft, saving) {
   const [severity, title, categoryIcon] = ticketCategory(ticket);
   const stage = closedTicket(ticket) ? "CLOSED" : ticket.workflow_stage;
   return `<article class="ticket">
-    <div><span class="risk ${severity}">${icon(categoryIcon)}${title}</span> ${recordWatermark(ticket)}
+    <div><span class="risk ${severity}">${icon(categoryIcon)}${title}</span>
     <h3>${patientTitle(ticket)}</h3><p class="subtle">${escape(ticket.alert_code)} · <span title="${escape(stage)}">${escape(stageLabels[stage] ?? stage)}</span></p></div>
     ${stage === "CLOSED" ? `<p>${icon("clipboard-check", "icon-sm")}工单已结单。</p>` : `<form data-form="reply" data-id="${ticket.alert_id}">
     <fieldset ${saving ? "disabled" : ""}><label>回访内容<textarea name="reply_text" maxlength="500" required rows="2">${escape(draft ?? "")}</textarea></label>
@@ -81,7 +78,7 @@ function assessmentHTML(a) {
     q.electrode_detached && "电极脱落", q.unsynced && "未完成同步", q.is_offline_capture && "离线采集",
     q.abnormal_shutdown && "异常断电", q.missing_marker && "缺失 Marker 提示",
   ].filter(Boolean);
-  return `${recordWatermark(a)}<h3>疑似吞咽异常 ${fmt(a.suspected_count)} 次，建议结合 VFSS/FEES 复核</h3>
+  return `<h3>疑似吞咽异常 ${fmt(a.suspected_count)} 次，建议结合 VFSS/FEES 复核</h3>
   <p>有效 ${fmt(a.valid_count)} 次 ／ 总吞咽 ${fmt(a.total_swallows)} 次 ／ 顺畅率 ${measurement(a.smooth_rate_pct, 1, "%")}</p>
   <p class="quality ${warnings.length ? "quality-warning" : ""}"><strong>${icon(warnings.length ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong> ${warnings.join(" · ") || "未触发已记录的质量门控提示"}</p>
   <div class="table-scroll" tabindex="0" role="region" aria-label="暂定阈值指标表"><table aria-label="暂定阈值指标"><thead><tr><th>指标</th><th>记录值</th><th>项目门槛</th><th>规则命中</th></tr></thead>
@@ -193,8 +190,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
     yellow: ["关注黄标", p => risk(p) === "yellow", "flag"], electrode: ["电极脱落", p => p.electrode_detached, "power-off"],
     sync: ["未同步或离线", syncRisk, "cloud-off"],
   };
-  const hasDemo = () => patients.some(patientDemo) || tickets.some(isDemo) || isDemo(flow?.assessment) || flow?.waveformDemo || isDemo(flow?.clip);
-  const updateStatus = () => showStatus(hasDemo(), "上位机至云端：已读取监测状态");
+  const updateStatus = () => showStatus("上位机至云端：已读取监测状态");
 
   function drawMonitoring() {
     const syncCount = patients.reduce((sum, p) => sum + (p.daily_training ?? []).reduce((n, d) => n + d.sync_attention_count, 0), 0);
@@ -203,8 +199,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
       ["电极脱落需随访", patients.filter(filters.electrode[1]).length, "yellow", "power-off"], ["今日同步异常会话", syncCount, "normal", "cloud-off"],
     ];
     get("kpis").innerHTML = metrics.map(([label, value, color, iconName]) =>
-      `<div><span class="kpi-label">${icon(iconName, "icon-sm")}${label}</span><strong class="${color}">${value}</strong></div>`).join("")
-      + watermark(patients.some(patientDemo) || tickets.some(isDemo));
+      `<div><span class="kpi-label">${icon(iconName, "icon-sm")}${label}</span><strong class="${color}">${value}</strong></div>`).join("");
     get("filters").innerHTML = Object.entries(filters).map(([key, [label, predicate, iconName]]) =>
       `<button data-action="filter" data-key="${key}" aria-pressed="${key === filter}" type="button">${icon(iconName, "icon-sm")}${label}
         <span class="count">${patients.filter(predicate).length}</span></button>`).join("");
@@ -252,8 +247,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
   function drawFlow() {
     const f = flow;
     panel.hidden = false;
-    const provenance = f.assessment ?? latestProvenance(f.patient);
-    panel.innerHTML = `<header class="flow-heading"><div><h2 class="icon-heading">${icon("heart-pulse")}2 分钟复核流</h2><p>${patientTitle(f.patient)} ${recordWatermark(provenance)}</p></div>
+    panel.innerHTML = `<header class="flow-heading"><div><h2 class="icon-heading">${icon("heart-pulse")}2 分钟复核流</h2><p>${patientTitle(f.patient)}</p></div>
       <div><strong data-clock></strong> <button type="button" data-action="exit">${icon("clipboard-list", "icon-sm")}${f.receipt ? "关闭回执" : "退出复核"}</button></div></header>
       <ol class="flow-steps">${stepLabels.map((label, index) => `<li class="${index < f.step ? "done" : ""}" ${index === f.step ? 'aria-current="step"' : ""}>${index < f.step ? icon("clipboard-check", "icon-xs") : index + 1} ${label}</li>`).join("")}</ol>
       <div data-flow-body></div><p data-flow-message role="status" hidden></p>
@@ -277,8 +271,8 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
       body.innerHTML = `<p class="subtle">${user.role === "nurse" ? "护士复核仅做 5s 切片快速核对，完整精读改判由医生/SLP 在专业详情页完成。" : "快速核对已上传切片。完整精读与改判在专业详情页进行。"}</p>
         ${user.role !== "nurse" ? `<button type="button" data-action="professional">${icon("audio-waveform", "icon-sm")}进入专业详情页</button>` : ""}
         ${f.clips.length ? `<label class="clip-picker">选择切片 <select data-clip>${f.clips.map(c =>
-          `<option value="${c.clip_id}" ${f.clip?.clip_id === c.clip_id ? "selected" : ""}>${escape(c.clip_code)} · ${eventLabels[c.ai_category] || "待核对"}${isDemo(c) ? " · 模拟" : ""}</option>`).join("")}</select></label>
-          <p>${f.waveformDemo ? watermark(true) : recordWatermark(f.clip)} <strong>${eventLabels[f.clip.ai_category] || "事件待核对"}</strong> · ${escape(f.clip.trigger_time_label)} · 只读窗口 ${fmt(Math.min(5, f.clip.window_sec), 1)} s</p>
+          `<option value="${c.clip_id}" ${f.clip?.clip_id === c.clip_id ? "selected" : ""}>${escape(c.clip_code)} · ${eventLabels[c.ai_category] || "待核对"}</option>`).join("")}</select></label>
+          <p><strong>${eventLabels[f.clip.ai_category] || "事件待核对"}</strong> · ${escape(f.clip.trigger_time_label)} · 只读窗口 ${fmt(Math.min(5, f.clip.window_sec), 1)} s</p>
           <div class="traces" data-traces></div><p class="subtle">通道各自缩放，供核对已上传片段。</p>` : '<p>本会话没有已上传可核对的切片。</p>'}`;
       if (f.clip) drawClip(get("traces"), f.clip);
     } else {
@@ -301,7 +295,6 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
         const waveforms = await api(`hospital/sessions/${f.assessment.session_id}/waveforms`);
         if (!active() || flow !== f) return;
         f.clips = waveforms.clips;
-        f.waveformDemo = isDemo(waveforms);
         f.clip = f.clips.find(c => c.clip_id === context.clipId) ?? f.clips[0];
         remember({ clipId: f.clip?.clip_id ?? null });
       }

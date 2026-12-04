@@ -29,7 +29,6 @@
 .pro-quiet { padding: 12px 2px; background: transparent; border-width: 1px 0 0; border-radius: 0; }
 .pro-block h3 { font-size: 14px; margin-block: 8px 4px; }
 .pro-section-head > button, .professional td button { font-size: 12px; padding: 3px 7px; }
-.professional .demo-mark { display: inline-flex; font-size: 10px; }
 .gram-rail { position: relative; height: 68px; margin: 7px 0 0; border-block: 1px solid var(--rule); background: repeating-linear-gradient(90deg, #f3f8f8 0, #f3f8f8 calc(10% - 1px), #dbe5e8 calc(10% - 1px), #dbe5e8 10%); }
 .gram-mark { position: absolute; left: var(--position); top: calc(6px + 17px * var(--lane)); transform: translateX(-50%); width: 19px; height: 20px; padding: 0; border: 1px solid currentColor; border-radius: 4px; font-size: 12px; line-height: 18px; }
 .gram-mark .icon { width: 11px; height: 11px; }

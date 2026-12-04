@@ -17,23 +17,16 @@
         <div class="brand"><span class="brand-mark"><span class="icon icon-cross"></span></span><div><strong>咽安护</strong><small>临床控制台</small></div></div>
         <nav id="navigation" aria-label="临床页面" hidden></nav>
         <div class="identity-area"><span id="identity">尚未登录</span>
-          <button type="button" id="switch-role" hidden>切换角色</button>
-          <button type="button" id="logout" hidden>退出</button></div>
+          <a href="/web/" class="portal-link" id="web-link" hidden>数据中心</a>
+          <button type="button" id="logout" hidden>退出登录</button></div>
       </div>
       <div class="disclaimer"><div class="frame status-line">
-        <span><span class="icon icon-info icon-sm"></span><strong>非诊断声明</strong> 仅供筛查与复核，疑似信号建议结合 VFSS/FEES 复核</span>
-        <strong id="watermark" hidden><span class="icon icon-flask-conical icon-sm"></span>演示／模拟数据，非真实临床记录</strong>
-        <span><span class="icon icon-lock icon-sm"></span>上位机结果只读</span><span id="sync" role="status">云端同步待查询</span>
+        <span><span class="icon icon-info icon-sm"></span><strong>非诊断声明</strong> 仅供筛查与复核参考，疑似信号建议结合 VFSS/FEES 复核</span>
+        <span><span class="icon icon-lock icon-sm"></span>上位机结果只读</span><span id="sync" role="status">请先登录</span>
       </div></div>
     </div>
   </header>
   <main class="frame">
-    <section class="role-bar" id="role-bar" aria-label="角色演示">
-      <label class="consent"><input id="consent" type="checkbox"> 第一步：同意使用演示数据</label>
-      <span class="role-label">第二步：选择角色</span>
-      <div id="roles" class="role-buttons"></div>
-      <span id="role-hint" class="role-hint">勾选同意后即可选择角色</span>
-    </section>
     <p id="notice" role="status" hidden></p>
     <div id="view"></div>
   </main>

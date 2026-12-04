@@ -3,11 +3,13 @@ import { icon } from "./icons.js";
 import { renderProfessional } from "./professional.js";
 import { renderNurse } from "./nurse.js";
 
+const TOKEN_KEY = "swallowcare.console.token";
 const byId = id => document.getElementById(id);
 const roleNames = {
   doctor: ["stethoscope", "医生"],
   slp: ["speech", "言语治疗师"],
   nurse: ["heart-pulse", "护士"],
+  admin: ["lock", "平台管理员"],
   patient: ["user-round", "患者"],
   family: ["users-round", "家属"],
 };
@@ -26,6 +28,24 @@ let disposePage;
 const context = { patientId: null, sessionId: null, clipId: null };
 const remember = next => Object.assign(context, next);
 
+function saveToken(value) {
+  token = value || undefined;
+  try {
+    if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
+    else window.sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* ignore storage failures in private browsing */
+  }
+}
+
+function readStoredToken() {
+  try {
+    return window.sessionStorage.getItem(TOKEN_KEY) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function api(path, { method = "GET", body, asText = false } = {}) {
   const headers = new Headers();
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -33,6 +53,10 @@ async function api(path, { method = "GET", body, asText = false } = {}) {
   const response = await fetch(`/api/v1/${path}`, {
     method, headers, body: body ? JSON.stringify(body) : undefined,
   });
+  if (response.status === 401 && token && !path.startsWith("auth/")) {
+    logout("登录凭证已失效，请重新登录。");
+    throw new Error("登录凭证已失效，请重新登录。");
+  }
   if (asText && response.ok) return response.text();
   const data = await response.json();
   if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "请求失败，请检查输入后重试。");
@@ -59,18 +83,73 @@ function notice(message = "") {
   byId("notice").hidden = !message;
 }
 
-function showStatus(simulated, syncText = "云端同步待查询", syncIcon = "cloud") {
-  byId("watermark").hidden = !simulated;
+function showStatus(syncText = "云端同步待查询", syncIcon = "cloud") {
   byId("sync").innerHTML = `${icon(syncIcon, "icon-sm")}${escape(syncText)}`;
 }
 
-function empty(title, message, iconName = "info") {
+function empty(title, message, iconName = "info", actionLink) {
   const section = element("section", undefined, "empty");
   const heading = element("h1");
   heading.innerHTML = `${icon(iconName)}${escape(title)}`;
   section.append(heading, element("p", message));
+  if (actionLink) {
+    const link = element("a", actionLink.label, "portal-cta");
+    link.href = actionLink.href;
+    section.append(link);
+  }
   view.replaceChildren(section);
   return section;
+}
+
+function renderLogin() {
+  const section = element("section", undefined, "login-card");
+  section.innerHTML = `
+    <h1 class="icon-heading">${icon("stethoscope")}临床工作台登录</h1>
+    <p class="subtle">请使用医院或课题组分配的医护账号与密码登录。</p>
+    <form class="fields" data-login-form>
+      <label>工号 / 账号<input name="username" type="text" autocomplete="username" required placeholder="请输入账号"></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required placeholder="请输入密码"></label>
+      <label class="consent"><input name="accept_consent" type="checkbox" checked> 我已阅读并遵守《临床数据访问与隐私保护规范》</label>
+      <button type="submit" class="primary">登录工作台</button>
+    </form>`;
+  const form = section.querySelector("[data-login-form]");
+  const submitBtn = form.querySelector("button[type='submit']");
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(form));
+    const accepted = form.querySelector("[name='accept_consent']").checked;
+    if (!accepted) return notice("请先勾选同意《临床数据访问与隐私保护规范》。");
+    const req = ++generation;
+    submitBtn.disabled = true;
+    notice("正在验证登录凭证…");
+    try {
+      const loginResult = await api("auth/login", {
+        method: "POST",
+        body: {
+          username: (fields.username || "").trim(),
+          password: fields.password || "",
+          accept_consent: true,
+        },
+      });
+      if (req !== generation) return;
+      saveToken(loginResult.access_token);
+      const profile = await api("auth/me");
+      if (req !== generation) return;
+      user = profile.user;
+      notice();
+      renderIdentity();
+    } catch (error) {
+      if (req === generation) {
+        saveToken(undefined);
+        user = undefined;
+        notice(error.message);
+      }
+    } finally {
+      if (req === generation && submitBtn.isConnected) submitBtn.disabled = false;
+    }
+  });
+  view.replaceChildren(section);
+  form.querySelector("[name='username']")?.focus();
 }
 
 function renderPage(page) {
@@ -84,7 +163,7 @@ function renderPage(page) {
     else item.removeAttribute("aria-current");
   }
   const version = ++pageVersion;
-  showStatus(true);
+  showStatus("正在同步云端记录");
   const props = {
     view, api, user, showStatus, active: () => pageVersion === version,
     professional: () => renderPage("professional"), doctor: () => renderPage("doctor"), context, remember,
@@ -98,7 +177,7 @@ function renderPage(page) {
 }
 
 function verifyBadge() {
-  const panel = empty("核验执业工牌", "填写机构、工牌号与 MDT 组后提交核验。", "clipboard-check");
+  const panel = empty("核验执业工牌", "当前账号尚未完成院内执业工牌核验，请联系所在机构管理员核验或填写认证信息。", "clipboard-check");
   const form = element("form", undefined, "fields");
   for (const [key, label] of [["hospital_name", "机构名称"], ["badge_no", "工牌号"], ["mdt_group", "MDT 组"]]) {
     const field = element("label", label);
@@ -117,7 +196,7 @@ function verifyBadge() {
         method: "POST", body: { ...Object.fromEntries(new FormData(form)), mdt_role: user.role },
       });
       if (request !== generation) return;
-      token = result.access_token;
+      saveToken(result.access_token);
       user = { ...user, ...result.clinician, badge_verified: true };
       notice();
       renderIdentity();
@@ -133,21 +212,38 @@ function renderIdentity() {
   disposePage = undefined;
   ++pageVersion;
   document.body.classList.remove("print-preview");
+  const roleMeta = user && roleNames[user.role] ? roleNames[user.role] : ["user-round", user?.role || "用户"];
+  const badgePart = user?.badge_no ? ` · ${user.badge_no}` : "";
   byId("identity").innerHTML = user
-    ? `${icon(roleNames[user.role][0], "icon-sm")}<span>${escape(user.display_name)} / ${escape(roleNames[user.role][1])}</span>`
+    ? `${icon(roleMeta[0], "icon-sm")}<span>${escape(user.display_name)} · ${escape(roleMeta[1])}${escape(badgePart)}</span>`
     : `${icon("user-round", "icon-sm")}<span>尚未登录</span>`;
   const nav = byId("navigation");
   nav.replaceChildren();
   nav.hidden = true;
-  /* 登录后收起角色栏，切换角色与退出放进右上角身份区 */
-  byId("role-bar").hidden = Boolean(user);
-  byId("switch-role").hidden = byId("logout").hidden = !user;
-  showStatus(Boolean(user));
-  if (!user) return empty("临床工作台登录", "同意使用演示数据后，选择角色进入工作台。", "user-round");
-  if (!clinicianRoles.has(user.role)) {
-    return empty("患者／家属权限", "患者/家属端仅看普通版，已物理剥离波形且无临床控制台访问权限。", "lock");
+  byId("logout").hidden = !user;
+  byId("web-link").hidden = !(user && user.role === "admin");
+
+  if (!user) {
+    showStatus("请先登录");
+    return renderLogin();
   }
-  if (!user.badge_verified) return verifyBadge();
+  if (user.role === "admin") {
+    showStatus("管理员账号已登录", "lock");
+    return empty(
+      "请前往云端数据中心",
+      "当前账号为平台管理员身份。设备管理、全院报告台账与原始文件下载请前往云端数据中心。",
+      "lock",
+      { label: "打开云端数据中心 (/web/)", href: "/web/" },
+    );
+  }
+  if (!clinicianRoles.has(user.role)) {
+    showStatus("无临床控制台访问权限", "lock");
+    return empty("患者／家属权限受限", "患者与家属端仅提供普通版随访指引，已物理剥离波形且无临床控制台访问权限。", "lock");
+  }
+  if (!user.badge_verified) {
+    showStatus("待工牌核验", "clipboard-check");
+    return verifyBadge();
+  }
   nav.hidden = false;
   const available = user.role === "nurse" ? ["nurse"] : ["doctor", "nurse", "professional"];
   for (const page of available) {
@@ -159,53 +255,35 @@ function renderIdentity() {
   renderPage(available[0]);
 }
 
-async function login(role) {
-  if (!byId("consent").checked) return notice("请先勾选同意使用演示数据。");
-  const request = ++generation;
-  token = user = undefined;
-  remember({ patientId: null, sessionId: null, clipId: null });
-  renderIdentity();
-  notice("正在登录演示角色…");
-  try {
-    const loginResult = await api("auth/wx-login", { method: "POST", body: { demo_role: role, accept_consent: true } });
-    if (request !== generation) return;
-    token = loginResult.access_token;
-    const profile = await api("auth/me");
-    if (request !== generation) return;
-    user = profile.user;
-    notice();
-    renderIdentity();
-  } catch (error) {
-    if (request === generation) notice(error.message);
-  }
-}
-
-for (const [role, [iconName, label]] of Object.entries(roleNames)) {
-  byId("roles").append(button(`${icon(iconName, "icon-sm")} ${label}`, () => login(role)));
-}
-
-/* 未勾选同意时角色按钮置灰并说明原因，避免先点角色再报错 */
-function syncConsent() {
-  const agreed = byId("consent").checked;
-  for (const item of byId("roles").children) item.disabled = !agreed;
-  byId("role-hint").hidden = agreed;
-  if (agreed && byId("notice").textContent === "请先勾选同意使用演示数据。") notice();
-}
-byId("consent").addEventListener("change", syncConsent);
-function logout() {
+function logout(message = "") {
   ++generation;
-  token = user = undefined;
+  saveToken(undefined);
+  user = undefined;
   remember({ patientId: null, sessionId: null, clipId: null });
-  notice();
+  notice(message);
   renderIdentity();
 }
-byId("logout").addEventListener("click", logout);
-byId("switch-role").addEventListener("click", () => {
-  logout();
-  byId("roles").querySelector("button:not(:disabled)")?.focus();
-});
-syncConsent();
-renderIdentity();
+
+byId("logout").addEventListener("click", () => logout());
+
+async function restoreSession() {
+  const existing = readStoredToken();
+  if (!existing) {
+    renderIdentity();
+    return;
+  }
+  token = existing;
+  try {
+    const profile = await api("auth/me");
+    user = profile.user;
+  } catch {
+    saveToken(undefined);
+    user = undefined;
+  }
+  renderIdentity();
+}
+
+restoreSession();
 
 /* Sticky header elevation fallback for browsers without scroll-state container queries */
 if (!CSS.supports("container-type", "scroll-state")) {

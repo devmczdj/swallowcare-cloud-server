@@ -1,4 +1,4 @@
-import { escape, fmt, isDemo, latestProvenance, measurement, recordWatermark, syncLabel, watermark } from "./doctor.js";
+import { escape, fmt, measurement, syncLabel } from "./doctor.js";
 import { icon } from "./icons.js";
 import { channelsFor, drawEnvelopeSpectrum, drawWaveforms } from "./professional-waveform.js";
 import { loadFinal, storeFinal } from "./clinical-draft.js";
@@ -62,7 +62,7 @@ function eventRows(clips, selectedId) {
       <th scope="row"><button type="button" data-select="${clip.clip_id}" aria-pressed="${clip.clip_id === selectedId}">${escape(clip.clip_code)}</button></th>
       <td>${escape(clip.trigger_time_label)}</td><td><span class="event-grade ${activeClass(clip)}">${gradeLabel(ruleGrade(clip))}</span></td>
       <td>${peak}${Number.isFinite(metrics.emd_ms) ? ` · EMD ${fmt(metrics.emd_ms)} ms` : ""}</td>
-      <td>${escape(statusText(clip.review_status))} ${recordWatermark(clip)}</td></tr>`;
+      <td>${escape(statusText(clip.review_status))}</td></tr>`;
   }).join("");
 }
 
@@ -79,8 +79,7 @@ function waveformPanel(clip) {
   const m = clip.event_metrics ?? {};
   const hfr = Number.isFinite(m.wet_voice_hfr) ? Math.min(1, Math.max(0, m.wet_voice_hfr)) : null;
   return `<header class="pro-section-head"><div><h2 class="icon-heading">${icon("heart-pulse")}四通道同步示波</h2>
-    <p class="subtle">${escape(clip.clip_code)} · 5.0 s 窗 · 青底为事件前后各 2 s 的可见区间</p></div>
-    ${recordWatermark(clip)}</header>
+    <p class="subtle">${escape(clip.clip_code)} · 5.0 s 窗 · 青底为事件前后各 2 s 的可见区间</p></div></header>
     <div class="scope-layout"><div class="scope-labels">${channelsFor(clip).map(([, label, unit]) => `<div><strong>${label}</strong><small>${unit}</small></div>`).join("")}</div>
     <div class="scope-plot" data-plot>
       <canvas data-scope aria-label="四个同步通道的五秒波形预览"></canvas>
@@ -156,7 +155,6 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
           <div class="table-scroll" tabindex="0" role="region" aria-label="复核审计历史"><table><thead><tr><th>复核人／时间</th><th>切片</th><th>原状态 → 新状态</th><th>校准 PTT／备注</th></tr></thead><tbody data-audit></tbody></table></div></section>
         <details class="pro-block pro-quiet" data-profile><summary>${icon("user-round", "icon-sm")}患者全景档案</summary><div data-profile-content></div></details>
         <section class="pro-block pro-quiet"><h2 class="icon-heading">${icon("cloud")}科研脱敏导出</h2><p class="subtle">结构化科研数据，0 明文 PII。</p>
-          <label class="inline-check"><input data-filter-demo type="checkbox" checked> 过滤模拟数据</label>
           <div class="pro-final-actions"><button type="button" data-export="json">${icon("file-text", "icon-sm")}下载 JSON</button><button type="button" data-export="csv">${icon("file-text", "icon-sm")}下载 CSV</button></div></section>
       </section>
     </div></section>`;
@@ -208,7 +206,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       const resolution = session.resolutions.get(clip.clip_id);
       return `<li data-rule-id="${clip.clip_id}">
         <div><button type="button" class="text-button" data-select="${clip.clip_id}">${escape(clip.clip_code)}</button>
-        <strong>${gradeLabel(ruleGrade(clip))}</strong> ${recordWatermark(clip)}
+        <strong>${gradeLabel(ruleGrade(clip))}</strong>
         <p class="subtle">${ruleGrade(clip) === "artifact" ? "伪影规则命中，核对信号是否可用。" : "已上传事件触发关注规则，建议结合 VFSS/FEES 复核。"}</p></div>
         ${resolution ? `<span class="resolution">${icon(resolution === "accept" ? "clipboard-check" : "flag", "icon-sm")}${resolution === "accept" ? "已接受" : "已拒绝"}${session.final ? "" : ' <button type="button" class="text-button" data-rule-undo>撤销</button>'}</span>`
         : `<div class="rule-buttons"><button type="button" data-rule="accept">${icon("clipboard-check", "icon-sm")}接受</button><button type="button" data-rule="reject">${icon("flag", "icon-sm")}拒绝</button></div>`}</li>`;
@@ -350,20 +348,19 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       session = { patient, assessment: a, waveforms, audit: auditResult.rows ?? [], auditReady: Boolean(auditResult.rows), clipId: null,
         calibrations: new Map(), resolutions: new Map(final?.resolutions ?? []), final };
       remember({ sessionId: a.session_id });
-      const demo = isDemo(a) || isDemo(waveforms) || waveforms.clips.some(isDemo);
-      showStatus(demo || patients.some(p => isDemo(latestProvenance(p))), `上位机至云端：${syncLabel(a)}`);
+      showStatus(`上位机至云端：${syncLabel(a)}`);
       get("session").textContent = `${a.masked_name} ／ ${a.patient_code} · ${a.session_code}`;
       const quality = qualityLine(a);
       get("quality").hidden = false;
       get("quality").classList.toggle("quality-warning", Boolean(quality));
-      get("quality").innerHTML = `<strong>${icon(quality ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong> ${quality || "未触发已记录的质量门控提示"} ${recordWatermark(a)}`;
+      get("quality").innerHTML = `<strong>${icon(quality ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong> ${quality || "未触发已记录的质量门控提示"}`;
       get("draft").value = final?.opinion ?? "";
       get("profile").open = false;
       get("profile-content").replaceChildren();
-      get("snippets").hidden = true; get("filter-demo").checked = true;
+      get("snippets").hidden = true;
       get("final").hidden = true;
       get("workspace").hidden = false;
-      get("locked").innerHTML = `${recordWatermark(a)}<dl class="locked-metrics">${a.biomarkers.map(metric =>
+      get("locked").innerHTML = `<dl class="locked-metrics">${a.biomarkers.map(metric =>
         `<div><dt>${escape(metric.label)}</dt><dd>${measurement(metric.value, metric.unit === "ms" ? 0 : 2, " " + escape(metric.unit))}</dd><small>${escape(metric.normal_rule)}</small></div>`).join("")}
         <div><dt>有效／疑似次数</dt><dd>${fmt(a.valid_count)} ／ ${fmt(a.suspected_count)}</dd></div>
         <div><dt>算法与来源</dt><dd>${escape(waveforms.workstation_algo_version || a.algorithm_plugin)} · ${escape(waveforms.upload_source)} · ${escape(a.data_origin)}</dd></div></dl>`;
@@ -421,7 +418,6 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     if (get("sign").disabled) return;
     const a = session.assessment;
     const final = { signedAt: new Date().toISOString(), signedBy: user.display_name, opinion: get("draft").value.trim(),
-      simulated: isDemo(a) || isDemo(session.waveforms) || clips().some(isDemo),
       archiveStatus: a.pdf_archive.status, filename: a.pdf_archive.filename, resolutions: [...session.resolutions] };
     try {
       storeFinal(user, a, final);
@@ -447,14 +443,14 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
   }
 
   async function download(button) {
-    const format = button.dataset.export, filtered = get("filter-demo").checked;
+    const format = button.dataset.export;
     button.disabled = true;
     try {
-      const payload = await api(`hospital/research/export?professional=true&fmt=${format}&exclude_simulated=${filtered}`, { asText:format === "csv" });
+      const payload = await api(`hospital/research/export?professional=true&fmt=${format}&exclude_simulated=true`, { asText:format === "csv" });
       if (!active()) return;
       const blob = new Blob([format === "csv" ? payload : JSON.stringify(payload, null, 2)], { type:format === "csv" ? "text/csv;charset=utf-8" : "application/json" });
       const url = URL.createObjectURL(blob), link = document.createElement("a");
-      link.href = url; link.download = `swallowcare-research${filtered ? "-filtered" : ""}.${format}`;
+      link.href = url; link.download = `swallowcare-research.${format}`;
       link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
       message(`已发起 ${format.toUpperCase()} 脱敏导出。`);
     } catch (error) {
@@ -471,7 +467,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       const profile = await api(`hospital/patients/${f.patient.patient_id}/profile`);
       if (!active() || session !== f) return;
       f.profile = profile;
-      target.innerHTML = watermark(isDemo(f.assessment) || isDemo(f.waveforms) || clips().some(isDemo)) + profileHTML(profile);
+      target.innerHTML = profileHTML(profile);
     } catch (error) {
       if (active() && session === f) target.innerHTML = errorHTML(error.message);
     } finally { f.profileLoading = false; }
@@ -536,7 +532,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
   api("hospital/triage").then(data => {
     if (!active()) return;
     patients = data.patients;
-    get("patients").innerHTML = patients.map(p => `<option value="${p.patient_id}">${escape(p.masked_name)} ／ ${escape(p.patient_code)}${isDemo(latestProvenance(p)) ? " · 演示" : ""}</option>`).join("");
+    get("patients").innerHTML = patients.map(p => `<option value="${p.patient_id}">${escape(p.masked_name)} ／ ${escape(p.patient_code)}</option>`).join("");
     const patient = patients.find(p => p.patient_id === context.patientId) ?? patients[0];
     if (!patient) { get("session").textContent = "暂无可供复核的患者。"; return; }
     const same = patient.patient_id === context.patientId;
