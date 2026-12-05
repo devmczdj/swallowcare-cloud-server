@@ -1869,6 +1869,33 @@ textarea:focus-visible {
     max-width: 100%;
   }
 
+  .split-detail-col:not([hidden]) {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 80;
+    width: 100%;
+    max-width: 100%;
+    max-height: min(80vh, 720px);
+    overflow-y: auto;
+    border-top: 1px solid #E2DDD3;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -16px 48px rgba(28, 27, 24, 0.18);
+    animation: detail-sheet-in 0.2s ease-out;
+  }
+
+  @keyframes detail-sheet-in {
+    from {
+      opacity: 0;
+      transform: translateY(18px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
   .arch-step-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
