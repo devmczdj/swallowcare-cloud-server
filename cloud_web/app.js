@@ -409,6 +409,10 @@
       .replace(/\bartifact_dismissed\b/g, "判为伪影")
       .replace(/\bartifact\b/g, "伪影")
       .replace(/\bpending\b/g, "待复核")
+      .replace(/\bdelay\b/g, "疑似延迟")
+      .replace(/\bwet_voice\b/g, "疑似湿音")
+      .replace(/\bwet_cough\b/g, "疑似湿音")
+      .replace(/\bresolved\b/g, "已解决")
       .replace(/\bnormal\b/g, "正常")
       .replace(/\bsynced\b/g, "已同步");
   }
@@ -1977,9 +1981,14 @@
     var form = el.querySelector("form");
     if (form) form.setAttribute("data-dirty", "false");
     var target = el.querySelector("[data-autofocus]") ||
-      el.querySelector(".modal-body input:not([disabled]), .modal-body select:not([disabled]), .modal-body textarea:not([disabled])") ||
-      focusableIn(el).filter(function (n) { return !n.classList.contains("modal-close"); })[0];
+      el.querySelector(".modal-body input:not([disabled]), .modal-body select:not([disabled]), .modal-body textarea:not([disabled])");
+    var dialog = el.querySelector(".modal-dialog");
     if (target) target.focus();
+    else if (dialog) {
+      if (!dialog.hasAttribute("tabindex")) dialog.setAttribute("tabindex", "-1");
+      dialog.focus();
+    }
+    if (dialog) dialog.scrollTop = 0;
   }
 
   function closeModal(modalId) {
