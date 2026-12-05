@@ -68,11 +68,11 @@ function reportHTML({ assessment: a, patient, report, trends, user, unavailable 
       <div><dt>疑似次数</dt><dd>${fmt(a.suspected_count)}</dd></div>
       <div><dt>总吞咽次数</dt><dd>${fmt(a.total_swallows)}</dd></div></dl>
     </section>
-    <section class="quality ${warnings.length ? "quality-warning" : ""}">
-      <strong>${icon(warnings.length ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong>
-      <span>${warnings.length ? warnings.join(" · ") : "未触发已记录的质量门控提示"}</span>
-      ${warnings.length ? "<small>解释结论前请核对数据完整性。</small>" : ""}
-    </section>
+    ${warnings.length ? `<section class="quality quality-warning">
+      <strong>${icon("flag", "icon-sm")}数据质量门控</strong>
+      <span>${warnings.join(" · ")}</span>
+      <small>解释结论前请核对数据完整性。</small>
+    </section>` : `<p class="quality quality-ok"><span class="risk normal">${icon("clipboard-check", "icon-sm")}质量正常</span></p>`}
     <div class="interpretation">
       <section><h2 class="icon-heading">${icon("gauge")}探索性评分 · 未验证</h2><p class="score">${Number.isFinite(a.safety_score) ? `${fmt(a.safety_score)} <small>/ 100</small>` : "未测"}</p>
       <p class="subtle">建议权重 ${escape(meta.suggested_weights.join("/"))}，分段 ${escape(meta.suggested_cutoffs.join("/"))}，待临床确认。</p></section>

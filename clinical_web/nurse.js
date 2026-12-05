@@ -30,7 +30,7 @@ function ticketCategory(t) {
 }
 
 function dailySummary(patient) {
-  if (!patient.daily_training?.length) return "<p class='subtle'>今日暂无已登记训练。</p>";
+  if (!patient.daily_training?.length) return '<span class="subtle">—</span>';
   return patient.daily_training.map(d => `<div class="daily-values">
     <span>吞咽 <strong>${fmt(d.total_swallows)} 次</strong></span>
     <span>顺畅率 <strong>${measurement(d.smooth_rate_pct, 1, "%")}</strong></span>
@@ -48,7 +48,7 @@ function patientRow(p) {
   };
   return `<article class="nurse-patient">
     <div><h3>${patientTitle(p)}</h3><span class="risk ${level}">${icon(level === "normal" ? "clipboard-check" : "flag")}${escape(p.current_grade)} 级 · ${riskLabels[level]}</span></div>
-    <div>${dailySummary(p)}</div>
+    <div class="nurse-daily">${dailySummary(p)}</div>
     <div><div class="patient-sync">${p.latest_session_id ? syncBadge(latest) : `<span class="sync-chip">${icon("cloud-off", "icon-sm")}暂无同步会话</span>`}
       ${p.pending_sync_count ? `<span class="sync-chip attention">${icon("cloud-upload", "icon-sm")}设备待同步 ${fmt(p.pending_sync_count)} 项</span>` : ""}</div>
       <p class="${p.electrode_detached ? "attention-text" : "subtle"}">${icon(p.electrode_detached ? "power-off" : "heart-pulse", "icon-sm")}五点最大阻抗 ${impedance(p)}</p>
@@ -203,8 +203,11 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
       `<div><span class="kpi-label">${icon(iconName, "icon-sm")}${label}</span><strong class="${color}">${value}</strong></div>`).join("");
     get("filters").innerHTML = Object.entries(filters).map(([key, [label, predicate, iconName]]) =>
       `<button data-action="filter" data-key="${key}" aria-pressed="${key === filter}" type="button">${icon(iconName, "icon-sm")}${label}
-        <span class="count">${patients.filter(predicate).length}</span></button>`).join("");
-    get("patients").innerHTML = patients.filter(filters[filter][1]).map(patientRow).join("") || "<p class='subtle'>暂无符合筛选条件的患者。</p>";
+        <span class="count">${patients.filter(predicate).length}</span></button>`).join("")
+      + '<span class="help-dot" role="img" tabindex="0" title="告警为暂定复核标记，单次疑似仅黄标" aria-label="告警为暂定复核标记，单次疑似仅黄标">?</span>';
+    const shown = patients.filter(filters[filter][1]);
+    get("patients").classList.toggle("no-daily", !shown.some(p => p.daily_training?.length));
+    get("patients").innerHTML = shown.map(patientRow).join("") || "<p class='subtle'>暂无符合筛选条件的患者。</p>";
   }
 
   function drawTickets() {
@@ -247,7 +250,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
       tickets = queue.tickets;
       pendingHighRisk = queue.pending_high_risk;
       pendingTotal = queue.pending_total;
-      get("day").textContent = `${triage.monitoring_date} ／ 北京时间 · 告警为暂定复核标记，单次疑似仅黄标`;
+      get("day").textContent = `${triage.monitoring_date} ／ 北京时间`;
       drawMonitoring(); drawTickets(); updateStatus();
     } catch (error) {
       if (active() && request === refreshId) talk(error.message);

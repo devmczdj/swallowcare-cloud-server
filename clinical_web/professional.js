@@ -120,7 +120,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     <div class="pro-split" data-workspace hidden>
       <section class="pro-lane signal-lane" aria-label="波形与事件导航">
         <section class="pro-workflow">
-          <header class="pro-workflow-head"><span class="step-badge">1</span><div><strong>定位与信号审阅</strong><small>时间轨、事件与五秒切片联动</small></div></header>
+          <header class="pro-workflow-head"><span class="step-badge">1</span><div><strong>定位与信号审阅</strong></div></header>
           <section class="pro-block"><header class="pro-section-head"><h2 class="icon-heading">${icon("audio-waveform")}Swallowgram 会话导航</h2>
             <button type="button" data-action="next" data-next>${icon("flag", "icon-sm")}下一异常 <kbd>N</kbd></button></header>
             <div data-timeline></div><p class="subtle gram-legend"><span class="normal">正常</span><span class="delay">延迟</span><span class="wet_voice">湿音</span><span class="artifact">伪影</span><span>${icon("clipboard-check", "icon-xs")}已复核</span></p></section>
@@ -130,16 +130,16 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       </section>
       <section class="pro-lane review-lane" aria-label="复核与报告">
         <section class="pro-workflow">
-          <header class="pro-workflow-head"><span class="step-badge">2</span><div><strong>事件定级与规则核验</strong><small>键盘定级、待办清零与审计留痕</small></div></header>
+          <header class="pro-workflow-head"><span class="step-badge">2</span><div><strong>事件定级与规则核验</strong></div></header>
           <section class="pro-block"><header class="pro-section-head"><h2 class="icon-heading">${icon("clipboard-check")}事件定级</h2><span class="subtle" data-current></span></header>
             <div class="grade-buttons">${grades.map(([code,label],i)=>`<button type="button" data-grade="${code}" aria-pressed="false"><kbd>${i+1}</kbd>${icon(gradeIcons[code], "icon-sm")}${label}</button>`).join("")}</div>
             <label>本次复核备注<textarea data-note rows="2" maxlength="500"></textarea></label>
             <button type="button" class="primary" data-action="review" data-review disabled>${icon("clipboard-check", "icon-sm")}确认定级 <kbd>Enter</kbd></button></section>
           <section class="pro-block"><header class="pro-section-head"><h2 class="icon-heading">${icon("flag")}规则建议待办</h2><strong data-rule-count></strong></header>
-            <p class="subtle">核对规则命中依据。逐条点击接受或拒绝；签发定稿前都可以撤销。</p><ul class="rule-list" data-rules></ul></section>
+            <p class="subtle">规则命中建议结合 VFSS/FEES 复核；逐条接受或拒绝，签发前可撤销。</p><ul class="rule-list" data-rules></ul></section>
         </section>
         <section class="pro-workflow">
-          <header class="pro-workflow-head"><span class="step-badge">3</span><div><strong>报告签发</strong><small>锁定客观参数，补齐意见后定稿</small></div></header>
+          <header class="pro-workflow-head"><span class="step-badge">3</span><div><strong>报告签发</strong></div></header>
           <section class="pro-block"><h2 class="icon-heading">${icon("file-text")}复核报告草稿</h2><p class="subtle locked-note">${icon("lock", "icon-sm")}上位机客观参数只读</p>
             <div data-locked></div><p data-review-count class="subtle"></p>
             <label>复核意见（输入 / 插入合规片段）<textarea data-draft rows="4" maxlength="3000" aria-controls="clinical-snippets"></textarea></label>
@@ -206,7 +206,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       return `<li data-rule-id="${clip.clip_id}">
         <div><button type="button" class="text-button" data-select="${clip.clip_id}">${escape(clip.clip_code)}</button>
         <strong>${gradeLabel(ruleGrade(clip))}</strong>
-        <p class="subtle">${ruleGrade(clip) === "artifact" ? "伪影规则命中，核对信号是否可用。" : "已上传事件触发关注规则，建议结合 VFSS/FEES 复核。"}</p></div>
+        ${ruleGrade(clip) === "artifact" ? '<p class="subtle">伪影命中，核对信号可用性。</p>' : ""}</div>
         ${resolution ? `<span class="resolution">${icon(resolution === "accept" ? "clipboard-check" : "flag", "icon-sm")}${resolution === "accept" ? "已接受" : "已拒绝"}${session.final ? "" : ' <button type="button" class="text-button" data-rule-undo>撤销</button>'}</span>`
         : `<div class="rule-buttons"><button type="button" data-rule="accept">${icon("clipboard-check", "icon-sm")}接受</button><button type="button" data-rule="reject">${icon("flag", "icon-sm")}拒绝</button></div>`}</li>`;
     }).join("") || "<li>当前会话无待确认的规则命中项。</li>";
@@ -384,7 +384,10 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       const quality = qualityLine(a);
       get("quality").hidden = false;
       get("quality").classList.toggle("quality-warning", Boolean(quality));
-      get("quality").innerHTML = `<strong>${icon(quality ? "flag" : "clipboard-check", "icon-sm")}数据质量门控</strong> ${quality || "未触发已记录的质量门控提示"}`;
+      get("quality").classList.toggle("quality-ok", !quality);
+      get("quality").innerHTML = quality
+        ? `<strong>${icon("flag", "icon-sm")}数据质量门控</strong> <span>${escape(quality)}</span>`
+        : `<span class="risk normal">${icon("clipboard-check", "icon-sm")}质量正常</span>`;
       get("draft").value = final?.opinion ?? draft?.opinion ?? "";
       get("profile").open = false;
       get("profile-content").replaceChildren();
