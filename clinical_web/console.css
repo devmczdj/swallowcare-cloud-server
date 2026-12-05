@@ -440,7 +440,7 @@ table small { display: block; color: var(--muted); }
 .nurse-filters .count { opacity: .7; font-variant-numeric: tabular-nums; }
 .nurse-panel, .nurse-flow { background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 16px; min-width: 0; scroll-margin-top: 200px; }
 .nurse-patient { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1fr) max-content; align-items: start; gap: 14px; border-top: 1px solid var(--rule); padding: 11px 0; }
-[data-patients].no-daily .nurse-patient { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content; }
+[data-patients].no-daily .nurse-patient { grid-template-columns: minmax(200px, max-content) minmax(0, 1fr) max-content; }
 [data-patients].no-daily .nurse-daily { display: none; }
 .help-dot { display: inline-grid; place-items: center; inline-size: 17px; block-size: 17px; border: 1px solid var(--rule); border-radius: 50%; color: var(--muted); font-size: 11px; line-height: 1; cursor: help; }
 .help-dot:is(:hover, :focus-visible) { color: var(--ink); border-color: var(--muted); }
