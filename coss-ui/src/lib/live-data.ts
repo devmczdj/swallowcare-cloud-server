@@ -1,5 +1,5 @@
 import {
-  SAMPLE_DASHBOARD,
+  DEFAULT_ROLE_BOUNDARIES,
   type DashboardData,
   type Department,
   type Device,
@@ -81,7 +81,7 @@ function normalizeReport(item: UnknownRecord): Report | null {
   const status: ReportStatus =
     boolean(item.hasPowerCutMark ?? item.has_power_cut_mark) ||
     ["attention", "follow_up", "review", "pending", "warning"].includes(
-      rawStatus,
+      rawStatus
     )
       ? "attention"
       : rawStatus === "normal"
@@ -91,30 +91,21 @@ function normalizeReport(item: UnknownRecord): Report | null {
     id,
     subjectName: text(item.subjectName ?? item.subject_name, "未登记"),
     gender: text(item.gender, "—"),
-    age:
-      numberOrNull(item.age) === null
-        ? null
-        : Math.round(number(item.age)),
+    age: numberOrNull(item.age) === null ? null : Math.round(number(item.age)),
     collectedAt: text(item.collectedAt ?? item.collected_at, "—"),
     deptId: text(item.deptId ?? item.dept_id),
     deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
     deviceId: text(item.deviceId ?? item.device_id, "—"),
     rawFileId: text(item.rawId ?? item.raw_file_id) || undefined,
     swallowCount: Math.round(
-      number(item.swallowCount ?? item.swallow_count, 0),
+      number(item.swallowCount ?? item.swallow_count, 0)
     ),
-    avgDurationSec: numberOrNull(
-      item.avgDurationSec ?? item.avg_duration_s,
-    ),
-    maxDurationSec: numberOrNull(
-      item.maxDurationSec ?? item.max_duration_s,
-    ),
+    avgDurationSec: numberOrNull(item.avgDurationSec ?? item.avg_duration_s),
+    maxDurationSec: numberOrNull(item.maxDurationSec ?? item.max_duration_s),
     muscleResponseSec: numberOrNull(
-      item.muscleResponseSec ?? item.muscle_response_s,
+      item.muscleResponseSec ?? item.muscle_response_s
     ),
-    residueSound: numberOrNull(
-      item.residueSound ?? item.residue_sound,
-    ),
+    residueSound: numberOrNull(item.residueSound ?? item.residue_sound),
     status,
     rawSizeMB: numberOrNull(item.rawSizeMB ?? item.raw_size_mb),
     checksumTail: text(item.checksumTail)
@@ -137,29 +128,24 @@ function normalizeDevice(item: UnknownRecord): Device | null {
   return {
     id,
     deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
-    station: text(
-      item.station ?? item.lastWorkstationId,
-      "未登记工位",
-    ),
+    station: text(item.station ?? item.lastWorkstationId, "未登记工位"),
     status,
     uploadCount: Math.round(
-      number(item.uploadCount ?? item.upload_count ?? item.pendingSyncCount),
+      number(item.uploadCount ?? item.upload_count ?? item.pendingSyncCount)
     ),
     lastSyncAt: text(
       item.lastSyncAt ??
         item.last_sync_at ??
         item.lastSyncTime ??
         item.lastHeartbeatAt,
-      "—",
+      "—"
     ),
     firmware: text(item.firmware ?? item.firmwareVersion, "—"),
   }
 }
 
 function normalizeRawFile(item: UnknownRecord): RawFile | null {
-  const id = text(
-    item.fileCode ?? item.rawId ?? item.fileId ?? item.id,
-  )
+  const id = text(item.fileCode ?? item.rawId ?? item.fileId ?? item.id)
   if (!id) return null
   const rawStatus = text(item.status ?? item.syncStatus).toLowerCase()
   return {
@@ -241,6 +227,19 @@ function normalizeMember(item: UnknownRecord): Member | null {
 
 export function normalizeLiveDashboard(payload: unknown): DashboardData | null {
   const root = nestedRoot(payload)
+  const hasDashboardShape = [
+    "departments",
+    "reports",
+    "recent_reports",
+    "devices",
+    "raw_files",
+    "members",
+    "operationLogs",
+    "operation_logs",
+    "uploadTrend14d",
+  ].some((key) => Array.isArray(root[key]))
+  if (!hasDashboardShape) return null
+
   const departments = Array.isArray(root.departments)
     ? root.departments
         .filter(isRecord)
@@ -285,21 +284,17 @@ export function normalizeLiveDashboard(payload: unknown): DashboardData | null {
     : Array.isArray(root.operation_logs)
       ? root.operation_logs
       : []
-  const auditEntries = rawAudit
-    .filter(isRecord)
-    .map((entry, index) => {
-      const id = text(entry.id ?? entry.logId, `live-audit-${index}`)
-      return {
-        id,
-        time: text(entry.time ?? entry.createdAt, "—"),
-        actor: text(entry.actor ?? entry.operator, "系统"),
-        role: text(entry.role, "云端记录"),
-        action: text(entry.action, "操作记录"),
-        detail: text(entry.detail ?? entry.note, "—"),
-      }
-    })
-
-  if (!departments.length) return null
+  const auditEntries = rawAudit.filter(isRecord).map((entry, index) => {
+    const id = text(entry.id ?? entry.logId, `live-audit-${index}`)
+    return {
+      id,
+      time: text(entry.time ?? entry.createdAt, "—"),
+      actor: text(entry.actor ?? entry.operator, "系统"),
+      role: text(entry.role, "云端记录"),
+      action: text(entry.action, "操作记录"),
+      detail: text(entry.detail ?? entry.note, "—"),
+    }
+  })
 
   return {
     isLive: true,
@@ -308,13 +303,17 @@ export function normalizeLiveDashboard(payload: unknown): DashboardData | null {
     devices,
     rawFiles,
     auditEntries,
-    roles: roles.length ? roles : SAMPLE_DASHBOARD.roles,
+    roles: roles.length ? roles : DEFAULT_ROLE_BOUNDARIES,
     members,
     trend: normalizeTrend(root.uploadTrend14d, reports),
   }
 }
 
-function apiErrorMessage(status: number, body: unknown, rawText: string): string {
+function apiErrorMessage(
+  status: number,
+  body: unknown,
+  rawText: string
+): string {
   if (isRecord(body)) {
     const detail = body.detail
     if (typeof detail === "string" && detail.trim()) return detail
@@ -334,7 +333,7 @@ function apiErrorMessage(status: number, body: unknown, rawText: string): string
 
 export async function loginAdmin(
   username: string,
-  password: string,
+  password: string
 ): Promise<AuthSession> {
   const response = await fetch("/api/v1/auth/login", {
     method: "POST",
@@ -376,24 +375,15 @@ export async function loginAdmin(
 }
 
 export async function fetchLiveDashboard(
-  token: string,
+  token: string
 ): Promise<DashboardData> {
-  let response = await fetch("/api/v1/cloud-hub/live", {
+  const response = await fetch("/api/v1/cloud-hub/live", {
     headers: {
       Accept: "application/json",
       Authorization: `Bearer ${token}`,
     },
     cache: "no-store",
   })
-  if (response.status === 404) {
-    response = await fetch("/api/v1/cloud-hub/summary", {
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      cache: "no-store",
-    })
-  }
   if (response.status === 401) {
     throw new Error("登录已失效，请重新登录。")
   }
