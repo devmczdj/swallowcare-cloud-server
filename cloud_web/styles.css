@@ -110,6 +110,17 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
+.pending-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
 /* 整体目录账本骨架 */
 .app-shell {
   display: flex;
@@ -217,7 +228,6 @@ textarea:focus-visible {
 }
 
 .sidebar.is-collapsed .brand-text,
-.sidebar.is-collapsed .sidebar-section-dept,
 .sidebar.is-collapsed .sidebar-heading {
   display: none;
 }
@@ -296,8 +306,7 @@ textarea:focus-visible {
   color: var(--text-secondary);
 }
 
-.nav-list,
-.dept-filter-list {
+.nav-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -306,8 +315,7 @@ textarea:focus-visible {
   gap: 2px;
 }
 
-.nav-btn,
-.dept-btn {
+.nav-btn {
   width: 100%;
   border: 1px solid transparent;
   background: transparent;
@@ -324,27 +332,19 @@ textarea:focus-visible {
   position: relative;
 }
 
-.dept-btn {
-  font-size: 12px;
-  padding: 7px 10px;
-}
-
-.nav-btn:hover,
-.dept-btn:hover {
+.nav-btn:hover {
   background: #EBE7DF;
   color: #1C1B18;
 }
 
-.nav-btn.is-active,
-.dept-btn.is-active {
+.nav-btn.is-active {
   background: #EAF0F1;
   color: #2E535E;
   font-weight: 600;
   border-color: #92AAB2;
 }
 
-.nav-btn-label,
-.dept-btn-label {
+.nav-btn-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -374,8 +374,7 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
-.nav-btn.is-active .nav-count,
-.dept-btn.is-active .nav-count {
+.nav-btn.is-active .nav-count {
   color: #2E535E;
 }
 
@@ -697,6 +696,32 @@ textarea:focus-visible {
   display: flex;
 }
 
+/* 数据总览当前统计范围 */
+.overview-scope-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 24px;
+  border-bottom: 1px solid #E2DDD3;
+  background: #FFFFFF;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.overview-scope-label {
+  color: var(--text-muted);
+}
+
+.overview-scope-value {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.overview-scope-hint {
+  color: var(--text-muted);
+}
+
 /* 数据总览顶部指标带（平铺分割线切分，无嵌套卡片） */
 .kpi-strip {
   display: grid;
@@ -781,6 +806,53 @@ textarea:focus-visible {
   color: var(--text-primary);
 }
 
+.pane-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: min(320px, 100%);
+  padding: 2px 4px 2px 8px;
+  border: 1px solid #92AAB2;
+  border-radius: 999px;
+  background: #EAF0F1;
+  color: #2E535E;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.scope-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scope-chip-clear {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #2E535E;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.scope-chip-clear:hover {
+  background: #DCE8EA;
+}
+
 .pane-meta {
   font-size: 12px;
   color: var(--text-muted);
@@ -802,11 +874,7 @@ textarea:focus-visible {
   padding: 6px 8px;
   margin: 0 -8px;
   border-radius: 6px;
-  cursor: pointer;
-}
-
-.dept-share-item:hover {
-  background: #F9F7F2;
+  cursor: default;
 }
 
 .dept-share-item.is-selected {
@@ -818,6 +886,7 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
   margin-bottom: 5px;
   font-size: 13px;
 }
@@ -828,6 +897,13 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dept-share-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .dept-share-stats {
@@ -1937,7 +2013,6 @@ textarea:focus-visible {
   }
 
   .sidebar.is-collapsed .brand-mark,
-  .sidebar.is-collapsed .sidebar-section-dept,
   .sidebar-toggle {
     display: none;
   }
@@ -1972,7 +2047,8 @@ textarea:focus-visible {
   }
 
   .top-bar,
-  .toolbar-bar {
+  .toolbar-bar,
+  .overview-scope-note {
     padding: 12px 16px;
   }
 

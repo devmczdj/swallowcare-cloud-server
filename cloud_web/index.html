@@ -9,7 +9,7 @@
 <body>
   <div class="app-shell">
     <!-- 左侧暖石书签目录（可收起为 56px 图标栏） -->
-    <aside class="sidebar" id="app-sidebar" aria-label="主导航与协作科室筛选">
+    <aside class="sidebar" id="app-sidebar" aria-label="主导航">
       <div class="brand-box">
         <span class="brand-mark" aria-hidden="true">咽</span>
         <div class="brand-text">
@@ -49,7 +49,8 @@
               <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20" focusable="false"><path d="M2.5 10h3l1.5-4 3 8 2-6 1.5 2h4"/></svg></span>
               <span class="nav-btn-label">
                 <span class="nav-label-text">原始文件</span>
-                <span class="dot-cinnabar" id="nav-dot-raw" title="存在待重传波形"></span>
+                <span class="dot-cinnabar" id="nav-dot-raw" title="存在待重传波形" aria-hidden="true"></span>
+                <span class="visually-hidden" id="nav-raw-pending-label"></span>
               </span>
               <span class="nav-count mono" id="nav-count-raw">0</span>
             </button>
@@ -62,11 +63,6 @@
             </button>
           </li>
         </ul>
-      </div>
-
-      <div class="sidebar-section sidebar-section-dept">
-        <p class="sidebar-heading">按协作科室筛选</p>
-        <ul class="dept-filter-list" id="dept-filter-list"></ul>
       </div>
     </aside>
 
@@ -118,12 +114,20 @@
 
       <!-- 栏目 1：数据总览 -->
       <section class="view-section" id="view-overview" aria-labelledby="page-title">
+        <div class="overview-scope-note" id="overview-scope-note">
+          <span class="overview-scope-label">当前统计范围</span>
+          <strong class="overview-scope-value" id="overview-scope-value">全部协作科室</strong>
+          <span class="overview-scope-hint">KPI、14 天趋势与登记簿同步联动</span>
+        </div>
         <div class="kpi-strip" id="overview-kpi-strip"></div>
 
         <div class="overview-upper-grid">
           <div class="ledger-pane ledger-pane-left">
             <div class="pane-head">
-              <h3 class="pane-title">各协作科室存档占比</h3>
+              <div class="pane-title-row">
+                <h3 class="pane-title">各协作科室存档占比</h3>
+                <span class="scope-chip" id="overview-share-scope-chip" hidden></span>
+              </div>
               <span class="pane-meta" id="overview-share-meta"></span>
             </div>
             <div class="dept-share-list" id="overview-dept-shares"></div>
@@ -145,6 +149,7 @@
           <div>
             <h3 class="section-bar-title">最近上传登记簿</h3>
           </div>
+          <span class="section-bar-sub" id="overview-recent-scope"></span>
         </div>
 
         <div class="table-scroll">

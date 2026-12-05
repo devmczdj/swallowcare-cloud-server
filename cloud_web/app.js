@@ -182,7 +182,7 @@
     var label = btn.getAttribute("data-label") || btn.textContent.trim();
     var countEl = btn.querySelector(".nav-count");
     var countText = countEl ? countEl.textContent.trim() : "";
-    tip.textContent = countText && countText !== "0" ? label + " · " + countText : label;
+    tip.textContent = btn.getAttribute("title") || (countText && countText !== "0" ? label + " · " + countText : label);
     tip.hidden = false;
     var rect = btn.getBoundingClientRect();
     tip.style.left = Math.round(rect.right + 10) + "px";
@@ -274,7 +274,10 @@
       var label = btn.getAttribute("data-label") || "";
       var countEl = btn.querySelector(".nav-count");
       var countText = countEl ? countEl.textContent.trim() : "";
-      btn.setAttribute("title", countText && countText !== "0" ? label + " · " + countText : label);
+      var pendingEl = btn.querySelector(".dot-cinnabar");
+      var pendingText = pendingEl && pendingEl.style.display !== "none" ? pendingEl.title : "";
+      var titleParts = [label, pendingText, countText && countText !== "0" ? countText : ""].filter(Boolean);
+      btn.setAttribute("title", titleParts.join(" · "));
     });
   }
 
@@ -284,16 +287,23 @@
     if (!authed) {
       select.innerHTML = '<option value="all">请先以管理员身份登录</option>';
       select.disabled = true;
+      select.title = "";
+      select.setAttribute("aria-label", "协作科室范围");
       select.setAttribute("data-signature", "signed-out");
       return;
     }
 
-    var signature = "all|" + state.departments.map(function (dept) { return dept.id; }).join("|");
+    var signature = "all:" + state.reports.length + "|" + state.departments.map(function (dept) {
+      var reportCount = state.reports.filter(function (r) { return r.deptId === dept.id; }).length;
+      return [dept.id, dept.name, dept.shortName || "", reportCount].join(":");
+    }).join("|");
     if (select.getAttribute("data-signature") !== signature) {
-      var options = '<option value="all">全部 ' + state.departments.length + " 个协作科室</option>";
+      var options = '<option value="all" title="全部协作科室，共 ' + state.reports.length + ' 份报告">全部协作科室（' + state.reports.length + "）</option>";
       options += state.departments.map(function (dept) {
         var reportCount = state.reports.filter(function (r) { return r.deptId === dept.id; }).length;
-        return '<option value="' + escapeHtml(dept.id) + '">' + escapeHtml(dept.shortName || dept.name) + "（" + reportCount + "）</option>";
+        var shortLabel = dept.shortName || dept.name;
+        return '<option value="' + escapeHtml(dept.id) + '" title="' + escapeHtml(dept.name) + '，' + reportCount + ' 份报告">' +
+          escapeHtml(shortLabel) + "（" + reportCount + "）</option>";
       }).join("");
       select.innerHTML = options;
       select.setAttribute("data-signature", signature);
@@ -303,6 +313,9 @@
       state.selectedDeptId = "all";
     }
     select.value = state.selectedDeptId;
+    var selectedDept = state.selectedDeptId === "all" ? null : getDeptById(state.selectedDeptId);
+    select.title = selectedDept ? "当前范围：" + selectedDept.name : "当前范围：全部协作科室";
+    select.setAttribute("aria-label", "协作科室范围，当前：" + (selectedDept ? selectedDept.name : "全部协作科室"));
   }
 
   function isAuthed() {
@@ -543,6 +556,28 @@
       }
     }
     return null;
+  }
+
+  function getSelectedScopeDept() {
+    return state.selectedDeptId === "all" ? null : getDeptById(state.selectedDeptId);
+  }
+
+  function scopeDeptLabel(dept) {
+    return dept ? (dept.shortName || dept.name) : "全部协作科室";
+  }
+
+  function setDeptScope(deptId, options) {
+    if (!isAuthed()) return;
+    var nextDeptId = deptId || "all";
+    if (nextDeptId !== "all" && !getDeptById(nextDeptId)) nextDeptId = "all";
+    state.selectedDeptId = nextDeptId;
+    state.reportPage = 1;
+    state.rawPage = 1;
+    renderAll();
+    if (options && options.focusSelect) {
+      var select = byId("scope-dept-select");
+      if (select) select.focus();
+    }
   }
 
   function matchDept(itemDeptId) {
@@ -791,6 +826,7 @@
       "overview-device-brief",
       "overview-14d-bars",
       "overview-recent-tbody",
+      "overview-recent-scope",
       "device-status-segs",
       "device-tbody",
       "device-detail-pane",
@@ -811,6 +847,20 @@
       var el = byId(id);
       if (el) el.replaceChildren();
     });
+    var scopeNote = byId("overview-scope-note");
+    if (scopeNote) scopeNote.hidden = true;
+    var scopeValue = byId("overview-scope-value");
+    if (scopeValue) {
+      scopeValue.textContent = "全部协作科室";
+      scopeValue.removeAttribute("title");
+    }
+    var recentScope = byId("overview-recent-scope");
+    if (recentScope) recentScope.removeAttribute("title");
+    var shareScopeChip = byId("overview-share-scope-chip");
+    if (shareScopeChip) {
+      shareScopeChip.hidden = true;
+      shareScopeChip.replaceChildren();
+    }
     isDeviceDetailDirty = false;
     ["device", "report", "raw"].forEach(function (kind) {
       state[kind + "DetailOpen"] = false;
@@ -823,7 +873,7 @@
     });
   }
 
-  /* 渲染左侧导航、科室筛选与鉴权门控 */
+  /* 渲染左侧导航、科室范围与鉴权门控 */
   function renderSidebarAndHeader() {
     var authed = isAuthed();
     var gateEl = byId("auth-gate");
@@ -859,9 +909,12 @@
       byId("nav-count-raw").textContent = "0";
       byId("nav-count-members").textContent = "0";
       var rawDotOff = byId("nav-dot-raw");
-      if (rawDotOff) rawDotOff.style.display = "none";
-      byId("dept-filter-list").innerHTML =
-        '<li><span class="cell-muted" style="display: block; padding: 6px 10px; font-size: 12px;">登录后显示协作机构</span></li>';
+      if (rawDotOff) {
+        rawDotOff.style.display = "none";
+        rawDotOff.title = "";
+      }
+      var rawPendingLabelOff = byId("nav-raw-pending-label");
+      if (rawPendingLabelOff) rawPendingLabelOff.textContent = "";
       renderScopeSelect(false);
       updateNavTitles();
       return;
@@ -883,36 +936,13 @@
     var rawDot = byId("nav-dot-raw");
     if (rawDot) {
       rawDot.style.display = pendingRawCount > 0 ? "inline-block" : "none";
+      rawDot.title = pendingRawCount > 0 ? pendingRawCount + " 份原始波形待重传" : "";
+    }
+    var rawPendingLabel = byId("nav-raw-pending-label");
+    if (rawPendingLabel) {
+      rawPendingLabel.textContent = pendingRawCount > 0 ? "，" + pendingRawCount + " 份原始波形待重传" : "";
     }
     updateNavTitles();
-
-    var totalAllReports = state.reports.length;
-    var deptHtml =
-      '<li><button type="button" class="dept-btn ' +
-      (state.selectedDeptId === "all" ? "is-active" : "") +
-      '" data-dept-id="all" aria-pressed="' + (state.selectedDeptId === "all" ? "true" : "false") + '">' +
-      '<span class="dept-btn-label">全部协作科室</span>' +
-      '<span class="nav-count mono">' + totalAllReports + "</span>" +
-      "</button></li>";
-
-    state.departments.forEach(function (dept) {
-      var deptRepCount = state.reports.filter(function (r) { return r.deptId === dept.id; }).length;
-      var deptPending = state.rawFiles.filter(function (f) {
-        return f.deptId === dept.id && f.status === "reupload_pending";
-      }).length;
-      var dotHtml = deptPending > 0
-        ? '<span class="dot-cinnabar" title="含待重传离线波形"></span>'
-        : "";
-      var activeDeptFlag = state.selectedDeptId === dept.id;
-      deptHtml +=
-        '<li><button type="button" class="dept-btn ' +
-        (activeDeptFlag ? "is-active" : "") +
-        '" data-dept-id="' + escapeHtml(dept.id) + '" aria-pressed="' + (activeDeptFlag ? "true" : "false") + '">' +
-        '<span class="dept-btn-label"><span>' + escapeHtml(dept.shortName) + "</span>" + dotHtml + "</span>" +
-        '<span class="nav-count mono">' + deptRepCount + "</span>" +
-        "</button></li>";
-    });
-    byId("dept-filter-list").innerHTML = deptHtml;
     renderScopeSelect(true);
   }
 
@@ -923,6 +953,17 @@
     var scopedRaw = getDeptScopedRawFiles();
     var scopedMembers = getDeptScopedMembers();
     var wechatCount = getDeptScopedWechatCount();
+    var scopeDept = getSelectedScopeDept();
+    var scopeLabel = scopeDeptLabel(scopeDept);
+    var scopeFullLabel = scopeDept ? scopeDept.name : "全部协作科室";
+
+    var scopeNote = byId("overview-scope-note");
+    if (scopeNote) scopeNote.hidden = false;
+    var scopeValue = byId("overview-scope-value");
+    if (scopeValue) {
+      scopeValue.textContent = scopeLabel;
+      scopeValue.title = "当前范围：" + scopeFullLabel;
+    }
 
     var normalCount = scopedReports.filter(function (r) { return r.status === "normal"; }).length;
     var attentionCount = scopedReports.filter(function (r) { return r.status === "attention"; }).length;
@@ -937,7 +978,7 @@
     var disabledDevs = scopedDevices.filter(function (d) { return d.status === "disabled"; }).length;
 
     var pendingNoteHtml = pendingRaw.length > 0
-      ? '<span><span class="dot-cinnabar"></span> 待重传 <span class="mono">' + pendingRaw.length + "</span> 份</span>"
+      ? '<span class="pending-flag" title="' + pendingRaw.length + ' 份离线波形待上位机重传"><span class="dot-cinnabar" aria-hidden="true"></span>' + pendingRaw.length + " 份待重传</span>"
       : "<span>全部校验完整</span>";
 
     byId("overview-kpi-strip").innerHTML =
@@ -947,7 +988,7 @@
         '<div class="kpi-sub">' +
           '<span>未标记异常 <span class="mono">' + normalCount + "</span> 份</span>" +
           "<span>/</span>" +
-          '<span><span class="dot-cinnabar"></span> 需关注 <span class="mono">' + attentionCount + "</span> 份</span>" +
+          '<span><span class="dot-cinnabar" aria-hidden="true"></span> 需关注 <span class="mono">' + attentionCount + "</span> 份</span>" +
         "</div>" +
       "</div>" +
       '<div class="kpi-cell">' +
@@ -977,7 +1018,20 @@
     var allArchivedBytes = sumRawBytes(state.rawFiles.filter(function (f) { return f.status === "archived"; }));
     var allStorageText = formatBytes(allArchivedBytes).text;
     byId("overview-share-meta").innerHTML =
-      '全平台合计 <span class="mono">' + escapeHtml(allStorageText) + '</span>（<span class="mono">' + state.reports.length + "</span> 份报告，点击科室可联动筛选）";
+      '全平台合计 <span class="mono">' + escapeHtml(allStorageText) + '</span>（<span class="mono">' + state.reports.length + "</span> 份报告）· 只读统计";
+
+    var shareScopeChip = byId("overview-share-scope-chip");
+    if (shareScopeChip) {
+      if (scopeDept) {
+        shareScopeChip.hidden = false;
+        shareScopeChip.innerHTML =
+          '<span class="scope-chip-text" title="' + escapeHtml(scopeFullLabel) + '">仅看：' + escapeHtml(scopeLabel) + "</span>" +
+          '<button type="button" class="scope-chip-clear" data-clear-dept-scope aria-label="清除科室筛选，恢复全部协作科室" title="清除科室筛选">×</button>';
+      } else {
+        shareScopeChip.hidden = true;
+        shareScopeChip.replaceChildren();
+      }
+    }
 
     if (state.departments.length === 0) {
       byId("overview-dept-shares").innerHTML = '<div class="empty-state">暂无协作科室归档记录</div>';
@@ -996,13 +1050,16 @@
         var pctStr = pct.toFixed(1);
         var isSelected = state.selectedDeptId === dept.id;
         var isMuted = state.selectedDeptId !== "all" && !isSelected;
+        var pendingHtml = deptPend > 0
+          ? '<span class="pending-flag" title="该科室有 ' + deptPend + ' 份离线波形待重传"><span class="dot-cinnabar" aria-hidden="true"></span>' + deptPend + " 份待重传</span>"
+          : "";
 
         shareHtml +=
-          '<button type="button" class="dept-share-item ' + (isSelected ? "is-selected" : "") + '" data-share-dept="' + escapeHtml(dept.id) + '" aria-pressed="' + (isSelected ? "true" : "false") + '">' +
+          '<div class="dept-share-item ' + (isSelected ? "is-selected" : "") + '" title="只读统计：' + escapeHtml(dept.name) + (isSelected ? "（当前筛选范围）" : "") + '">' +
             '<div class="dept-share-top">' +
               '<span class="dept-share-name">' +
-                "<span>" + escapeHtml(dept.name) + "</span>" +
-                (deptPend > 0 ? '<span class="dot-cinnabar" title="含待重传离线波形"></span>' : "") +
+                '<span class="dept-share-label" title="' + escapeHtml(dept.name) + '">' + escapeHtml(dept.name) + "</span>" +
+                pendingHtml +
               "</span>" +
               '<span class="dept-share-stats">' +
                 '<span class="mono">' + deptReps + '</span> 份报告 / <span class="mono">' + escapeHtml(deptSizeText) + '</span>（<span class="mono">' + pctStr + "%</span>）" +
@@ -1011,7 +1068,7 @@
             '<div class="progress-slot">' +
               '<div class="progress-fill ' + (isMuted ? "is-muted" : "") + '" style="width: ' + pct.toFixed(2) + '%"></div>' +
             "</div>" +
-          "</button>";
+          "</div>";
       });
       byId("overview-dept-shares").innerHTML = shareHtml;
     }
@@ -1065,6 +1122,12 @@
         "</div>";
     });
     byId("overview-14d-bars").innerHTML = barsHtml;
+
+    var recentScope = byId("overview-recent-scope");
+    if (recentScope) {
+      recentScope.textContent = "范围：" + scopeLabel;
+      recentScope.title = "当前范围：" + scopeFullLabel;
+    }
 
     var recentRows = scopedReports.slice(0, 8);
     if (recentRows.length === 0) {
@@ -2613,34 +2676,18 @@
       }
     });
 
-    byId("dept-filter-list").addEventListener("click", function (e) {
-      if (!isAuthed()) return;
-      var btn = e.target.closest(".dept-btn");
-      if (!btn) return;
-      state.selectedDeptId = btn.getAttribute("data-dept-id") || "all";
-      state.reportPage = 1;
-      state.rawPage = 1;
-      renderAll();
-    });
-
     byId("scope-dept-select").addEventListener("change", function (e) {
-      if (!isAuthed()) return;
-      state.selectedDeptId = e.target.value || "all";
-      state.reportPage = 1;
-      state.rawPage = 1;
-      renderAll();
+      setDeptScope(e.target.value);
     });
 
-    byId("overview-dept-shares").addEventListener("click", function (e) {
-      if (!isAuthed()) return;
-      var row = e.target.closest("[data-share-dept]");
-      if (!row) return;
-      var deptId = row.getAttribute("data-share-dept");
-      state.selectedDeptId = state.selectedDeptId === deptId ? "all" : deptId;
-      state.reportPage = 1;
-      state.rawPage = 1;
-      renderAll();
-    });
+    var shareScopeChip = byId("overview-share-scope-chip");
+    if (shareScopeChip) {
+      shareScopeChip.addEventListener("click", function (e) {
+        var clearBtn = e.target.closest("[data-clear-dept-scope]");
+        if (!clearBtn) return;
+        setDeptScope("all", { focusSelect: true });
+      });
+    }
 
     byId("btn-close-toast").addEventListener("click", hideToast);
 
