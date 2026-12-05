@@ -33,3 +33,8 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# coss UI / Vite frontend
+coss-ui/node_modules/
+coss-ui/dist/
+coss-ui/.vite/

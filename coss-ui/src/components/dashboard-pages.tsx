@@ -1,0 +1,929 @@
+import { useEffect, useMemo, useState } from "react"
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  CloudUpload,
+  Database,
+  FileText,
+  HardDrive,
+  Monitor,
+  Search,
+  ShieldCheck,
+  Users,
+} from "lucide-react"
+
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardFrame,
+  CardFrameAction,
+  CardFrameDescription,
+  CardFrameHeader,
+  CardFrameTitle,
+  CardPanel,
+} from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import {
+  deviceStatusLabel,
+  latestTrendValue,
+  scopedDepartments,
+  scopedReports,
+  statusLabel,
+  totalAttention,
+  totalReports,
+  trendFromReports,
+  type DashboardData,
+  type Report,
+  type ReportStatus,
+} from "@/lib/dashboard-data"
+import { cn } from "@/lib/utils"
+import type { ViewId } from "@/components/navigation-list"
+
+type PageProps = {
+  data: DashboardData
+  scopeId: string
+  onScopeChange: (scopeId: string) => void
+  onSelectReport: (report: Report) => void
+  onNavigate: (view: ViewId) => void
+}
+
+export function OverviewPage({
+  data,
+  scopeId,
+  onScopeChange,
+  onSelectReport,
+  onNavigate,
+}: PageProps) {
+  const departments = scopedDepartments(data, scopeId)
+  const reports = scopedReports(data, scopeId)
+  const reportTotal = totalReports(departments)
+  const globalReportTotal = totalReports(data.departments)
+  const attentionTotal = totalAttention(departments)
+  const trend =
+    data.isLive && scopeId !== "all"
+      ? trendFromReports(reports)
+      : data.trend
+  const activeDevices = departments.reduce(
+    (total, department) => total + department.deviceActive,
+    0,
+  )
+  const allDevices = departments.reduce(
+    (total, department) => total + department.deviceTotal,
+    0,
+  )
+  const maxTrend = Math.max(...trend.map((point) => point.value), 1)
+
+  return (
+    <div className="space-y-6">
+      <PageIntro
+        description="各协作科室上位机单向加密上传后的只读账本，云端不重算信号。"
+      />
+
+      <section aria-label="关键指标" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <KpiCard
+          hint={`${departments.length} 个协作科室`}
+          icon={Database}
+          label="累计存档"
+          value={reportTotal}
+        />
+        <KpiCard
+          hint="仅统计已完成校验的入账记录"
+          icon={CloudUpload}
+          label="最近一日"
+          unit="份"
+          value={latestTrendValue(trend)}
+        />
+        <KpiCard
+          hint="空闲或停用设备不计入"
+          icon={Monitor}
+          label="使用中设备"
+          value={`${activeDevices} / ${allDevices}`}
+        />
+        <KpiCard
+          hint="上位机标记，待临床复核"
+          icon={AlertTriangle}
+          label="需关注"
+          tone="warning"
+          unit="份"
+          value={attentionTotal}
+        />
+      </section>
+
+      <section className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)]">
+        <Card className="min-w-0">
+          <CardPanel className="p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[15px] font-semibold">近 14 天上传量</h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  按每日成功入账的评估报告统计
+                </p>
+              </div>
+              <Badge variant="secondary">单位：份</Badge>
+            </div>
+            {trend.length ? (
+              <div
+                aria-label={`近 14 天上传量：${trend
+                  .map((point) => `${point.date} ${point.value} 份`)
+                  .join("，")}`}
+                className="mt-6 grid h-52 items-end gap-1.5 sm:gap-2"
+                role="img"
+                style={{
+                  gridTemplateColumns: `repeat(${trend.length}, minmax(0, 1fr))`,
+                }}
+              >
+                {trend.map((point, index) => {
+                  const height = Math.max(8, (point.value / maxTrend) * 100)
+                  const latest = index === trend.length - 1
+                  return (
+                    <div
+                      className="flex h-full min-w-0 flex-col items-center justify-end gap-2"
+                      key={point.date}
+                    >
+                      <div className="relative flex w-full flex-1 items-end justify-center">
+                        <div
+                          aria-hidden="true"
+                          className={cn(
+                            "w-full max-w-7 rounded-t-md bg-primary/25 transition-colors hover:bg-primary/40",
+                            latest && "bg-primary hover:bg-primary",
+                          )}
+                          style={{ height: `${height}%` }}
+                          title={`${point.date} · ${point.value} 份`}
+                        />
+                      </div>
+                      <span
+                        className={cn(
+                          "tabular-nums text-[10px] text-muted-foreground",
+                          index % 2 === 1 && "hidden sm:inline",
+                        )}
+                      >
+                        {point.date}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="mt-6 grid h-52 place-items-center rounded-lg border border-dashed text-center">
+                <div>
+                  <CloudUpload className="mx-auto size-6 text-muted-foreground/60" />
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    暂无上传记录
+                  </p>
+                </div>
+              </div>
+            )}
+            <p className="mt-4 border-t pt-3 text-xs text-muted-foreground">
+              最近一次同步：
+              <span className="ms-1 font-medium text-foreground">
+                {data.isLive ? "实时账本" : "界面样张数据"}
+              </span>
+            </p>
+          </CardPanel>
+        </Card>
+
+        <Card>
+          <CardPanel className="p-5 sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[15px] font-semibold">协作科室存档</h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  点击科室可切换全页范围
+                </p>
+              </div>
+              <Button
+                aria-label="查看全部协作科室"
+                onClick={() => onScopeChange("all")}
+                size="xs"
+                variant="ghost"
+              >
+                全部
+                <ArrowRight />
+              </Button>
+            </div>
+            <ul className="mt-4 space-y-3">
+              {data.departments.map((department) => {
+                const percent = globalReportTotal
+                  ? Math.round(
+                      (department.reportCount / globalReportTotal) * 100,
+                    )
+                  : 0
+                const active = department.id === scopeId
+                return (
+                  <li key={department.id}>
+                    <button
+                      aria-pressed={active}
+                      className={cn(
+                        "w-full rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
+                        active && "bg-accent text-accent-foreground",
+                      )}
+                      onClick={() =>
+                        onScopeChange(active ? "all" : department.id)
+                      }
+                      type="button"
+                    >
+                      <span className="flex items-center justify-between gap-3 text-[13px]">
+                        <span className="truncate font-medium">
+                          {department.shortName}
+                        </span>
+                        <span className="shrink-0 tabular-nums text-muted-foreground">
+                          {department.reportCount} 份 · {percent}%
+                        </span>
+                      </span>
+                      <span
+                        aria-label={`${department.shortName}占 ${percent}%`}
+                        aria-valuemax={100}
+                        aria-valuemin={0}
+                        aria-valuenow={percent}
+                        className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted"
+                        role="progressbar"
+                      >
+                        <span
+                          className={cn(
+                            "block h-full rounded-full bg-primary/35",
+                            active && "bg-primary",
+                          )}
+                          style={{ width: `${Math.max(percent, 2)}%` }}
+                        />
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </CardPanel>
+        </Card>
+      </section>
+
+      <CardFrame>
+        <CardFrameHeader>
+          <CardFrameTitle>最近上传登记簿</CardFrameTitle>
+          <CardFrameDescription>
+            点击受试者可查看指标、校验码与原始文件摘要
+          </CardFrameDescription>
+          <CardFrameAction>
+            <Button onClick={() => onNavigate("reports")} size="sm" variant="outline">
+              全部报告
+              <ArrowRight />
+            </Button>
+          </CardFrameAction>
+        </CardFrameHeader>
+        <ReportTable reports={reports.slice(0, 6)} onSelect={onSelectReport} />
+      </CardFrame>
+    </div>
+  )
+}
+
+export function ReportsPage({
+  data,
+  scopeId,
+  onSelectReport,
+}: Pick<PageProps, "data" | "scopeId" | "onSelectReport">) {
+  const [query, setQuery] = useState("")
+  const [status, setStatus] = useState<ReportStatus | "all">("all")
+  const filtered = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase()
+    return scopedReports(data, scopeId).filter((report) => {
+      const matchesStatus = status === "all" || report.status === status
+      const matchesQuery =
+        !normalizedQuery ||
+        [
+          report.subjectName,
+          report.deptName,
+          report.deviceId,
+          report.id,
+          report.collectedAt,
+        ].some((value) => value.toLowerCase().includes(normalizedQuery))
+      return matchesStatus && matchesQuery
+    })
+  }, [data, query, scopeId, status])
+
+  return (
+    <div className="space-y-6">
+      <PageIntro
+        description="评估指标由临床工作站生成，云端只负责归档、校验与权限隔离。"
+      />
+      <CardFrame>
+        <CardFrameHeader>
+          <CardFrameTitle>报告台账</CardFrameTitle>
+          <CardFrameDescription>
+            共 {filtered.length} 条符合当前筛选的存档
+          </CardFrameDescription>
+          <CardFrameAction>
+            <Badge variant="outline">
+              <ShieldCheck />
+              只读
+            </Badge>
+          </CardFrameAction>
+        </CardFrameHeader>
+        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
+          <div className="relative min-w-56 flex-1 sm:max-w-80">
+            <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label="搜索评估报告"
+              className="ps-9"
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索受试者、科室、设备或日期"
+              value={query}
+            />
+          </div>
+          <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
+            {(
+              [
+                ["all", "全部"],
+                ["attention", "需关注"],
+                ["normal", "未见异常"],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                aria-pressed={status === value}
+                className={cn(
+                  "h-7 px-2.5 text-xs",
+                  status === value &&
+                    "bg-background text-foreground shadow-xs hover:bg-background",
+                )}
+                key={value}
+                onClick={() => setStatus(value)}
+                size="xs"
+                variant="ghost"
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </div>
+        {filtered.length ? (
+          <ReportTable reports={filtered} onSelect={onSelectReport} />
+        ) : (
+          <div className="border-t px-6 py-16 text-center">
+            <FileText className="mx-auto size-7 text-muted-foreground/60" />
+            <p className="mt-3 text-sm font-medium">没有匹配的报告</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              调整搜索词或筛选条件后重试。
+            </p>
+          </div>
+        )}
+      </CardFrame>
+    </div>
+  )
+}
+
+export function DevicesPage({
+  data,
+  scopeId,
+}: Pick<PageProps, "data" | "scopeId">) {
+  const departments = scopedDepartments(data, scopeId)
+  const departmentNames = new Set(departments.map((department) => department.name))
+  const devices = data.devices.filter(
+    (device) => scopeId === "all" || departmentNames.has(device.deptName),
+  )
+  const active = devices.filter((device) => device.status === "active").length
+
+  return (
+    <div className="space-y-6">
+      <PageIntro
+        description="设备归属、工位与同步状态。设备密钥和原始字节不在浏览器端保存。"
+      />
+      <div className="grid gap-3 sm:grid-cols-3">
+        <MiniStat label="当前列出" value={`${devices.length} 台`} />
+        <MiniStat label="运行中" value={`${active} 台`} />
+        <MiniStat
+          label="最近同步"
+          value={devices[0]?.lastSyncAt.slice(5, 16) ?? "—"}
+        />
+      </div>
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {devices.length ? devices.map((device) => (
+          <Card key={device.id}>
+            <CardPanel className="p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="font-mono text-sm font-semibold tracking-tight">
+                    {device.id}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {device.deptName}
+                  </p>
+                </div>
+                <Badge
+                  variant={
+                    device.status === "active"
+                      ? "success"
+                      : device.status === "idle"
+                        ? "warning"
+                        : "secondary"
+                  }
+                >
+                  {deviceStatusLabel(device.status)}
+                </Badge>
+              </div>
+              <dl className="mt-5 grid grid-cols-2 gap-3 border-t pt-4 text-xs">
+                <div className="col-span-2">
+                  <dt className="text-muted-foreground">所在工位</dt>
+                  <dd className="mt-1 text-[13px]">{device.station}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">累计上传</dt>
+                  <dd className="mt-1 tabular-nums">{device.uploadCount} 次</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">固件</dt>
+                  <dd className="mt-1 font-mono">{device.firmware}</dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-muted-foreground">最近同步</dt>
+                  <dd className="mt-1 tabular-nums">{device.lastSyncAt}</dd>
+                </div>
+              </dl>
+            </CardPanel>
+          </Card>
+        )) : (
+          <Card className="md:col-span-2 xl:col-span-3">
+            <CardPanel className="grid min-h-40 place-items-center text-center">
+              <div>
+                <Monitor className="mx-auto size-7 text-muted-foreground/60" />
+                <p className="mt-3 text-sm font-medium">当前范围暂无设备</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  切换协作科室范围后再试。
+                </p>
+              </div>
+            </CardPanel>
+          </Card>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function RawFilesPage({
+  data,
+  focusRawId,
+  scopeId,
+}: Pick<PageProps, "data" | "scopeId"> & { focusRawId?: string | null }) {
+  const departments = scopedDepartments(data, scopeId)
+  const departmentNames = new Set(departments.map((department) => department.name))
+  const files = data.rawFiles.filter(
+    (file) => scopeId === "all" || departmentNames.has(file.deptName),
+  )
+  const pending = files.filter(
+    (file) => file.status === "reupload_pending",
+  ).length
+
+  useEffect(() => {
+    if (!focusRawId) return
+    document
+      .getElementById(`raw-file-${focusRawId}`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" })
+  }, [focusRawId])
+
+  return (
+    <div className="space-y-6">
+      <PageIntro
+        description="原始波形按文件独立归档，浏览器端只显示校验尾号与归档状态。"
+      />
+      <CardFrame>
+        <CardFrameHeader>
+          <CardFrameTitle>原始文件台账</CardFrameTitle>
+          <CardFrameDescription>
+            {files.length} 个文件 · {pending} 个待重传
+          </CardFrameDescription>
+          <CardFrameAction>
+            <Badge variant={pending ? "warning" : "success"}>
+              {pending ? "有待重传" : "全部已归档"}
+            </Badge>
+          </CardFrameAction>
+        </CardFrameHeader>
+        {files.length ? <Table variant="card">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="ps-4">文件</TableHead>
+              <TableHead>受试者</TableHead>
+              <TableHead>协作科室</TableHead>
+              <TableHead>体积</TableHead>
+              <TableHead>校验尾号</TableHead>
+              <TableHead>归档状态</TableHead>
+              <TableHead className="pe-4">采集时间</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {files.map((file) => (
+              <TableRow
+                className={cn(
+                  "scroll-mt-24",
+                  focusRawId === file.id &&
+                    "bg-primary/6 ring-1 ring-inset ring-primary/20",
+                )}
+                id={`raw-file-${file.id}`}
+                key={file.id}
+              >
+                <TableCell className="max-w-80 ps-4">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <HardDrive className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="truncate font-mono text-[12px]">
+                      {file.fileName}
+                    </span>
+                  </span>
+                </TableCell>
+                <TableCell>{file.subjectName}</TableCell>
+                <TableCell className="text-muted-foreground">
+                  {file.deptName}
+                </TableCell>
+                <TableCell className="tabular-nums">
+                  {file.sizeMB.toFixed(1)} MB
+                </TableCell>
+                <TableCell className="font-mono text-xs">
+                  {file.checksumTail || "—"}
+                </TableCell>
+                <TableCell>
+                  <Badge
+                    variant={
+                      file.status === "reupload_pending" ? "warning" : "success"
+                    }
+                  >
+                    {file.status === "reupload_pending" ? "待重传" : "已归档"}
+                  </Badge>
+                </TableCell>
+                <TableCell className="pe-4 tabular-nums text-muted-foreground">
+                  {file.collectedAt}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table> : <EmptyTable label="当前范围暂无原始文件" />}
+      </CardFrame>
+    </div>
+  )
+}
+
+export function MembersPage({
+  data,
+  scopeId,
+}: Pick<PageProps, "data" | "scopeId">) {
+  const scopedNames = new Set(
+    scopedDepartments(data, scopeId).map((department) => department.name),
+  )
+  const members =
+    scopeId === "all"
+      ? data.members
+      : data.members.filter((member) => scopedNames.has(member.deptName))
+
+  return (
+    <div className="space-y-6">
+      <PageIntro
+        description="角色权限按最小必要原则拆分，所有导出与签发动作均写入操作记录。"
+      />
+      <div className="grid gap-3 md:grid-cols-2">
+        {data.roles.map((role) => {
+          const Icon =
+            role.role.includes("管理员") || role.role.includes("医生")
+              ? ShieldCheck
+              : role.role.includes("护士")
+                ? Users
+                : FileText
+          return (
+            <Card key={role.role}>
+              <CardPanel className="p-5">
+                <div className="flex items-start gap-3">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
+                    <Icon className="size-4.5" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-semibold">{role.role}</h3>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {role.scope.map((tag) => (
+                        <Badge key={tag} size="sm" variant="secondary">
+                          {tag}
+                        </Badge>
+                      ))}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {role.boundary.map((tag) => (
+                        <Badge key={tag} size="sm" variant="outline">
+                          {tag}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </CardPanel>
+            </Card>
+          )
+        })}
+      </div>
+      <CardFrame>
+        <CardFrameHeader>
+          <CardFrameTitle>协作成员</CardFrameTitle>
+          <CardFrameDescription>
+            成员归属、角色与执业工牌核验状态。
+          </CardFrameDescription>
+          <CardFrameAction>
+            <Badge variant="outline">{members.length} 人</Badge>
+          </CardFrameAction>
+        </CardFrameHeader>
+        {members.length ? <Table variant="card">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="ps-4">成员</TableHead>
+              <TableHead>角色</TableHead>
+              <TableHead>协作科室</TableHead>
+              <TableHead>工牌</TableHead>
+              <TableHead className="pe-4">联系方式</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {members.map((member) => (
+              <TableRow key={member.id}>
+                <TableCell className="ps-4">
+                  <span className="block text-[13px] font-medium">
+                    {member.displayName}
+                  </span>
+                  <span className="mt-1 block text-[11px] text-muted-foreground">
+                    {member.username}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <Badge variant="secondary">{member.roleLabel}</Badge>
+                </TableCell>
+                <TableCell className="text-muted-foreground">
+                  {member.deptName}
+                </TableCell>
+                <TableCell>
+                  {!["admin", "doctor", "slp", "nurse", "researcher"].includes(
+                    member.role,
+                  ) ? (
+                    <span className="text-xs text-muted-foreground">—</span>
+                  ) : member.badgeVerified ? (
+                    <Badge variant="success">{member.badgeNo}</Badge>
+                  ) : (
+                    <Badge variant="warning">待核验</Badge>
+                  )}
+                </TableCell>
+                <TableCell className="pe-4 font-mono text-xs text-muted-foreground">
+                  {member.phoneMasked}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table> : <EmptyTable label="当前范围暂无协作成员" />}
+      </CardFrame>
+      <CardFrame>
+        <CardFrameHeader>
+          <CardFrameTitle>最近操作记录</CardFrameTitle>
+          <CardFrameDescription>
+            内部状态码统一显示为可读动作，备注默认收起。
+          </CardFrameDescription>
+          <CardFrameAction>
+            <Badge variant="outline">审计只读</Badge>
+          </CardFrameAction>
+        </CardFrameHeader>
+        <Table variant="card">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="ps-4">时间</TableHead>
+              <TableHead>操作人</TableHead>
+              <TableHead>动作</TableHead>
+              <TableHead className="pe-4">对象</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data.auditEntries.map((entry) => (
+              <TableRow key={entry.id}>
+                <TableCell className="ps-4 tabular-nums text-muted-foreground">
+                  {entry.time}
+                </TableCell>
+                <TableCell>
+                  <span className="block text-[13px]">{entry.actor}</span>
+                  <span className="mt-1 block text-[11px] text-muted-foreground">
+                    {entry.role}
+                  </span>
+                </TableCell>
+                <TableCell>{entry.action}</TableCell>
+                <TableCell className="max-w-md pe-4 text-muted-foreground">
+                  <AuditDetail text={entry.detail} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardFrame>
+    </div>
+  )
+}
+
+function PageIntro({ description }: { description: string }) {
+  return (
+    <p className="max-w-2xl text-[13px] leading-6 text-muted-foreground">
+      {description}
+    </p>
+  )
+}
+
+function AuditDetail({ text }: { text: string }) {
+  if (text.length <= 42) return <span title={text}>{text}</span>
+  return (
+    <details className="group max-w-md">
+      <summary
+        className="cursor-pointer list-none truncate outline-none marker:hidden focus-visible:ring-2 focus-visible:ring-ring"
+        title={text}
+      >
+        {text}
+      </summary>
+      <p className="mt-1.5 whitespace-normal rounded-md bg-muted/45 px-2 py-1.5 text-[11px] leading-5">
+        {text}
+      </p>
+    </details>
+  )
+}
+
+function KpiCard({
+  label,
+  value,
+  unit,
+  hint,
+  icon: Icon,
+  tone = "default",
+}: {
+  label: string
+  value: string | number
+  unit?: string
+  hint: string
+  icon: typeof Database
+  tone?: "default" | "warning"
+}) {
+  return (
+    <Card>
+      <CardPanel className="p-5">
+        <div className="flex items-start justify-between gap-3">
+          <span className="text-xs font-medium text-muted-foreground">
+            {label}
+          </span>
+          <span
+            className={cn(
+              "grid size-8 place-items-center rounded-lg bg-muted text-muted-foreground",
+              tone === "warning" &&
+                "bg-warning/8 text-warning-foreground",
+            )}
+          >
+            <Icon className="size-4" />
+          </span>
+        </div>
+        <div className="mt-4 flex items-baseline gap-1.5">
+          <span
+            className={cn(
+              "text-[30px] font-semibold leading-none tracking-[-0.04em] tabular-nums",
+              tone === "warning" && "text-warning-foreground",
+            )}
+          >
+            {value}
+          </span>
+          {unit && (
+            <span className="text-xs text-muted-foreground">{unit}</span>
+          )}
+        </div>
+        <p className="mt-2 text-[11px] text-muted-foreground">{hint}</p>
+      </CardPanel>
+    </Card>
+  )
+}
+
+function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <Card>
+      <CardPanel className="flex items-center justify-between p-4">
+        <span className="text-xs text-muted-foreground">{label}</span>
+        <span className="text-sm font-semibold tabular-nums">{value}</span>
+      </CardPanel>
+    </Card>
+  )
+}
+
+function ReportTable({
+  reports,
+  onSelect,
+}: {
+  reports: Report[]
+  onSelect: (report: Report) => void
+}) {
+  if (!reports.length) {
+    return <EmptyTable label="当前范围暂无评估报告" />
+  }
+  return (
+    <Table variant="card">
+      <TableHeader>
+        <TableRow>
+          <TableHead className="ps-4">受试者</TableHead>
+          <TableHead>采集时间</TableHead>
+          <TableHead>协作科室</TableHead>
+          <TableHead>设备编号</TableHead>
+          <TableHead>吞咽次数</TableHead>
+          <TableHead>平均用时</TableHead>
+          <TableHead className="pe-4">状态</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {reports.map((report) => (
+          <TableRow className="group" key={report.id}>
+            <TableCell className="ps-4">
+              <Button
+                aria-label={`查看 ${report.subjectName} 的评估报告`}
+                className="h-auto justify-start p-0 text-[13px] font-medium text-foreground hover:no-underline"
+                onClick={() => onSelect(report)}
+                variant="link"
+              >
+                <span>
+                  {report.subjectName}
+                  <span className="ms-1.5 font-normal text-muted-foreground">
+                    {report.gender} {report.age ?? "—"} 岁
+                  </span>
+                </span>
+              </Button>
+            </TableCell>
+            <TableCell className="tabular-nums text-muted-foreground">
+              {report.collectedAt}
+            </TableCell>
+            <TableCell className="text-muted-foreground">
+              {report.deptName}
+            </TableCell>
+            <TableCell className="font-mono text-xs">
+              {report.deviceId}
+            </TableCell>
+            <TableCell className="tabular-nums">
+              {report.swallowCount} 次
+            </TableCell>
+            <TableCell className="tabular-nums">
+              {report.avgDurationSec == null
+                ? "—"
+                : `${report.avgDurationSec.toFixed(2)} 秒`}
+            </TableCell>
+            <TableCell className="pe-4">
+              <ReportStatusBadge status={report.status} />
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  )
+}
+
+function EmptyTable({ label }: { label: string }) {
+  return (
+    <div className="grid min-h-36 place-items-center border-t px-6 py-10 text-center">
+      <div>
+        <FileText className="mx-auto size-6 text-muted-foreground/60" />
+        <p className="mt-2 text-sm font-medium">{label}</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          切换筛选条件后再试。
+        </p>
+      </div>
+    </div>
+  )
+}
+
+export function ReportStatusBadge({ status }: { status: ReportStatus }) {
+  if (status === "unknown") {
+    return (
+      <Badge variant="outline">
+        <span
+          aria-hidden="true"
+          className="size-1.5 rounded-full bg-muted-foreground"
+        />
+        未标注
+      </Badge>
+    )
+  }
+  return (
+    <Badge variant={status === "attention" ? "warning" : "success"}>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-1.5 rounded-full bg-current",
+          status === "normal" && "bg-success-foreground",
+        )}
+      />
+      {statusLabel(status)}
+    </Badge>
+  )
+}
+
+export function LiveStatus({ data }: { data: DashboardData }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+      {data.isLive ? (
+        <CheckCircle2 className="size-3.5 text-success-foreground" />
+      ) : (
+        <span className="size-1.5 rounded-full bg-warning" />
+      )}
+      {data.isLive ? "实时账本" : "界面样张"}
+    </span>
+  )
+}

@@ -1,0 +1,237 @@
+import {
+  Activity,
+  Download,
+  FileCheck2,
+  FolderOpen,
+  ShieldCheck,
+} from "lucide-react"
+
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Sheet,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetPanel,
+  SheetPopup,
+  SheetTitle,
+} from "@/components/ui/sheet"
+import {
+  ReportStatusBadge,
+} from "@/components/dashboard-pages"
+import type { Report } from "@/lib/dashboard-data"
+
+type ReportSheetProps = {
+  report: Report | null
+  onClose: () => void
+  onViewRaw: (report: Report) => void
+}
+
+export function ReportSheet({
+  report,
+  onClose,
+  onViewRaw,
+}: ReportSheetProps) {
+  return (
+    <Sheet
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      open={Boolean(report)}
+    >
+      {report && (
+        <SheetPopup className="sm:max-w-[480px]" side="right">
+          <SheetHeader>
+            <div className="flex items-start justify-between gap-4 pe-8">
+              <div>
+                <SheetTitle>{report.subjectName}</SheetTitle>
+                <SheetDescription className="mt-2">
+                  {report.gender} · {report.age ?? "—"} 岁 ·{" "}
+                  {report.collectedAt}
+                </SheetDescription>
+              </div>
+              <ReportStatusBadge status={report.status} />
+            </div>
+          </SheetHeader>
+          <SheetPanel>
+            <div className="space-y-6">
+              <div className="flex flex-wrap gap-1.5">
+                <Badge variant="outline">{report.deptName}</Badge>
+                <Badge variant="outline">{report.deviceId}</Badge>
+                <Badge variant="outline">{report.id}</Badge>
+              </div>
+
+              <section aria-labelledby="metric-heading">
+                <div className="flex items-center justify-between">
+                  <h3
+                    className="text-[13px] font-semibold"
+                    id="metric-heading"
+                  >
+                    本次评估指标
+                  </h3>
+                  <span className="text-[11px] text-muted-foreground">
+                    上位机结果只读
+                  </span>
+                </div>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <Metric label="吞咽次数" value={`${report.swallowCount} 次`} />
+                  <Metric
+                    label="平均用时"
+                    value={formatMetric(report.avgDurationSec, "秒")}
+                  />
+                  <Metric
+                    label="最慢单次"
+                    value={formatMetric(report.maxDurationSec, "秒")}
+                  />
+                  <Metric
+                    label="肌肉响应"
+                    value={formatMetric(report.muscleResponseSec, "秒")}
+                  />
+                  <Metric
+                    className="col-span-2"
+                    label="最高咽后残留水声"
+                    value={
+                      report.residueSound == null
+                        ? "—"
+                        : report.residueSound.toFixed(2)
+                    }
+                  />
+                </div>
+              </section>
+
+              <section aria-labelledby="checksum-heading">
+                <h3
+                  className="text-[13px] font-semibold"
+                  id="checksum-heading"
+                >
+                  校验与归档
+                </h3>
+                <div className="mt-3 rounded-xl border bg-muted/35 p-4">
+                  <div className="flex items-start gap-3">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-success/8 text-success-foreground">
+                      <FileCheck2 className="size-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[13px] font-medium">
+                          上位机校验码
+                        </span>
+                        <Badge
+                          variant={
+                            report.checksumTail ? "success" : "warning"
+                          }
+                        >
+                          {report.checksumTail ? "一致" : "未登记"}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 font-mono text-xs text-muted-foreground">
+                        SHA-256 ·•••• {report.checksumTail || "—"}
+                      </p>
+                      <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
+                        原始文件{" "}
+                        {report.rawSizeMB == null
+                          ? "未登记"
+                          : `${report.rawSizeMB.toFixed(1)} MB`}
+                        <span className="mx-1.5 text-border">|</span>
+                        采集、上传与落盘校验已完成
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section aria-labelledby="channels-heading">
+                <div className="flex items-center gap-2">
+                  <Activity className="size-4 text-primary" />
+                  <h3
+                    className="text-[13px] font-semibold"
+                    id="channels-heading"
+                  >
+                    原始通道
+                  </h3>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  <Badge variant="secondary">喉部起伏 200Hz</Badge>
+                  <Badge variant="secondary">吞咽声音 8kHz</Badge>
+                  <Badge variant="secondary">双路肌电 1kHz</Badge>
+                  <Badge variant="outline">微秒单时钟轴</Badge>
+                </div>
+                {report.note && (
+                  <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                    {report.note}
+                  </p>
+                )}
+              </section>
+
+              <div className="flex items-start gap-2 rounded-lg border border-primary/15 bg-primary/5 p-3 text-[11px] leading-5 text-muted-foreground">
+                <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                云端只保存上位机生成的结果与原始字节，不提供信号重算入口。
+              </div>
+            </div>
+          </SheetPanel>
+          <SheetFooter>
+            <Button onClick={() => onViewRaw(report)} variant="outline">
+              <FolderOpen />
+              查看原始文件
+            </Button>
+            <Button onClick={() => exportReport(report)}>
+              <Download />
+              导出摘要
+            </Button>
+          </SheetFooter>
+        </SheetPopup>
+      )}
+    </Sheet>
+  )
+}
+
+function Metric({
+  label,
+  value,
+  className,
+}: {
+  label: string
+  value: string
+  className?: string
+}) {
+  return (
+    <div className={`rounded-lg border bg-card p-3 ${className ?? ""}`}>
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-1.5 text-base font-semibold tabular-nums">{value}</p>
+    </div>
+  )
+}
+
+function formatMetric(value: number | null, unit: string): string {
+  return value == null ? "—" : `${value.toFixed(2)} ${unit}`
+}
+
+function exportReport(report: Report): void {
+  const rows = [
+    ["报告编号", report.id],
+    ["受试者", report.subjectName],
+    ["性别", report.gender],
+    ["年龄", String(report.age ?? "—")],
+    ["采集时间", report.collectedAt],
+    ["协作科室", report.deptName],
+    ["设备编号", report.deviceId],
+    ["吞咽次数", String(report.swallowCount)],
+    ["平均用时（秒）", report.avgDurationSec?.toFixed(2) ?? "—"],
+    ["最慢单次（秒）", report.maxDurationSec?.toFixed(2) ?? "—"],
+    ["肌肉响应（秒）", report.muscleResponseSec?.toFixed(2) ?? "—"],
+    ["最高咽后残留水声", report.residueSound?.toFixed(2) ?? "—"],
+    ["校验尾号", report.checksumTail],
+  ]
+  const csv = `\ufeff${rows
+    .map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(","))
+    .join("\r\n")}`
+  const url = URL.createObjectURL(
+    new Blob([csv], { type: "text/csv;charset=utf-8" }),
+  )
+  const anchor = document.createElement("a")
+  anchor.href = url
+  anchor.download = `${report.id}-${report.subjectName}.csv`
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
