@@ -116,15 +116,18 @@
       deviceStatusFilter: "all",
       deviceSearch: "",
       selectedDeviceId: "",
+      deviceDetailOpen: false,
       pendingUnbindDeviceId: "",
       reportStatusFilter: "all",
       reportSearch: "",
       reportPage: 1,
       selectedReportId: "",
+      reportDetailOpen: false,
       rawStatusFilter: "all",
       rawSearch: "",
       rawPage: 1,
       selectedRawId: "",
+      rawDetailOpen: false,
       memberSubTab: "roles",
       logSearch: ""
     };
@@ -190,6 +193,72 @@
       toggle.setAttribute("title", actionLabel);
     }
     hideSidebarTooltip();
+  }
+
+  function detailSelectedId(kind) {
+    if (kind === "device") return state.selectedDeviceId;
+    if (kind === "report") return state.selectedReportId;
+    if (kind === "raw") return state.selectedRawId;
+    return "";
+  }
+
+  function detailToggleId(kind) {
+    return "btn-toggle-" + kind + "-detail";
+  }
+
+  function updateDetailToggle(kind) {
+    var btn = byId(detailToggleId(kind));
+    if (!btn) return;
+    var open = Boolean(state[kind + "DetailOpen"]);
+    var hasRecord = Boolean(detailSelectedId(kind));
+    btn.textContent = open ? "隐藏详情" : "显示详情";
+    btn.setAttribute("aria-pressed", open ? "true" : "false");
+    btn.disabled = !hasRecord && !open;
+  }
+
+  function syncDetailPane(kind, hasRecord) {
+    var pane = byId(kind + "-detail-pane");
+    if (!pane) return;
+    if (!hasRecord) state[kind + "DetailOpen"] = false;
+    var visible = Boolean(state[kind + "DetailOpen"] && hasRecord);
+    pane.hidden = !visible;
+    var workspace = pane.closest(".split-workspace");
+    if (workspace) workspace.classList.toggle("is-detail-closed", !visible);
+    updateDetailToggle(kind);
+  }
+
+  function closeDetail(kind, options) {
+    if (kind === "device" && isDeviceDetailDirty && !(options && options.force)) {
+      if (!window.confirm("设备详情中有尚未保存的修改，确定关闭吗？")) return false;
+    }
+    state[kind + "DetailOpen"] = false;
+    if (kind === "device") isDeviceDetailDirty = false;
+    syncDetailPane(kind, Boolean(detailSelectedId(kind)));
+    focusRecord(kind, detailSelectedId(kind));
+    return true;
+  }
+
+  function openDetail(kind) {
+    if (!detailSelectedId(kind)) return;
+    state[kind + "DetailOpen"] = true;
+    syncDetailPane(kind, true);
+  }
+
+  function toggleDetail(kind) {
+    if (state[kind + "DetailOpen"]) {
+      closeDetail(kind);
+      return;
+    }
+    var attr = "data-select-" + kind;
+    var row = document.querySelector("[" + attr + "]");
+    if (!row) return;
+    var id = row.getAttribute(attr) || "";
+    if (kind === "device") state.selectedDeviceId = id;
+    if (kind === "report") state.selectedReportId = id;
+    if (kind === "raw") state.selectedRawId = id;
+    state[kind + "DetailOpen"] = true;
+    renderCurrentView({ force: true });
+    focusRecord(kind, id);
   }
 
   function updateNavTitles() {
@@ -303,6 +372,10 @@
   function rowButton(label, id, selected) {
     return '<button type="button" class="row-select" aria-pressed="' + selected +
       '" title="查看 ' + escapeHtml(id) + '">' + escapeHtml(label) + "</button>";
+  }
+
+  function detailCloseButton(kind) {
+    return '<button type="button" class="detail-close-btn" data-close-detail="' + kind + '" aria-label="关闭详情" title="关闭详情（Esc）">×</button>';
   }
 
   function focusRecord(kind, id, fallback) {
@@ -676,6 +749,16 @@
       var el = byId(id);
       if (el) el.replaceChildren();
     });
+    isDeviceDetailDirty = false;
+    ["device", "report", "raw"].forEach(function (kind) {
+      state[kind + "DetailOpen"] = false;
+      var pane = byId(kind + "-detail-pane");
+      if (pane) {
+        pane.hidden = true;
+        if (pane.parentElement) pane.parentElement.classList.add("is-detail-closed");
+      }
+      updateDetailToggle(kind);
+    });
   }
 
   /* 渲染左侧导航、科室筛选与鉴权门控 */
@@ -994,19 +1077,21 @@
     if (filtered.length > 0) {
       var hasSelected = filtered.some(function (d) { return d.id === state.selectedDeviceId; });
       if (!hasSelected) {
-        state.selectedDeviceId = filtered[0].id;
+        state.selectedDeviceId = "";
+        state.deviceDetailOpen = false;
         isDeviceDetailDirty = false;
       }
     } else {
       state.selectedDeviceId = "";
+      state.deviceDetailOpen = false;
       isDeviceDetailDirty = false;
     }
 
     if (filtered.length === 0) {
       byId("device-tbody").innerHTML =
         '<tr><td colspan="6" class="empty-state">当前筛选条件下暂无匹配的采集设备</td></tr>';
-      byId("device-detail-pane").innerHTML =
-        '<div class="empty-state">请在左侧选择一台采集设备以查看绑定信息与查阅授权详情</div>';
+      byId("device-detail-pane").innerHTML = "";
+      syncDetailPane("device", false);
       return;
     }
 
@@ -1031,8 +1116,13 @@
       );
     }).join("");
 
-    var currentDev = filtered.filter(function (d) { return d.id === state.selectedDeviceId; })[0] || filtered[0];
-    renderDeviceDetailPane(currentDev, options);
+    var currentDev = filtered.filter(function (d) { return d.id === state.selectedDeviceId; })[0] || null;
+    if (currentDev) {
+      renderDeviceDetailPane(currentDev, options);
+    } else {
+      byId("device-detail-pane").innerHTML = "";
+      syncDetailPane("device", false);
+    }
   }
 
   function renderDeviceDetailPane(dev, options) {
@@ -1116,7 +1206,10 @@
             '<h3 class="detail-title">设备 <span class="mono">' + escapeHtml(dev.id) + "</span> 档案</h3>" +
             '<p class="detail-subtitle">' + escapeHtml(dev.sensorChannels || "四通道硬件终端") + " / " + escapeHtml(dev.transferMode) + "</p>" +
           "</div>" +
-          '<span class="status-inline">' + statusDot + escapeHtml(statusText) + "</span>" +
+          '<div class="detail-head-actions">' +
+            '<span class="status-inline">' + statusDot + escapeHtml(statusText) + "</span>" +
+            detailCloseButton("device") +
+          "</div>" +
         "</div>" +
         '<div class="kv-grid">' +
           '<div class="kv-item">' +
@@ -1158,6 +1251,7 @@
         bindingsHtml +
       "</div>" +
       dangerZoneHtml;
+    syncDetailPane("device", true);
   }
 
   /* 指标与暂定参考范围 */
@@ -1253,11 +1347,12 @@
     var filtered = getFilteredReports();
     if (filtered.length === 0) {
       state.selectedReportId = "";
+      state.reportDetailOpen = false;
       byId("report-tbody").innerHTML =
         '<tr><td colspan="7" class="empty-state">未找到符合筛选条件的评估报告</td></tr>';
       byId("report-pagination").innerHTML = '<span>共 <span class="mono">0</span> 份报告</span><span></span>';
-      byId("report-detail-pane").innerHTML =
-        '<div class="empty-state">请调整筛选条件或清空搜索关键词后查阅报告指标</div>';
+      byId("report-detail-pane").innerHTML = "";
+      syncDetailPane("report", false);
       return;
     }
 
@@ -1267,8 +1362,13 @@
 
     var startIdx = (state.reportPage - 1) * PAGE_SIZE;
     var pageItems = filtered.slice(startIdx, startIdx + PAGE_SIZE);
-    var selected = pageItems.find(function (row) { return row.reportId === state.selectedReportId; }) || pageItems[0];
-    state.selectedReportId = selected.reportId;
+    var selected = pageItems.find(function (row) { return row.reportId === state.selectedReportId; }) || null;
+    if (selected) {
+      state.selectedReportId = selected.reportId;
+    } else {
+      state.selectedReportId = "";
+      state.reportDetailOpen = false;
+    }
 
     byId("report-tbody").innerHTML = pageItems.map(function (rep) {
       var statusBadge = escapeHtml(reportStatus(rep.status));
@@ -1297,7 +1397,12 @@
         '<button type="button" class="btn btn-sm" id="btn-rep-next" ' + (state.reportPage >= totalPages ? "disabled" : "") + ">下一页</button>" +
       "</div>";
 
-    renderReportDetailPane(selected);
+    if (selected) {
+      renderReportDetailPane(selected);
+    } else {
+      byId("report-detail-pane").innerHTML = "";
+      syncDetailPane("report", false);
+    }
   }
 
   function renderReportDetailPane(rep) {
@@ -1315,9 +1420,10 @@
             '<h3 class="detail-title">' + escapeHtml(rep.subjectName) + "（" + escapeHtml(rep.gender) + ' <span class="mono">' + numberLabel(rep.age, 0, " 岁") + "</span>）</h3>" +
             '<p class="detail-subtitle">' + statusBadge + "</p>" +
           "</div>" +
-          '<div class="toolbar-right">' +
+          '<div class="toolbar-right detail-head-actions">' +
             '<button type="button" class="btn btn-soft" id="btn-download-report" data-rep-id="' + escapeHtml(rep.reportId) + '">下载评估摘要</button>' +
             '<button type="button" class="btn btn-primary" id="btn-open-report-preview" data-rep-id="' + escapeHtml(rep.reportId) + '">打开评估报告</button>' +
+            detailCloseButton("report") +
           "</div>" +
         "</div>" +
         reportNotices() +
@@ -1359,6 +1465,7 @@
         '<h4 class="detail-section-title">上位机评估摘要说明</h4>' +
         '<div class="calm-notice">' + escapeHtml(rep.summaryNote || "上位机未提供评估说明。") + "</div>" +
       "</div>";
+    syncDetailPane("report", true);
   }
 
   /* 打开干净纸面评估报告预览框（A4 比例） */
@@ -1490,11 +1597,12 @@
     var filtered = getFilteredRawFiles();
     if (filtered.length === 0) {
       state.selectedRawId = "";
+      state.rawDetailOpen = false;
       byId("raw-tbody").innerHTML =
         '<tr><td colspan="6" class="empty-state">当前筛选条件下暂无对应的原始波形记录</td></tr>';
       byId("raw-pagination").innerHTML = '<span>共 <span class="mono">0</span> 份文件</span><span></span>';
-      byId("raw-detail-pane").innerHTML =
-        '<div class="empty-state">切换上方状态筛选或协作科室后可查看 64 位校验码核对结果</div>';
+      byId("raw-detail-pane").innerHTML = "";
+      syncDetailPane("raw", false);
       return;
     }
 
@@ -1504,8 +1612,13 @@
 
     var startIdx = (state.rawPage - 1) * PAGE_SIZE;
     var pageItems = filtered.slice(startIdx, startIdx + PAGE_SIZE);
-    var selected = pageItems.find(function (row) { return row.rawId === state.selectedRawId; }) || pageItems[0];
-    state.selectedRawId = selected.rawId;
+    var selected = pageItems.find(function (row) { return row.rawId === state.selectedRawId; }) || null;
+    if (selected) {
+      state.selectedRawId = selected.rawId;
+    } else {
+      state.selectedRawId = "";
+      state.rawDetailOpen = false;
+    }
 
     byId("raw-tbody").innerHTML = pageItems.map(function (f) {
       var statusCell = "";
@@ -1542,7 +1655,12 @@
         '<button type="button" class="btn btn-sm" id="btn-raw-next" ' + (state.rawPage >= totalPages ? "disabled" : "") + ">下一页</button>" +
       "</div>";
 
-    renderRawDetailPane(selected);
+    if (selected) {
+      renderRawDetailPane(selected);
+    } else {
+      byId("raw-detail-pane").innerHTML = "";
+      syncDetailPane("raw", false);
+    }
   }
 
   function renderRawDetailPane(rawFile) {
@@ -1564,9 +1682,12 @@
             '<h3 class="detail-title mono">' + escapeHtml(rawFile.rawId) + "</h3>" +
             '<p class="detail-subtitle">' + escapeHtml(rawFile.subjectName) + "（" + escapeHtml(rawFile.gender) + ' <span class="mono">' + numberLabel(rawFile.age, 0, " 岁") + "</span>） / " + escapeHtml(rawFile.deptName) + "</p>" +
           "</div>" +
-          (rawFile.reportId
-            ? '<button type="button" class="btn btn-sm btn-soft" data-jump-report="' + escapeHtml(rawFile.reportId) + '">查看报告</button>'
-            : "") +
+          '<div class="detail-head-actions">' +
+            (rawFile.reportId
+              ? '<button type="button" class="btn btn-sm btn-soft" data-jump-report="' + escapeHtml(rawFile.reportId) + '">查看报告</button>'
+              : "") +
+            detailCloseButton("raw") +
+          "</div>" +
         "</div>" +
         '<div class="kv-grid">' +
           '<div class="kv-item">' +
@@ -1613,6 +1734,7 @@
           '<button type="button" class="btn btn-primary" id="btn-download-raw" data-raw-id="' + escapeHtml(rawFile.rawId) + '" ' + ((available && !downloading) ? "" : "disabled") + ">" + (downloading ? "正在下载校验…" : "下载原始波形") + "</button>" +
         "</div>" +
       "</div>";
+    syncDetailPane("raw", true);
   }
 
   /* 栏目 5：成员与记录渲染 */
@@ -1822,6 +1944,7 @@
       state.selectedDeptId = "all";
     }
     state.currentView = "reports";
+    state.reportDetailOpen = true;
     state.reportStatusFilter = "all";
     state.reportSearch = "";
     var searchEl = byId("report-search-input");
@@ -1851,6 +1974,7 @@
       state.selectedDeptId = "all";
     }
     state.currentView = "raw";
+    state.rawDetailOpen = true;
     state.rawStatusFilter = "all";
     state.rawSearch = "";
     var searchEl = byId("raw-search-input");
@@ -2209,7 +2333,10 @@
     downloadRequests.clear();
     if (identityRequest) identityRequest.abort();
     identityRequest = null;
+    var keepSidebarCollapsed = state.sidebarCollapsed;
     state = initialState();
+    state.sidebarCollapsed = keepSidebarCollapsed;
+    applySidebarCollapsed(keepSidebarCollapsed);
     writeAuth(null);
     hideToast();
     modalReturnFocus = null;
@@ -2488,6 +2615,18 @@
 
       if (!isAuthed()) return;
 
+      var closeDetailBtn = e.target.closest("[data-close-detail]");
+      if (closeDetailBtn) {
+        closeDetail(closeDetailBtn.getAttribute("data-close-detail"));
+        return;
+      }
+
+      var detailToggleBtn = e.target.closest("[data-toggle-detail]");
+      if (detailToggleBtn) {
+        toggleDetail(detailToggleBtn.getAttribute("data-toggle-detail"));
+        return;
+      }
+
       var jumpRepBtn = e.target.closest("[data-jump-report]");
       if (jumpRepBtn) {
         jumpToReport(jumpRepBtn.getAttribute("data-jump-report"));
@@ -2511,6 +2650,7 @@
       var devRow = e.target.closest("[data-select-device]");
       if (devRow) {
         state.selectedDeviceId = devRow.getAttribute("data-select-device");
+        state.deviceDetailOpen = true;
         isDeviceDetailDirty = false;
         renderDevices({ force: true });
         focusRecord("device", state.selectedDeviceId);
@@ -2573,6 +2713,7 @@
       var repRow = e.target.closest("[data-select-report]");
       if (repRow) {
         state.selectedReportId = repRow.getAttribute("data-select-report");
+        state.reportDetailOpen = true;
         renderReports();
         focusRecord("report", state.selectedReportId);
         return;
@@ -2624,6 +2765,7 @@
       var rawRow = e.target.closest("[data-select-raw]");
       if (rawRow) {
         state.selectedRawId = rawRow.getAttribute("data-select-raw");
+        state.rawDetailOpen = true;
         renderRawFiles();
         focusRecord("raw", state.selectedRawId);
         return;
@@ -2662,7 +2804,21 @@
 
     document.addEventListener("keydown", function (e) {
       var open = openModalEl();
-      if (!open) return;
+      if (!open) {
+        if (e.key === "Escape") {
+          if (state.currentView === "devices" && state.deviceDetailOpen) {
+            e.preventDefault();
+            closeDetail("device");
+          } else if (state.currentView === "reports" && state.reportDetailOpen) {
+            e.preventDefault();
+            closeDetail("report");
+          } else if (state.currentView === "raw" && state.rawDetailOpen) {
+            e.preventDefault();
+            closeDetail("raw");
+          }
+        }
+        return;
+      }
       if (e.key === "Escape") {
         if (canDismissModal(open)) closeModal(open.id);
         return;

@@ -939,12 +939,60 @@ textarea:focus-visible {
   flex-direction: column;
 }
 
+.split-workspace.is-detail-closed .split-list-col {
+  border-right: none;
+}
+
 .split-detail-col {
   flex: 0 0 436px;
   max-width: 44%;
   background: #FFFFFF;
   display: flex;
   flex-direction: column;
+}
+
+.split-detail-col:not([hidden]) {
+  animation: detail-slide-in 0.18s ease-out;
+}
+
+@keyframes detail-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.detail-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.detail-close-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #FFFFFF;
+  color: var(--text-secondary);
+  font-size: 17px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.detail-close-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 /* 账本表格 */
@@ -1848,4 +1896,13 @@ tr[data-select-member]:focus-visible {
   padding: 8px 10px;
   font-size: 12px;
   line-height: 1.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .sidebar-toggle svg,
+  .split-detail-col:not([hidden]) {
+    transition: none;
+    animation: none;
+  }
 }
