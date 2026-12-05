@@ -223,7 +223,7 @@ h1[tabindex="-1"]:focus { outline: none; }
     grid-template-areas: "brand" "identity" "nav";
     justify-items: start;
   }
-  .identity-area { justify-self: start; }
+  .identity-area { justify-self: end; justify-content: flex-end; }
   #navigation { justify-self: stretch; }
 }
 

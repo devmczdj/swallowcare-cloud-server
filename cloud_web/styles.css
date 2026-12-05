@@ -241,6 +241,9 @@ textarea:focus-visible {
 }
 
 .top-bar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 30;
   padding: 12px 24px;
   background: #F9F7F2;
   border-bottom: 1px solid #E2DDD3;
@@ -289,6 +292,8 @@ textarea:focus-visible {
 .top-bar-right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  margin-inline-start: auto;
   gap: 12px;
   flex-wrap: wrap;
 }
