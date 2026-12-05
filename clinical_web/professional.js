@@ -18,9 +18,13 @@ const effectiveGrade = clip => ({
   artifact_dismissed: "artifact", confirmed_high_risk: "wet_voice",
 })[clip.review_status] || (Object.hasOwn(gradeLabels, clip.review_status) ? clip.review_status : ruleGrade(clip));
 const gradeLabel = grade => Object.hasOwn(gradeLabels, grade) ? gradeLabels[grade] : "待核对";
-const statusText = status => ({
-  pending: "待复核", confirmed_high_risk: "已复核：高危标记", artifact_dismissed: "已复核：伪影剔除",
-})[status] || gradeLabel(status);
+const statusText = status => {
+  if (status === "pending") return "待复核";
+  if (status === "confirmed_high_risk") return "已复核 · 高危标记";
+  if (status === "artifact_dismissed") return "已复核 · 伪影";
+  if (Object.hasOwn(gradeLabels, status)) return `已复核 · ${gradeLabels[status]}`;
+  return gradeLabel(status);
+};
 const abnormal = clip => ["delay", "wet_voice"].includes(effectiveGrade(clip));
 const activeClass = clip => ["normal", "delay", "wet_voice", "artifact"].includes(effectiveGrade(clip)) ? effectiveGrade(clip) : "unknown";
 const roundMillis = value => Math.round(value * 1000) / 1000;
@@ -208,7 +212,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
         <strong>${gradeLabel(ruleGrade(clip))}</strong>
         ${ruleGrade(clip) === "artifact" ? '<p class="subtle">伪影命中，核对信号可用性。</p>' : ""}</div>
         ${resolution ? `<span class="resolution">${icon(resolution === "accept" ? "clipboard-check" : "flag", "icon-sm")}${resolution === "accept" ? "已接受" : "已拒绝"}${session.final ? "" : ' <button type="button" class="text-button" data-rule-undo>撤销</button>'}</span>`
-        : `<div class="rule-buttons"><button type="button" data-rule="accept">${icon("clipboard-check", "icon-sm")}接受</button><button type="button" data-rule="reject">${icon("flag", "icon-sm")}拒绝</button></div>`}</li>`;
+        : `<div class="rule-buttons"><button type="button" data-rule="accept" aria-label="接受 ${escape(clip.clip_code)} ${escape(gradeLabel(ruleGrade(clip)))}">${icon("clipboard-check", "icon-sm")}接受</button><button type="button" data-rule="reject" aria-label="拒绝 ${escape(clip.clip_code)} ${escape(gradeLabel(ruleGrade(clip)))}">${icon("flag", "icon-sm")}拒绝</button></div>`}</li>`;
     }).join("") || "<li>当前会话无待确认的规则命中项。</li>";
     paintControls();
   }
@@ -319,8 +323,14 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
 
   function nextAbnormal() {
     const list = clips(), start = list.findIndex(clip => clip.clip_id === session.clipId);
-    const next = [...list.slice(start + 1), ...list.slice(0, start + 1)].find(abnormal);
+    const ordered = [...list.slice(start + 1), ...list.slice(0, start + 1)];
+    const next = ordered.find(clip => pending(clip) && abnormal(clip)) ?? ordered.find(pending);
     if (next) selectClip(next.clip_id, true);
+  }
+
+  function nextPendingAfter(clipId) {
+    const list = clips(), start = list.findIndex(clip => clip.clip_id === clipId);
+    return [...list.slice(start + 1), ...list.slice(0, start + 1)].find(pending) ?? null;
   }
 
   async function refreshAudit(f) {
@@ -418,6 +428,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
   async function confirmReview() {
     const f = session, clip = current(), draft = clip && draftForClip();
     if (!draft?.grade || f.saving || f.final) return;
+    let nextClip = null;
     f.saving = true; paintControls(); message("");
     try {
       const result = await api(`hospital/waveforms/${clip.clip_id}/review`, { method:"POST", body:{
@@ -428,13 +439,20 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       clip.review_status = result.review_status;
       draft.grade = null; draft.note = "";
       persistDraft();
-      paintNavigation(); message("定级和边界校准已写入复核记录。");
+      paintNavigation();
+      nextClip = nextPendingAfter(clip.clip_id);
       await refreshAudit(f);
+      message(nextClip
+        ? `定级和边界校准已写入；已切换到 ${nextClip.clip_code}。`
+        : "定级和边界校准已写入复核记录，本会话已无待复核切片。");
     } catch (error) {
       if (active() && session === f) message(error.message);
     } finally {
       f.saving = false;
-      if (active() && session === f) paintControls();
+      if (active() && session === f) {
+        paintControls();
+        if (nextClip) selectClip(nextClip.clip_id);
+      }
     }
   }
 
