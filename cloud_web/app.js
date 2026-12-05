@@ -87,6 +87,8 @@
   ];
 
   var AUTH_KEY = "swallowcare.cloudWeb.auth";
+  var SIDEBAR_KEY = "swallowcare.cloudWeb.sidebarCollapsed";
+  var SIDEBAR_BREAKPOINT = 1280;
   var ROLE_LABELS = {
     admin: "平台系统管理员",
     doctor: "临床医生",
@@ -102,6 +104,7 @@
       auth: null,
       currentView: "overview",
       selectedDeptId: "all",
+      sidebarCollapsed: false,
       backendSynced: false,
       departments: [],
       devices: [],
@@ -129,11 +132,100 @@
 
   var state = initialState();
   var isDeviceDetailDirty = false;
+  var sidebarPref = null;
   var backdropMouseDownTarget = null;
   var inFlightRawDownloads = new Set();
 
   function byId(id) {
     return document.getElementById(id);
+  }
+
+  function readSidebarPref() {
+    try {
+      var saved = window.localStorage.getItem(SIDEBAR_KEY);
+      if (saved === "1") return true;
+      if (saved === "0") return false;
+    } catch (err) {
+      return null;
+    }
+    return null;
+  }
+
+  function writeSidebarPref(collapsed) {
+    try {
+      window.localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0");
+    } catch (err) {
+      /* 隐私模式下 localStorage 不可用时，仅保留本次会话状态。 */
+    }
+  }
+
+  function hideSidebarTooltip() {
+    var tip = byId("sidebar-tooltip");
+    if (tip) tip.hidden = true;
+  }
+
+  function showSidebarTooltip(btn) {
+    if (!state.sidebarCollapsed || !btn) return;
+    var tip = byId("sidebar-tooltip");
+    if (!tip) return;
+    var label = btn.getAttribute("data-label") || btn.textContent.trim();
+    var countEl = btn.querySelector(".nav-count");
+    var countText = countEl ? countEl.textContent.trim() : "";
+    tip.textContent = countText && countText !== "0" ? label + " · " + countText : label;
+    tip.hidden = false;
+    var rect = btn.getBoundingClientRect();
+    tip.style.left = Math.round(rect.right + 10) + "px";
+    tip.style.top = Math.round(rect.top + rect.height / 2) + "px";
+  }
+
+  function applySidebarCollapsed(collapsed) {
+    state.sidebarCollapsed = Boolean(collapsed);
+    var sidebar = byId("app-sidebar");
+    var toggle = byId("btn-toggle-sidebar");
+    if (sidebar) sidebar.classList.toggle("is-collapsed", state.sidebarCollapsed);
+    if (toggle) {
+      toggle.setAttribute("aria-expanded", state.sidebarCollapsed ? "false" : "true");
+      var actionLabel = state.sidebarCollapsed ? "展开目录" : "收起目录";
+      toggle.setAttribute("aria-label", actionLabel);
+      toggle.setAttribute("title", actionLabel);
+    }
+    hideSidebarTooltip();
+  }
+
+  function updateNavTitles() {
+    document.querySelectorAll("#main-nav-list .nav-btn").forEach(function (btn) {
+      var label = btn.getAttribute("data-label") || "";
+      var countEl = btn.querySelector(".nav-count");
+      var countText = countEl ? countEl.textContent.trim() : "";
+      btn.setAttribute("title", countText && countText !== "0" ? label + " · " + countText : label);
+    });
+  }
+
+  function renderScopeSelect(authed) {
+    var select = byId("scope-dept-select");
+    if (!select) return;
+    if (!authed) {
+      select.innerHTML = '<option value="all">请先以管理员身份登录</option>';
+      select.disabled = true;
+      select.setAttribute("data-signature", "signed-out");
+      return;
+    }
+
+    var signature = "all|" + state.departments.map(function (dept) { return dept.id; }).join("|");
+    if (select.getAttribute("data-signature") !== signature) {
+      var options = '<option value="all">全部 ' + state.departments.length + " 个协作科室</option>";
+      options += state.departments.map(function (dept) {
+        var reportCount = state.reports.filter(function (r) { return r.deptId === dept.id; }).length;
+        return '<option value="' + escapeHtml(dept.id) + '">' + escapeHtml(dept.shortName || dept.name) + "（" + reportCount + "）</option>";
+      }).join("");
+      select.innerHTML = options;
+      select.setAttribute("data-signature", signature);
+    }
+    select.disabled = false;
+    if (state.selectedDeptId !== "all" && !state.departments.some(function (dept) { return dept.id === state.selectedDeptId; })) {
+      state.selectedDeptId = "all";
+    }
+    select.value = state.selectedDeptId;
   }
 
   function isAuthed() {
@@ -615,7 +707,6 @@
     });
 
     byId("page-title").textContent = VIEW_TITLES[state.currentView] || "数据总览";
-    var resetBtn = byId("btn-reset-dept");
 
     if (!authed) {
       byId("nav-count-devices").textContent = "0";
@@ -626,8 +717,8 @@
       if (rawDotOff) rawDotOff.style.display = "none";
       byId("dept-filter-list").innerHTML =
         '<li><span class="cell-muted" style="display: block; padding: 6px 10px; font-size: 12px;">登录后显示协作机构</span></li>';
-      byId("scope-pill-text").textContent = "请先以管理员身份登录";
-      if (resetBtn) resetBtn.hidden = true;
+      renderScopeSelect(false);
+      updateNavTitles();
       return;
     }
 
@@ -648,6 +739,7 @@
     if (rawDot) {
       rawDot.style.display = pendingRawCount > 0 ? "inline-block" : "none";
     }
+    updateNavTitles();
 
     var totalAllReports = state.reports.length;
     var deptHtml =
@@ -676,15 +768,7 @@
         "</button></li>";
     });
     byId("dept-filter-list").innerHTML = deptHtml;
-
-    if (state.selectedDeptId === "all") {
-      byId("scope-pill-text").textContent = "当前范围：全部 " + state.departments.length + " 个协作科室";
-      resetBtn.hidden = true;
-    } else {
-      var activeDept = getDeptById(state.selectedDeptId);
-      byId("scope-pill-text").textContent = "当前筛选：" + (activeDept ? activeDept.name : "");
-      resetBtn.hidden = false;
-    }
+    renderScopeSelect(true);
   }
 
   /* 栏目 1：数据总览渲染 */
@@ -2270,6 +2354,37 @@
       backdropMouseDownTarget = e.target;
     });
 
+    var sidebarToggle = byId("btn-toggle-sidebar");
+    if (sidebarToggle) {
+      sidebarToggle.addEventListener("click", function () {
+        sidebarPref = !state.sidebarCollapsed;
+        writeSidebarPref(sidebarPref);
+        applySidebarCollapsed(sidebarPref);
+      });
+    }
+
+    var navList = byId("main-nav-list");
+    if (navList) {
+      navList.addEventListener("mouseover", function (e) {
+        var btn = e.target.closest(".nav-btn");
+        if (btn) showSidebarTooltip(btn);
+      });
+      navList.addEventListener("mouseout", function (e) {
+        var btn = e.target.closest(".nav-btn");
+        if (btn && !btn.contains(e.relatedTarget)) hideSidebarTooltip();
+      });
+      navList.addEventListener("focusin", function (e) {
+        var btn = e.target.closest(".nav-btn");
+        if (btn) showSidebarTooltip(btn);
+      });
+      navList.addEventListener("focusout", hideSidebarTooltip);
+    }
+
+    window.addEventListener("resize", function () {
+      if (sidebarPref === null) applySidebarCollapsed(window.innerWidth < SIDEBAR_BREAKPOINT);
+      hideSidebarTooltip();
+    });
+
     byId("main-nav-list").addEventListener("click", function (e) {
       if (!isAuthed()) return;
       var btn = e.target.closest(".nav-btn");
@@ -2291,9 +2406,9 @@
       renderAll();
     });
 
-    byId("btn-reset-dept").addEventListener("click", function () {
+    byId("scope-dept-select").addEventListener("change", function (e) {
       if (!isAuthed()) return;
-      state.selectedDeptId = "all";
+      state.selectedDeptId = e.target.value || "all";
       state.reportPage = 1;
       state.rawPage = 1;
       renderAll();
@@ -2859,6 +2974,8 @@
   }
 
   function init() {
+    sidebarPref = readSidebarPref();
+    applySidebarCollapsed(sidebarPref === null ? window.innerWidth < SIDEBAR_BREAKPOINT : sidebarPref);
     var cached = readAuth();
     if (cached && cached.token && cached.user && cached.user.role === "admin") {
       state.auth = cached;

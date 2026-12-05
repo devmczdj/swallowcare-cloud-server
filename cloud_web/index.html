@@ -8,59 +8,65 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- 左侧 188px 暖石书签目录 -->
-    <aside class="sidebar" aria-label="主导航与协作科室筛选">
+    <!-- 左侧暖石书签目录（可收起为 56px 图标栏） -->
+    <aside class="sidebar" id="app-sidebar" aria-label="主导航与协作科室筛选">
       <div class="brand-box">
-        <h1 class="brand-title">咽安护数据中心</h1>
-        <p class="brand-subtitle">云端数据管理平台</p>
+        <span class="brand-mark" aria-hidden="true">咽</span>
+        <div class="brand-text">
+          <h1 class="brand-title">咽安护数据中心</h1>
+          <p class="brand-subtitle">云端数据管理平台</p>
+        </div>
+        <button type="button" class="sidebar-toggle" id="btn-toggle-sidebar" aria-expanded="true" aria-controls="main-nav-list" aria-label="收起目录" title="收起目录">
+          <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg>
+        </button>
       </div>
 
       <div class="sidebar-section">
         <p class="sidebar-heading">账本目录</p>
         <ul class="nav-list" id="main-nav-list">
           <li>
-            <button type="button" class="nav-btn is-active" data-view="overview">
-              <span class="nav-btn-label">数据总览</span>
+            <button type="button" class="nav-btn is-active" data-view="overview" data-label="数据总览" title="数据总览">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20" focusable="false"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/></svg></span>
+              <span class="nav-btn-label"><span class="nav-label-text">数据总览</span></span>
             </button>
           </li>
           <li>
-            <button type="button" class="nav-btn" data-view="devices">
-              <span class="nav-btn-label">设备管理</span>
+            <button type="button" class="nav-btn" data-view="devices" data-label="设备管理" title="设备管理">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20" focusable="false"><rect x="3" y="5" width="14" height="10" rx="2"/><path d="M7 9h6M7 12h4"/><path d="M10 5V2.5"/></svg></span>
+              <span class="nav-btn-label"><span class="nav-label-text">设备管理</span></span>
               <span class="nav-count mono" id="nav-count-devices">0</span>
             </button>
           </li>
           <li>
-            <button type="button" class="nav-btn" data-view="reports">
-              <span class="nav-btn-label">评估报告</span>
+            <button type="button" class="nav-btn" data-view="reports" data-label="评估报告" title="评估报告">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20" focusable="false"><path d="M5 2.5h6l4 4v11H5z"/><path d="M11 2.5v4h4M7.5 10h5M7.5 13h5"/></svg></span>
+              <span class="nav-btn-label"><span class="nav-label-text">评估报告</span></span>
               <span class="nav-count mono" id="nav-count-reports">0</span>
             </button>
           </li>
           <li>
-            <button type="button" class="nav-btn" data-view="raw">
+            <button type="button" class="nav-btn" data-view="raw" data-label="原始文件" title="原始文件">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20" focusable="false"><path d="M2.5 10h3l1.5-4 3 8 2-6 1.5 2h4"/></svg></span>
               <span class="nav-btn-label">
-                <span>原始文件</span>
+                <span class="nav-label-text">原始文件</span>
                 <span class="dot-cinnabar" id="nav-dot-raw" title="存在待重传波形"></span>
               </span>
               <span class="nav-count mono" id="nav-count-raw">0</span>
             </button>
           </li>
           <li>
-            <button type="button" class="nav-btn" data-view="members">
-              <span class="nav-btn-label">成员与记录</span>
+            <button type="button" class="nav-btn" data-view="members" data-label="成员与记录" title="成员与记录">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 20 20" focusable="false"><circle cx="7.5" cy="7" r="2.5"/><path d="M3 16c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4"/><circle cx="14" cy="8" r="2"/><path d="M12.5 12.5c2.4-.2 4.5 1 4.5 3.5"/></svg></span>
+              <span class="nav-btn-label"><span class="nav-label-text">成员与记录</span></span>
               <span class="nav-count mono" id="nav-count-members">0</span>
             </button>
           </li>
         </ul>
       </div>
 
-      <div class="sidebar-section">
+      <div class="sidebar-section sidebar-section-dept">
         <p class="sidebar-heading">按协作科室筛选</p>
         <ul class="dept-filter-list" id="dept-filter-list"></ul>
-      </div>
-
-      <div class="sidebar-footnote">
-        <div class="sidebar-footnote-title">平台职责边界</div>
-        <div>信号滤波与吞咽识别均在科室上位机完成；本中心仅负责校验码核对、归档存储、设备绑定与权限隔离。</div>
       </div>
     </aside>
 
@@ -69,10 +75,10 @@
       <header class="top-bar">
         <div class="top-bar-left">
           <h2 class="page-title" id="page-title">数据总览</h2>
-          <div class="scope-pill" id="scope-pill">
-            <span id="scope-pill-text">当前范围：全部协作科室</span>
-            <button type="button" class="scope-reset-btn" id="btn-reset-dept" hidden>切回全部科室</button>
-          </div>
+          <label class="scope-select-wrap">
+            <span class="visually-hidden">协作科室范围</span>
+            <select class="scope-select" id="scope-dept-select" aria-label="协作科室范围"></select>
+          </label>
           <div class="top-bar-actions">
             <div class="sync-indicator" id="sync-indicator">
               <span class="dot-qingdai" id="sync-dot"></span>
@@ -367,6 +373,8 @@
     </div>
   </div>
 
+  <div class="sidebar-tooltip" id="sidebar-tooltip" role="tooltip" hidden></div>
+
   <!-- 弹窗 1：使用引导说明（CW-00） -->
   <div class="modal-backdrop" id="modal-guide" aria-hidden="true">
     <div class="modal-dialog modal-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title">
@@ -397,6 +405,11 @@
             <div class="arch-step-name">微信小程序查阅端</div>
             <div class="arch-step-desc">受试者凭设备管理中已绑定的本人或家属手机号登录，纯只读查阅本人评估报告与恢复趋势，不可下载原始波形。</div>
           </div>
+        </div>
+
+        <div class="calm-notice guide-boundary-note">
+          <strong>平台职责边界</strong><br>
+          信号滤波与吞咽识别均在科室上位机完成；本中心仅负责校验码核对、归档存储、设备绑定与权限隔离。
         </div>
 
         <p class="detail-section-title">二、日常四步免说明书操作路径</p>

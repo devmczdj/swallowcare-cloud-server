@@ -1,5 +1,20 @@
 /* 咽安护数据中心 - 方案三：青黛暖石（极简目录账本式） */
 
+:root {
+  --text-primary: #1C1B18;
+  --text-secondary: #767069;
+  --text-muted: #948E86;
+  --text-faint: #A8A29A;
+  --line: #E2DDD3;
+  --surface-warm: #F9F7F2;
+  --surface-stone: #F3F0E9;
+  --surface-hover: #EBE7DF;
+  --surface-accent: #EAF0F1;
+  --accent: #2E535E;
+  --accent-soft: #92AAB2;
+  --danger: #B84A39;
+}
+
 *,
 *::before,
 *::after {
@@ -114,11 +129,35 @@ textarea:focus-visible {
   top: 0;
   height: 100vh;
   overflow-y: auto;
+  transition: width 0.18s ease, flex-basis 0.18s ease;
 }
 
 .brand-box {
-  padding: 16px 14px 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 12px;
   border-bottom: 1px solid #E2DDD3;
+}
+
+.brand-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.brand-mark {
+  display: none;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #92AAB2;
+  border-radius: 7px;
+  background: #EAF0F1;
+  color: #2E535E;
+  font-size: 13px;
+  font-weight: 700;
+  flex: none;
 }
 
 .brand-title {
@@ -132,8 +171,116 @@ textarea:focus-visible {
 .brand-subtitle {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #55514B;
+  color: var(--text-secondary);
   line-height: 1.4;
+}
+
+.sidebar-toggle {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.sidebar-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.sidebar-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.18s ease;
+}
+
+.sidebar.is-collapsed {
+  width: 56px;
+  flex: 0 0 56px;
+}
+
+.sidebar.is-collapsed .brand-box {
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 8px;
+}
+
+.sidebar.is-collapsed .brand-text,
+.sidebar.is-collapsed .sidebar-section-dept,
+.sidebar.is-collapsed .sidebar-heading {
+  display: none;
+}
+
+.sidebar.is-collapsed .brand-mark {
+  display: inline-flex;
+}
+
+.sidebar.is-collapsed .sidebar-toggle svg {
+  transform: rotate(180deg);
+}
+
+.sidebar.is-collapsed .sidebar-section {
+  padding: 10px 8px;
+}
+
+.sidebar.is-collapsed .nav-btn {
+  justify-content: center;
+  padding: 9px 0;
+}
+
+.sidebar.is-collapsed .nav-btn-label {
+  display: none;
+}
+
+.sidebar.is-collapsed .nav-count {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border: 1px solid var(--accent-soft);
+  border-radius: 8px;
+  background: var(--surface-accent);
+  color: var(--accent);
+  font-size: 9px;
+  line-height: 13px;
+  text-align: center;
+}
+
+.sidebar.is-collapsed .nav-btn.is-active .nav-count {
+  background: #FFFFFF;
+}
+
+.sidebar.is-collapsed #nav-dot-raw {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+}
+
+.sidebar-tooltip {
+  position: fixed;
+  z-index: 1200;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--text-primary);
+  color: #FFFFFF;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateY(-50%);
 }
 
 .sidebar-section {
@@ -204,6 +351,23 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.nav-icon {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.nav-icon svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .nav-count {
   font-size: 12px;
   color: #55514B;
@@ -270,24 +434,58 @@ textarea:focus-visible {
   line-height: 1.3;
 }
 
-.scope-pill {
+.scope-select-wrap {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
+}
+
+.scope-select-wrap::after {
+  content: "";
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  color: #2E535E;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.scope-select {
+  appearance: none;
+  -webkit-appearance: none;
+  max-width: 240px;
+  padding: 4px 26px 4px 10px;
+  border: 1px solid #92AAB2;
   border-radius: 6px;
   background: #EAF0F1;
   color: #2E535E;
   font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-overflow: ellipsis;
 }
 
-.scope-reset-btn {
-  border: none;
-  background: transparent;
-  color: #2E535E;
-  padding: 0;
-  font-size: 12px;
-  text-decoration: underline;
+.scope-select:disabled {
+  color: var(--text-secondary);
+  border-color: var(--line);
+  background: var(--surface-warm);
+  cursor: not-allowed;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
 }
 
 .top-bar-actions {
@@ -1187,6 +1385,10 @@ textarea:focus-visible {
   margin-bottom: 16px;
 }
 
+.guide-boundary-note {
+  margin: 0 0 16px;
+}
+
 .arch-step-cell {
   padding: 12px 13px;
   border-right: 1px solid #E2DDD3;
@@ -1441,6 +1643,56 @@ textarea:focus-visible {
     border-right: none;
     border-bottom: 1px solid #E2DDD3;
     overflow-y: visible;
+  }
+
+  .sidebar.is-collapsed {
+    width: 100%;
+    flex: none;
+  }
+
+  .sidebar.is-collapsed .brand-box {
+    flex-direction: row;
+    padding: 14px 12px;
+  }
+
+  .sidebar.is-collapsed .brand-text,
+  .sidebar.is-collapsed .sidebar-heading {
+    display: block;
+  }
+
+  .sidebar.is-collapsed .brand-mark,
+  .sidebar.is-collapsed .sidebar-section-dept,
+  .sidebar-toggle {
+    display: none;
+  }
+
+  .sidebar.is-collapsed .sidebar-section {
+    padding: 12px 8px;
+  }
+
+  .sidebar.is-collapsed .nav-btn {
+    justify-content: space-between;
+    padding: 8px 10px;
+  }
+
+  .sidebar.is-collapsed .nav-btn-label {
+    display: inline-flex;
+  }
+
+  .sidebar.is-collapsed .nav-count {
+    position: static;
+    min-width: 0;
+    height: auto;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
+  .sidebar.is-collapsed #nav-dot-raw {
+    position: static;
   }
 
   .top-bar,
