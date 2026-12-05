@@ -1256,11 +1256,18 @@
 
   /* 指标与暂定参考范围 */
   function buildIndicatorBarHtml(rangeDef, measuredValue) {
-    var reference = PROVISIONAL + " " + rangeDef.normalText.replace(/^正常\s*/, "");
+    var unitSuffix = rangeDef.unit ? " " + rangeDef.unit : "";
+    var rangeText = rangeDef.normalMin.toFixed(2) + "–" + rangeDef.normalMax.toFixed(2) + unitSuffix;
+    var reference = PROVISIONAL + " " + rangeText;
     if (!Number.isFinite(measuredValue)) {
-      return '<div class="indicator-item"><div class="indicator-top"><span class="indicator-name">' +
-        escapeHtml(rangeDef.label) + '</span><span class="indicator-reading">未测</span></div>' +
-        '<div class="ref-scale-caption">' + escapeHtml(reference) + "</div></div>";
+      return '<div class="indicator-item" role="group" aria-label="' + escapeHtml(rangeDef.label + " 未测，参考 " + rangeText) + '">' +
+        '<div class="indicator-top"><span class="indicator-name">' + escapeHtml(rangeDef.label) + "</span>" +
+        '<span class="indicator-reading is-muted">未测</span></div>' +
+        '<div class="ref-scale-caption">' +
+          '<span class="mono">' + rangeDef.scaleMin.toFixed(2) + escapeHtml(unitSuffix) + "</span>" +
+          '<span class="ref-range-label">参考 <span class="mono">' + escapeHtml(rangeText) + "</span></span>" +
+          '<span class="mono">' + rangeDef.scaleMax.toFixed(2) + escapeHtml(unitSuffix) + "</span>" +
+        "</div></div>";
     }
     var span = rangeDef.scaleMax - rangeDef.scaleMin;
     var bandLeft = Math.max(0, Math.min(100, ((rangeDef.normalMin - rangeDef.scaleMin) / span) * 100));
@@ -1271,18 +1278,21 @@
     dotPos = Math.max(2, Math.min(98, dotPos));
 
     var isOut = measuredValue < rangeDef.normalMin || measuredValue > rangeDef.normalMax;
-    var unitSuffix = rangeDef.unit ? " " + rangeDef.unit : "";
     var numStr = measuredValue.toFixed(2);
     var valText = numStr + unitSuffix;
     var stateText = isOut ? "超出暂定范围" : "位于暂定范围";
+    var statusText = isOut ? "超出" : "范围内";
+    var statusClass = isOut ? "is-out" : "is-in";
 
     return (
-      '<div class="indicator-item">' +
+      '<div class="indicator-item" role="group" aria-label="' + escapeHtml(rangeDef.label + " " + valText + "，参考 " + rangeText + "，" + stateText) + '">' +
         '<div class="indicator-top">' +
           '<span class="indicator-name">' + escapeHtml(rangeDef.label) + "</span>" +
-          '<span class="indicator-reading">' +
+          '<span class="indicator-reading ' + statusClass + '" title="' + escapeHtml(reference + "，" + stateText) + '">' +
             (isOut ? '<span class="dot-cinnabar"></span>' : '<span class="dot-qingdai"></span>') +
-            '<span>上报 <strong class="mono">' + escapeHtml(numStr) + "</strong>" + escapeHtml(unitSuffix) + "（" + escapeHtml(reference) + "，" + stateText + "）</span>" +
+            '<strong class="indicator-value mono">' + escapeHtml(numStr) + "</strong>" +
+            '<span class="indicator-unit">' + escapeHtml(unitSuffix.trim()) + "</span>" +
+            '<span class="indicator-status">' + statusText + "</span>" +
           "</span>" +
         "</div>" +
         '<div class="ref-slot">' +
@@ -1293,7 +1303,7 @@
         "</div>" +
         '<div class="ref-scale-caption">' +
           '<span><span class="mono">' + rangeDef.scaleMin.toFixed(2) + "</span>" + escapeHtml(unitSuffix) + "</span>" +
-          "<span>浅青黛色带：" + escapeHtml(reference) + "</span>" +
+          '<span class="ref-range-label">参考 <span class="mono">' + escapeHtml(rangeText) + "</span></span>" +
           '<span><span class="mono">' + rangeDef.scaleMax.toFixed(2) + "</span>" + escapeHtml(unitSuffix) + "</span>" +
         "</div>" +
       "</div>"
@@ -1455,9 +1465,9 @@
         '<h4 class="detail-section-title">各项指标与暂定参考范围</h4>' +
         '<div class="indicator-list">' + indicatorsHtml + "</div>" +
         '<div class="ref-legend-row">' +
-          '<span class="legend-item"><span class="legend-band-swatch"></span>暂定参考／待核实</span>' +
-          '<span class="legend-item"><span class="dot-qingdai"></span>位于暂定范围</span>' +
-          '<span class="legend-item"><span class="dot-cinnabar"></span>超出暂定范围</span>' +
+          '<span class="legend-item"><span class="legend-band-swatch"></span>色带为暂定参考／待核实范围</span>' +
+          '<span class="legend-item"><span class="dot-qingdai"></span>范围内</span>' +
+          '<span class="legend-item"><span class="dot-cinnabar"></span>超出范围</span>' +
         "</div>" +
       "</div>" +
 
