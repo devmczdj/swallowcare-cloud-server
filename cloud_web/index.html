@@ -73,18 +73,18 @@
             <span id="scope-pill-text">当前范围：全部协作科室</span>
             <button type="button" class="scope-reset-btn" id="btn-reset-dept" hidden>切回全部科室</button>
           </div>
+          <div class="top-bar-actions">
+            <div class="sync-indicator" id="sync-indicator">
+              <span class="dot-qingdai" id="sync-dot"></span>
+              <span id="sync-status-text">等待管理员登录连接云端</span>
+            </div>
+            <a href="/console/" class="btn btn-soft" id="link-clinical-console">临床控制台</a>
+            <button type="button" class="btn btn-soft" id="btn-open-guide">使用引导说明</button>
+          </div>
         </div>
-        <div class="top-bar-right">
-          <div class="sync-indicator" id="sync-indicator">
-            <span class="dot-qingdai" id="sync-dot"></span>
-            <span id="sync-status-text">等待管理员登录连接云端</span>
-          </div>
-          <a href="/console/" class="btn btn-soft" id="link-clinical-console">临床控制台</a>
-          <button type="button" class="btn btn-soft" id="btn-open-guide">使用引导说明</button>
-          <div class="identity-chip" id="identity-chip">
-            <span class="identity-text" id="identity-text">未登录</span>
-            <button type="button" class="btn btn-sm" id="btn-identity-action">登录</button>
-          </div>
+        <div class="identity-chip" id="identity-chip">
+          <span class="identity-text" id="identity-text">未登录</span>
+          <button type="button" class="btn btn-sm" id="btn-identity-action">登录</button>
         </div>
       </header>
 
