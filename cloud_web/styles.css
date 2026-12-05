@@ -379,22 +379,6 @@ textarea:focus-visible {
   color: #2E535E;
 }
 
-.sidebar-footnote {
-  margin-top: auto;
-  padding: 12px 14px;
-  font-size: 12px;
-  color: #55514B;
-  line-height: 1.5;
-  background: #F3F0E9;
-}
-
-.sidebar-footnote-title {
-  color: #55514B;
-  font-weight: 600;
-  margin-bottom: 3px;
-  font-size: 12px;
-}
-
 /* 主工作区 */
 .main-stage {
   flex: 1;
@@ -1135,6 +1119,30 @@ textarea:focus-visible {
   color: var(--text-secondary);
 }
 
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mini-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-warm);
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.mini-tag.is-muted {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
 .status-inline {
   display: inline-flex;
   align-items: center;
@@ -1199,6 +1207,34 @@ textarea:focus-visible {
   font-size: 14px;
   font-weight: 700;
   color: var(--text-primary);
+}
+
+.detail-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.detail-section-head .detail-section-title {
+  margin-bottom: 0;
+}
+
+.log-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.log-note summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+.log-note span {
+  display: block;
+  margin-top: 3px;
 }
 
 .kv-grid {
@@ -1563,6 +1599,43 @@ textarea:focus-visible {
   margin: 0 0 16px;
 }
 
+.guide-role-block {
+  margin-bottom: 16px;
+}
+
+.guide-role-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.guide-role-row {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-warm);
+}
+
+.guide-role-name {
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.guide-role-line {
+  margin: 2px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.guide-role-line span {
+  display: inline-block;
+  min-width: 48px;
+  color: var(--text-muted);
+}
+
 .arch-step-cell {
   padding: 12px 13px;
   border-right: 1px solid #E2DDD3;
@@ -1915,6 +1988,10 @@ textarea:focus-visible {
   }
 
   .arch-step-list {
+    grid-template-columns: 1fr;
+  }
+
+  .guide-role-list {
     grid-template-columns: 1fr;
   }
 }

@@ -64,25 +64,33 @@
       role: "平台系统管理员",
       roleKey: "admin",
       allowedScope: "管理各协作机构名录、登记与解除绑定采集设备、维护成员账号、查阅与导出全平台操作记录",
-      boundary: "严禁修改任何评估指标数值，平台不设任何云端信号重算入口"
+      boundary: "严禁修改任何评估指标数值，平台不设任何云端信号重算入口",
+      allowedTags: ["科室名录", "设备绑定", "成员账号", "操作记录"],
+      boundaryTags: ["不改指标", "不重算信号"]
     },
     {
       role: "临床医生 / 言语治疗师",
       roleKey: "clinician",
       allowedScope: "查看与导出本科室评估报告、复核专业版波形事件与吞咽指标、签发干预处方并留存审计签名",
-      boundary: "跨机构数据严格隔离，不可查看其他医院受试者记录，不可篡改原始采集字节"
+      boundary: "跨机构数据严格隔离，不可查看其他医院受试者记录，不可篡改原始采集字节",
+      allowedTags: ["导出报告", "复核波形", "签发处方"],
+      boundaryTags: ["跨院隔离", "原始字节只读"]
     },
     {
       role: "临床护士",
       roleKey: "nurse",
       allowedScope: "在本科室控制台巡检电极阻抗、核对 SD 离线导入与 2 分钟床旁回访任务",
-      boundary: "仅限本科室护理监测与回访登记，不可签发临床诊断或修改专业波形分段"
+      boundary: "仅限本科室护理监测与回访登记，不可签发临床诊断或修改专业波形分段",
+      allowedTags: ["电极阻抗", "离线导入", "床旁回访"],
+      boundaryTags: ["不签发诊断", "不改波形分段"]
     },
     {
       role: "受试者与家属查阅端",
       roleKey: "patient",
       allowedScope: "凭实名账号与密码在患者端/小程序端只读查阅本人历史评估结果与临床处方",
-      boundary: "纯只读查阅本人摘要报告，不可进入临床控制台或下载原始生理波形"
+      boundary: "纯只读查阅本人摘要报告，不可进入临床控制台或下载原始生理波形",
+      allowedTags: ["本人报告", "历史趋势"],
+      boundaryTags: ["纯只读", "不下载原始波形"]
     }
   ];
 
@@ -386,6 +394,46 @@
 
   function detailCloseButton(kind) {
     return '<button type="button" class="detail-close-btn" data-close-detail="' + kind + '" aria-label="关闭详情" title="关闭详情（Esc）">×</button>';
+  }
+
+  function tagListHtml(tags, muted) {
+    return '<div class="tag-row">' + tags.map(function (tag) {
+      return '<span class="mini-tag' + (muted ? " is-muted" : "") + '">' + escapeHtml(tag) + "</span>";
+    }).join("") + "</div>";
+  }
+
+  function humanizeLogDetail(text) {
+    return String(text || "")
+      .replace(/复核了波形切片\s*/g, "复核 ")
+      .replace(/\bconfirmed_high_risk\b/g, "确认高危")
+      .replace(/\bartifact_dismissed\b/g, "判为伪影")
+      .replace(/\bartifact\b/g, "伪影")
+      .replace(/\bpending\b/g, "待复核")
+      .replace(/\bnormal\b/g, "正常")
+      .replace(/\bsynced\b/g, "已同步");
+  }
+
+  function formatLogDetail(text) {
+    var raw = String(text || "");
+    var noteMatch = raw.match(/（备注：([\s\S]*?)）/);
+    var main = noteMatch ? raw.replace(noteMatch[0], "") : raw;
+    var html = escapeHtml(humanizeLogDetail(main));
+    if (noteMatch) {
+      html += '<details class="log-note"><summary>备注</summary><span>' + escapeHtml(noteMatch[1]) + "</span></details>";
+    }
+    return html;
+  }
+
+  function renderGuideRoleBoundaries() {
+    var el = byId("guide-role-boundaries");
+    if (!el) return;
+    el.innerHTML = ROLE_BOUNDARIES.map(function (rb) {
+      return '<div class="guide-role-row">' +
+        '<div class="guide-role-name">' + escapeHtml(rb.role) + "</div>" +
+        '<p class="guide-role-line"><span>日常操作</span>' + escapeHtml(rb.allowedScope) + "</p>" +
+        '<p class="guide-role-line"><span>数据边界</span>' + escapeHtml(rb.boundary) + "</p>" +
+      "</div>";
+    }).join("");
   }
 
   function focusRecord(kind, id, fallback) {
@@ -1153,7 +1201,6 @@
 
     var rebindHtml = state.departments.length > 0
       ? '<div class="form-stack" style="margin-top: 12px;">' +
-          '<div class="calm-notice">调整协作科室归属与工作站工位后会立即持久化到数据库并记入审计日志。</div>' +
           '<div class="form-row-2">' +
             '<div class="field-group">' +
               '<label class="field-label" for="rebind-dept-select">目标协作科室</label>' +
@@ -1691,8 +1738,12 @@
     var recLines = rawFile.receivedChecksum
       ? splitChecksumTwoLines(rawFile.receivedChecksum)
       : { line1: available ? "下载时校验实际字节" : "暂无可核验原件", line2: "" };
-    var verifyHeadline = available ? "原件已登记，下载时实时校验 SHA-256"
-      : isPending ? "上传中断待重传" : "无关联原件";
+    var verified = Boolean(rawFile.receivedChecksum && rawFile.expectedChecksum && rawFile.receivedChecksum === rawFile.expectedChecksum);
+    var verifyBadge = verified
+      ? '<span class="status-badge is-normal"><span class="dot-qingdai"></span>一致</span>'
+      : isPending
+        ? '<span class="status-badge is-attention"><span class="dot-cinnabar"></span>待重传</span>'
+        : '<span class="status-badge is-muted">未核验</span>';
     var volumeDesc = archiveVolumes(rawFile);
 
     byId("raw-detail-pane").innerHTML =
@@ -1723,18 +1774,24 @@
             '<div class="kv-val">' + escapeHtml(volumeDesc) + "</div>" +
           "</div>" +
           '<div class="kv-item kv-item-full">' +
-            '<div class="kv-label">四通道采样与连续性记录</div>' +
-            '<div class="kv-val cell-secondary">喉部起伏 <span class="mono">200Hz</span> + 吞咽声音 <span class="mono">8000Hz</span> + 双路肌电 <span class="mono">1000Hz</span>（微秒单时钟域）。' + escapeHtml(rawFile.note) + "</div>" +
+            '<div class="kv-label">四通道采样</div>' +
+            '<div class="tag-row" title="' + escapeHtml("微秒单时钟域。" + rawFile.note) + '">' +
+              '<span class="mini-tag">喉部 200Hz</span>' +
+              '<span class="mini-tag">声音 8kHz</span>' +
+              '<span class="mini-tag">肌电 1kHz</span>' +
+            "</div>" +
           "</div>" +
         "</div>" +
       "</div>" +
 
       '<div class="detail-block">' +
-        '<h4 class="detail-section-title"><span class="mono">64</span> 位防篡改校验码双行完整核对结果</h4>' +
-        '<div style="margin-bottom: 8px;">' + verifyHeadline + "</div>" +
+        '<div class="detail-section-head">' +
+          '<h4 class="detail-section-title">校验码核对</h4>' +
+          verifyBadge +
+        "</div>" +
 
         '<div class="checksum-box">' +
-          '<div class="checksum-box-label">上位机上传声明校验码（共 <span class="mono">64</span> 位，双行完整无截断）</div>' +
+          '<div class="checksum-box-label">上位机声明 · SHA-256</div>' +
           '<div class="checksum-lines mono">' +
             '<span class="checksum-line">' + escapeHtml(expLines.line1) + "</span>" +
             '<span class="checksum-line">' + escapeHtml(expLines.line2) + "</span>" +
@@ -1742,7 +1799,7 @@
         "</div>" +
 
         '<div class="checksum-box">' +
-          '<div class="checksum-box-label">云端接收落盘实测校验码（共 <span class="mono">64</span> 位，双行完整无截断）</div>' +
+          '<div class="checksum-box-label">云端落盘 · SHA-256</div>' +
           '<div class="checksum-lines ' + (isPending ? "" : "mono") + '">' +
             '<span class="checksum-line">' + escapeHtml(recLines.line1) + "</span>" +
             '<span class="checksum-line">' + escapeHtml(recLines.line2) + "</span>" +
@@ -1771,7 +1828,8 @@
         log.role,
         log.deptName,
         log.actionType,
-        log.detail
+        log.detail,
+        humanizeLogDetail(log.detail)
       ].join(" ").toLowerCase();
       return hay.indexOf(kw) !== -1;
     });
@@ -1821,8 +1879,8 @@
         "<tr>" +
           "<td><strong>" + escapeHtml(rb.role) + "</strong></td>" +
           "<td>" + (dynamicCountHtml[rb.roleKey] || "—") + "</td>" +
-          "<td>" + escapeHtml(rb.allowedScope) + "</td>" +
-          '<td class="cell-secondary">' + escapeHtml(rb.boundary) + "</td>" +
+          "<td>" + tagListHtml(rb.allowedTags || []) + "</td>" +
+          '<td class="cell-secondary">' + tagListHtml(rb.boundaryTags || [], true) + "</td>" +
         "</tr>"
       );
     }).join("");
@@ -1869,7 +1927,7 @@
               escapeHtml(log.actionType) +
             "</span>" +
           "</td>" +
-          "<td>" + escapeHtml(detailText) + "</td>" +
+          "<td>" + formatLogDetail(detailText) + "</td>" +
         "</tr>"
       );
     }).join("");
@@ -2275,15 +2333,18 @@
     state.operationLogs = operationLogs;
     state.uploadTrend14d = buildTrend14d(reports, departments);
 
-    if (!devices.some(function (d) { return d.id === state.selectedDeviceId; })) {
-      state.selectedDeviceId = devices[0] ? devices[0].id : "";
+    if (state.selectedDeviceId && !devices.some(function (d) { return d.id === state.selectedDeviceId; })) {
+      state.selectedDeviceId = "";
+      state.deviceDetailOpen = false;
       isDeviceDetailDirty = false;
     }
-    if (!reports.some(function (r) { return r.reportId === state.selectedReportId; })) {
-      state.selectedReportId = reports[0] ? reports[0].reportId : "";
+    if (state.selectedReportId && !reports.some(function (r) { return r.reportId === state.selectedReportId; })) {
+      state.selectedReportId = "";
+      state.reportDetailOpen = false;
     }
-    if (!rawFiles.some(function (f) { return f.rawId === state.selectedRawId; })) {
-      state.selectedRawId = rawFiles[0] ? rawFiles[0].rawId : "";
+    if (state.selectedRawId && !rawFiles.some(function (f) { return f.rawId === state.selectedRawId; })) {
+      state.selectedRawId = "";
+      state.rawDetailOpen = false;
     }
 
     populateDeptSelects();
@@ -2711,7 +2772,7 @@
             }
           }).then(function () {
             isDeviceDetailDirty = false;
-            showToast("设备 " + rbDev.id + " 已保存科室与工位分配，并已记入后端审计日志。");
+            showToast("已保存，已记入操作记录。");
             return syncLiveBackend();
           }).catch(function (err) {
             showToast(err.message || "保存科室分配失败。", true);
@@ -2913,7 +2974,7 @@
           }
         }).then(function () {
           isDeviceDetailDirty = false;
-          showToast("已保存设备 " + devId + " 的只读查阅授权修改。");
+          showToast("已保存，已记入操作记录。");
           return syncLiveBackend();
         }).catch(function (err) {
           showToast(err.message || "授权修改失败。", true);
@@ -3133,9 +3194,9 @@
 
     byId("btn-export-logs").addEventListener("click", function () {
       var logsToExport = getFilteredLogs();
-      var headers = ["记录编号", "发生时间", "操作人员", "成员角色", "所属协作科室", "动作类型", "全白话操作详情"];
+      var headers = ["记录编号", "发生时间", "操作人员", "成员角色", "所属协作科室", "动作类型", "操作详情"];
       var rows = logsToExport.map(function (l) {
-        return [l.id, l.time, l.operator, l.role, l.deptName, l.actionType, maskPhone(l.detail)];
+        return [l.id, l.time, l.operator, l.role, l.deptName, l.actionType, humanizeLogDetail(maskPhone(l.detail))];
       });
       var filename = "咽安护平台操作记录_" + logsToExport.length + "条.csv";
       triggerCsvDownload(filename, headers, rows);
@@ -3145,7 +3206,7 @@
         appendLocalExportLog(logDept.id, logDept.name, "导出了平台操作记录表格共 " + logsToExport.length + " 条。");
         if (state.currentView === "members") renderMembersAndLogs();
       }
-      showToast("已导出 " + logsToExport.length + " 条全白话操作记录表格。");
+      showToast("已导出 " + logsToExport.length + " 条操作记录表格。");
     });
   }
 
@@ -3159,6 +3220,7 @@
       writeAuth(null);
     }
     renderIdentity();
+    renderGuideRoleBoundaries();
     populateDeptSelects();
     bindEvents();
     renderAll();

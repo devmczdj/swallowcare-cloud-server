@@ -145,7 +145,6 @@
           <div>
             <h3 class="section-bar-title">最近上传登记簿</h3>
           </div>
-          <span class="section-bar-sub" id="overview-recent-sub">由各协作科室上位机单向加密上传，点击查看报告可直达对应受试者档案</span>
         </div>
 
         <div class="table-scroll">
@@ -301,7 +300,7 @@
       <section class="view-section" id="view-members">
         <div class="section-bar">
           <div>
-            <h3 class="section-bar-title">四类成员角色与数据保护边界</h3>
+            <h3 class="section-bar-title">成员角色与数据边界</h3>
             <div class="section-bar-sub" id="member-summary-sub"></div>
           </div>
           <div class="toolbar-right">
@@ -319,8 +318,8 @@
               <tr>
                 <th>成员角色</th>
                 <th>当前人数</th>
-                <th>允许执行的日常操作</th>
-                <th>严格数据保护边界</th>
+                <th>日常操作</th>
+                <th>数据边界</th>
               </tr>
             </thead>
             <tbody id="role-boundary-tbody"></tbody>
@@ -346,7 +345,7 @@
 
         <div class="toolbar-bar">
           <div class="toolbar-left">
-            <h3 class="pane-title">全白话操作记录</h3>
+            <h3 class="pane-title">操作记录</h3>
             <input
               type="search"
               class="search-input"
@@ -368,7 +367,7 @@
                 <th>操作人员与角色</th>
                 <th>所属协作科室</th>
                 <th>动作类型</th>
-                <th>全白话操作详情</th>
+                <th>详情</th>
               </tr>
             </thead>
             <tbody id="log-tbody"></tbody>
@@ -384,11 +383,11 @@
   <div class="modal-backdrop" id="modal-guide" aria-hidden="true">
     <div class="modal-dialog modal-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title">
       <div class="modal-header">
-        <h3 class="modal-title" id="guide-modal-title">使用引导说明（咽安护四层协同与操作指引）</h3>
+        <h3 class="modal-title" id="guide-modal-title">使用引导说明</h3>
         <button type="button" class="modal-close" data-close-modal="modal-guide" aria-label="关闭">×</button>
       </div>
       <div class="modal-body">
-        <p class="detail-section-title">一、系统四层数据流向与职责边界（本中心坚持只存不管算）</p>
+        <p class="detail-section-title">数据从哪来、云端做什么</p>
         <div class="arch-step-list">
           <div class="arch-step-cell">
             <div class="arch-step-num">第一层 / 采集终端</div>
@@ -417,7 +416,12 @@
           信号滤波与吞咽识别均在科室上位机完成；本中心仅负责校验码核对、归档存储、设备绑定与权限隔离。
         </div>
 
-        <p class="detail-section-title">二、日常四步免说明书操作路径</p>
+        <div class="guide-role-block">
+          <p class="detail-section-title">四类成员能做什么</p>
+          <div class="guide-role-list" id="guide-role-boundaries"></div>
+        </div>
+
+        <p class="detail-section-title">日常四步</p>
         <div class="kv-grid">
           <div class="calm-notice">
             <strong>第一步：核对各科室今日上传</strong><br>
