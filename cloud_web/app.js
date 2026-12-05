@@ -2094,7 +2094,8 @@
     if (isAuthed()) {
       var user = state.auth.user;
       var org = user.hospital_name ? " · " + user.hospital_name : "";
-      textEl.textContent = user.display_name + "（" + (ROLE_LABELS[user.role] || user.role) + "）" + org;
+      var roleText = user.role === "admin" ? "" : "（" + (ROLE_LABELS[user.role] || user.role) + "）";
+      textEl.textContent = user.display_name + roleText + org;
       actionBtn.textContent = "退出";
     } else {
       textEl.textContent = "未登录";

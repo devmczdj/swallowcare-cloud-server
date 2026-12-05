@@ -21,15 +21,20 @@
           <a href="/web/" class="portal-link" id="web-link" hidden>数据中心</a>
           <button type="button" id="logout" hidden>退出登录</button></div>
       </div>
-      <div class="disclaimer"><div class="frame status-line">
-        <span><span class="icon icon-info icon-sm"></span><strong>非诊断声明</strong> 仅供筛查与复核参考，疑似信号建议结合 VFSS/FEES 复核</span>
-        <span><span class="icon icon-lock icon-sm"></span>上位机结果只读</span><span id="sync" role="status">请先登录</span>
-      </div></div>
     </div>
   </header>
   <main class="frame" id="main-content" tabindex="-1">
     <p id="notice" role="status" hidden></p>
     <div id="view"></div>
   </main>
+  <footer class="console-footer">
+    <div class="frame footer-inner">
+      <p class="footer-disclaimer"><span class="icon icon-info icon-sm"></span><span><strong>非诊断声明</strong> 仅供筛查与复核参考，疑似信号建议结合 VFSS/FEES 复核</span></p>
+      <div class="footer-meta">
+        <span><span class="icon icon-lock icon-sm"></span>上位机结果只读</span>
+        <span id="sync" role="status">请先登录</span>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>

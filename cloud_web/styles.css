@@ -1361,14 +1361,15 @@ textarea:focus-visible {
 .identity-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 4px 3px 10px;
-  background: #FFFFFF;
-  border: 1px solid #E2DDD3;
-  border-radius: 6px;
+  gap: 10px;
+  margin-inline-start: auto;
+  padding-inline-start: 14px;
+  border-inline-start: 1px solid #E2DDD3;
   font-size: 12px;
-  color: #1C1B18;
+  color: #55514B;
 }
+.identity-chip #identity-text { min-inline-size: 0; overflow-wrap: anywhere; }
+.identity-chip #btn-identity-action { flex: none; white-space: nowrap; }
 
 /* 响应式窄屏适配 */
 @media (max-width: 1120px) {
@@ -1436,6 +1437,11 @@ textarea:focus-visible {
   .top-bar,
   .toolbar-bar {
     padding: 12px 16px;
+  }
+
+  .identity-chip {
+    padding-inline-start: 0;
+    border-inline-start: 0;
   }
 
   .toolbar-left,
