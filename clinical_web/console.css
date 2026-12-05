@@ -496,16 +496,20 @@ table small { display: block; color: var(--muted); }
 .flow-steps .icon { width: 13px; height: 13px; vertical-align: -2px; color: var(--teal); }
 [data-clock] { font-variant-numeric: tabular-nums; }
 .flow-nav { justify-content: end; margin-top: 12px; }
-.nurse-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; margin: 10px 0; }
+.nurse-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 10px; margin: 10px 0; }
+.nurse-form > * { min-inline-size: 0; }
 .nurse-form label { display: grid; gap: 3px; font-size: 13px; }
 .nurse-page :is(textarea, input:not([type="checkbox"]), select) { width: 100%; padding: 6px; border: 1px solid var(--rule); border-radius: 4px; color: var(--ink); background: var(--paper); font: inherit; }
+.nurse-form textarea { min-inline-size: 0; resize: vertical; }
 .nurse-page :is(textarea, select, summary):focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 .nurse-page summary { cursor: pointer; }
 .nurse-page details .when-open { display: none; }
 .nurse-page details[open] .when-open { display: inline; }
 .nurse-page details[open] .when-closed { display: none; }
-.clip-picker { display: inline-flex; align-items: center; gap: 8px; }
-.clip-picker select { width: auto; max-width: 100%; }
+.clip-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block: 6px 8px; }
+.clip-tools > button { flex: none; }
+.clip-picker { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px; flex: 1 1 280px; min-inline-size: 0; white-space: nowrap; }
+.clip-picker select { inline-size: 100%; min-inline-size: 0; max-inline-size: 100%; }
 .traces { background: var(--bg); padding: 8px; }
 .trace-row { font-size: 12px; display: grid; align-items: center; grid-template-columns: 95px minmax(0, 1fr); border-bottom: 1px solid var(--rule); }
 .trace-row canvas { display: block; width: 100%; height: 38px; }

@@ -137,7 +137,7 @@ const prescriptionForm = () => `<form class="nurse-form" data-form="prescription
   ${field("CTAR 每组次数", "ctar_reps_per_set", 3, 15)}
   ${field("CTAR 保持秒数", "ctar_hold_sec", 3, 15)}
   <label>复诊时间（北京时间 UTC+8）<input name="followup_date" type="datetime-local" required></label>
-  <label>医嘱备注<textarea name="doctor_note" rows="2"></textarea></label>
+  <label class="form-wide">医嘱备注<textarea name="doctor_note" rows="2"></textarea></label>
   <div class="form-wide"><button type="submit" class="primary">${icon("clipboard-plus", "icon-sm")}确认签发处方</button></div>
 </form>`;
 
@@ -313,9 +313,12 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
       body.innerHTML = assessmentHTML(f.assessment);
     } else if (f.step === 2) {
       body.innerHTML = `<p class="subtle">${user.role === "nurse" ? "护士复核仅做 5s 切片快速核对，完整精读改判由医生/SLP 在专业详情页完成。" : "快速核对已上传切片。完整精读与改判在专业详情页进行。"}</p>
-        ${user.role !== "nurse" ? `<button type="button" data-action="professional">${icon("audio-waveform", "icon-sm")}进入专业详情页</button>` : ""}
-        ${f.clips.length ? `<label class="clip-picker">选择切片 <select data-clip>${f.clips.map(c =>
-          `<option value="${c.clip_id}" ${f.clip?.clip_id === c.clip_id ? "selected" : ""}>${escape(c.clip_code)} · ${eventLabels[c.ai_category] || "待核对"}</option>`).join("")}</select></label>
+        ${f.clips.length || user.role !== "nurse" ? `<div class="clip-tools">
+          ${user.role !== "nurse" ? `<button type="button" data-action="professional">${icon("audio-waveform", "icon-sm")}进入专业详情页</button>` : ""}
+          ${f.clips.length ? `<label class="clip-picker">选择切片 <select data-clip>${f.clips.map(c =>
+            `<option value="${c.clip_id}" ${f.clip?.clip_id === c.clip_id ? "selected" : ""}>${escape(c.clip_code)} · ${eventLabels[c.ai_category] || "待核对"}</option>`).join("")}</select></label>` : ""}
+        </div>` : ""}
+        ${f.clips.length ? `
           <p><strong>${eventLabels[f.clip.ai_category] || "事件待核对"}</strong> · ${escape(f.clip.trigger_time_label)} · 只读窗口 ${fmt(Math.min(5, f.clip.window_sec), 1)} s</p>
           <div class="traces" data-traces></div><p class="subtle">通道各自缩放，供核对已上传片段。</p>` : '<p>本会话没有已上传可核对的切片。</p>'}`;
       if (f.clip) drawClip(get("traces"), f.clip);
