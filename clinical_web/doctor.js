@@ -13,7 +13,7 @@ function patientButton(patient) {
     abnormal_shutdown: patient.latest_abnormal_shutdown,
   };
   const riskIcon = risk === "normal" ? "clipboard-check" : "flag";
-  return `<button class="patient-row" type="button" data-patient="${escape(patient.patient_id)}">
+  return `<button class="patient-row" type="button" data-patient="${escape(patient.patient_id)}" aria-pressed="false" aria-controls="doctor-report">
     <span class="patient-line"><strong>${escape(patient.masked_name)}</strong><span class="risk ${risk}">${icon(riskIcon)}${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></span>
     <span class="subtle">${escape(patient.patient_code)} · ${escape(patient.diagnosis)}</span>
     ${patient.latest_session_id ? syncBadge(latest) : `<span class="sync-chip">${icon("cloud-off", "icon-sm")}暂无会话</span>`}
@@ -98,8 +98,8 @@ function reportHTML({ assessment: a, patient, report, trends, user, unavailable 
 }
 
 export async function renderDoctor({ view, api, active, user, showStatus, professional, context, remember }) {
-  view.innerHTML = `<div class="doctor-layout"><aside class="patient-list"><h2>${icon("users-round")}患者切换</h2><div data-patients></div></aside>
-    <article class="report-sheet" aria-live="polite"><p>正在读取患者列表…</p></article></div>
+  view.innerHTML = `<div class="doctor-layout"><aside class="patient-list"><h2>${icon("users-round")}患者切换</h2><div data-patients role="group" aria-label="患者列表"></div></aside>
+    <article class="report-sheet" id="doctor-report" aria-live="polite"><p>正在读取患者列表…</p></article></div>
     <div class="print-controls" hidden><button type="button" data-action="close">${icon("clipboard-list", "icon-sm")}返回结论页</button>
     <button type="button" class="primary" data-action="print">${icon("file-text", "icon-sm")}打开系统打印预览</button></div>`;
   const report = view.querySelector(".report-sheet");
@@ -123,8 +123,7 @@ export async function renderDoctor({ view, api, active, user, showStatus, profes
       const request = ++selection;
       if (context.patientId !== patient.patient_id) remember({ patientId: patient.patient_id, sessionId: patient.latest_session_id, clipId: null });
       for (const button of patientList.children) {
-        if (button === row) button.setAttribute("aria-current", "true");
-        else button.removeAttribute("aria-current");
+        button.setAttribute("aria-pressed", String(button === row));
       }
       showStatus("正在读取云端同步状态");
       report.textContent = "正在读取评估单…";

@@ -1,4 +1,4 @@
-.professional { padding-bottom: 24px; }
+.professional { padding-block: 18px 24px; }
 .pro-header, .pro-section-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
 .pro-header { margin-bottom: 8px; }
 .pro-header h1 { font-size: var(--text-display); letter-spacing: -0.025em; line-height: 1.2; margin: 0 0 3px; }
@@ -13,8 +13,8 @@
 .pro-message { padding: 5px 10px; background: var(--tint); color: var(--teal); }
 .pro-split { display: grid; gap: 12px; }
 .pro-lane { display: grid; align-content: start; gap: 10px; min-width: 0; }
-.pro-block { padding: 11px; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; min-width: 0; }
-.pro-workflow { padding: 2px 12px 8px; background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; min-width: 0; }
+.pro-block { padding: 11px; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; min-width: 0; }
+.pro-workflow { padding: 2px 12px 8px; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; min-width: 0; }
 .pro-workflow-head { display: flex; align-items: center; gap: 9px; padding: 10px 2px; border-bottom: 1px solid var(--rule); }
 .pro-workflow-head strong, .pro-workflow-head small { display: block; }
 .pro-workflow-head strong { font-size: 14px; }
@@ -29,7 +29,7 @@
 .pro-quiet { padding: 12px 2px; background: transparent; border-width: 1px 0 0; border-radius: 0; }
 .pro-block h3 { font-size: 14px; margin-block: 8px 4px; }
 .pro-section-head > button, .professional td button { font-size: 12px; padding: 3px 7px; }
-.gram-rail { position: relative; height: 68px; margin: 7px 0 0; border-block: 1px solid var(--rule); background: repeating-linear-gradient(90deg, #f3f8f8 0, #f3f8f8 calc(10% - 1px), #dbe5e8 calc(10% - 1px), #dbe5e8 10%); }
+.gram-rail { position: relative; height: 68px; margin: 7px 0 0; border-block: 1px solid var(--rule); background: repeating-linear-gradient(90deg, var(--surface-subtle) 0, var(--surface-subtle) calc(10% - 1px), #d8d2c8 calc(10% - 1px), #d8d2c8 10%); }
 .gram-mark { position: absolute; left: var(--position); top: calc(6px + 17px * var(--lane)); transform: translateX(-50%); width: 19px; height: 20px; padding: 0; border: 1px solid currentColor; border-radius: 4px; font-size: 12px; line-height: 18px; }
 .gram-mark .icon { width: 11px; height: 11px; }
 .gram-mark::before { content: ""; position: absolute; top: 100%; left: 50%; height: calc(36px - 14px * var(--lane)); border-left: 1px solid currentColor; }
@@ -39,12 +39,13 @@
 .gram-legend span, .event-grade { border-radius: 3px; padding: 2px 5px; white-space: nowrap; }
 .gram-legend span { display: inline-flex; align-items: center; gap: 3px; }
 .professional :is(.normal,.delay,.wet_voice,.artifact,.unknown) { color: var(--grade-fg, #405462); background-color: var(--grade-bg, #eaf0f2); }
-.professional .normal { --grade-fg: #176347; --grade-bg: #dff3e8; }
-.professional .delay { --grade-fg: #784600; --grade-bg: #fff0cf; }
-.professional .wet_voice { --grade-fg: #a3242c; --grade-bg: #fde7eb; }
-.professional .artifact { --grade-fg: #4a5663; --grade-bg: #e9edf1; }
+.professional .normal { --grade-fg: #316453; --grade-bg: #e5efe8; }
+.professional .delay { --grade-fg: var(--warn); --grade-bg: var(--warn-bg); }
+.professional .wet_voice { --grade-fg: var(--red); --grade-bg: #f8e7e2; }
+.professional .artifact { --grade-fg: var(--muted); --grade-bg: var(--surface-subtle); }
 .chosen-event { background: var(--tint); }
 .professional table { font-size: 12px; }
+.professional .table-scroll table { min-inline-size: 620px; }
 .professional th, .professional td { padding: 4px 5px; }
 .scope-layout { --label-width: 122px; display: grid; grid-template-columns: var(--label-width) minmax(0, 1fr); border: 1px solid var(--rule); }
 .scope-labels { display: grid; grid-template-rows: repeat(4, 68px); background: var(--bg); }
@@ -52,20 +53,20 @@
 .scope-labels small, .calibration small { display: block; color: var(--muted); }
 .scope-plot { position: relative; height: 272px; }
 .scope-plot canvas { width: 100%; height: 100%; display: block; }
-.scope-cursor { position: absolute; top: 0; height: 100%; width: 16px; padding: 0; transform: translateX(-50%); border: 0; border-radius: 0; background: transparent; touch-action: none; cursor: ew-resize; color: #0d645d; }
-.scope-cursor.offset { color: #9b5314; }
-.scope-cursor:hover, .scope-cursor:focus-visible { background: rgb(15 118 110 / 12%); }
+.scope-cursor { position: absolute; top: 0; height: 100%; width: 16px; padding: 0; transform: translateX(-50%); border: 0; border-radius: 0; background: transparent; touch-action: none; cursor: ew-resize; color: var(--teal); }
+.scope-cursor.offset { color: var(--warn); }
+.scope-cursor:hover, .scope-cursor:focus-visible { background: rgb(46 83 94 / 12%); }
 .scope-cursor::before { content: ""; position: absolute; inset: 0 7px; background: currentColor; }
 .scope-cursor span { position: absolute; top: 3px; left: 7px; background: currentColor; color: inherit; padding: 1px 3px; font-size: 10px; }
-.scope-cursor.onset span { background: #d8efe9; }
-.scope-cursor.offset span { left: auto; right: 7px; background: #ffefdb; }
+.scope-cursor.onset span { background: var(--tint); }
+.scope-cursor.offset span { left: auto; right: 7px; background: var(--warn-bg); }
 .scope-axis { display: flex; justify-content: space-between; margin-inline-start: 123px; padding-inline: 1px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .hfr-reference { padding: 6px 8px; margin: 6px 0; background: var(--bg); font-size: 12px; }
 .hfr-reference > span { margin-left: 10px; color: var(--muted); }
-.hfr-track { position: relative; margin: 7px 4px; height: 8px; border-radius: 4px; background: #e0e9eb; }
-.hfr-track :is(i,b) { position: absolute; left: var(--position); width: 3px; height: 12px; top: -2px; background: #9e701c; }
-.hfr-track .hfr-high { background: #9c2631; }
-.hfr-track b { width: 6px; border-radius: 3px; background: #173137; transform: translateX(-50%); }
+.hfr-track { position: relative; margin: 7px 4px; height: 8px; border-radius: 4px; background: var(--surface-subtle); }
+.hfr-track :is(i,b) { position: absolute; left: var(--position); width: 3px; height: 12px; top: -2px; background: var(--warn); }
+.hfr-track .hfr-high { background: var(--red); }
+.hfr-track b { width: 6px; border-radius: 3px; background: var(--ink); transform: translateX(-50%); }
 .calibration { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: end; font-size: 13px; }
 .calibration label { display: grid; }
 .calibration input { width: 94px; }
@@ -91,7 +92,7 @@
 .locked-metrics dd { margin: 1px 0; font-size: 13px; font-weight: 650; }
 .snippet-menu { display: grid; gap: 2px; margin-bottom: 6px; }
 .snippet-menu button { text-align: left; }
-.final-result { background: var(--tint); border: 1px solid #cde4df; border-radius: 6px; padding: 7px 9px; overflow-wrap: anywhere; }
+.final-result { background: var(--tint); border: 1px solid #c7d4d7; border-radius: 4px; padding: 7px 9px; overflow-wrap: anywhere; }
 .final-result > strong, .locked-note { display: inline-flex; align-items: center; gap: 5px; }
 .signed-opinion { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (min-width: 1080px) {
@@ -102,7 +103,7 @@
     overscroll-behavior: contain;
     padding-right: 3px;
     scrollbar-gutter: stable;
-    scrollbar-color: #b8cacb transparent;
+    scrollbar-color: #b9b2a7 transparent;
     container-type: scroll-state;
   }
   .pro-lane::before,
@@ -119,12 +120,12 @@
   .pro-lane::before {
     inset-block-start: 0;
     margin-block-end: -0.75rem;
-    background: radial-gradient(farthest-side at 50% 0, rgb(23 49 55 / 0.14), transparent);
+    background: radial-gradient(farthest-side at 50% 0, rgb(28 27 24 / 0.14), transparent);
   }
   .pro-lane::after {
     inset-block-end: 0;
     margin-block-start: -0.75rem;
-    background: radial-gradient(farthest-side at 50% 100%, rgb(23 49 55 / 0.14), transparent);
+    background: radial-gradient(farthest-side at 50% 100%, rgb(28 27 24 / 0.14), transparent);
   }
   @container scroll-state(scrollable: block-start) {
     .pro-lane::before { opacity: 1; }

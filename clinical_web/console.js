@@ -21,6 +21,7 @@ const pages = {
   nurse: ["heart-pulse", "护士监测页"],
   professional: ["audio-waveform", "专业详情页"],
 };
+const pageTitle = page => pages[page]?.[1] ?? "临床控制台";
 const view = byId("view");
 let token;
 let user;
@@ -31,24 +32,54 @@ let currentPage = null;
 let desiredPage = null;
 const context = { patientId: null, sessionId: null, clipId: null, nurseFlow: null };
 
-function readHashState() {
+function parseHashState() {
   const hash = (window.location.hash || "").replace(/^#/, "");
-  if (!hash) return;
   const params = new URLSearchParams(hash);
   const p = params.get("page");
-  if (p && Object.hasOwn(pages, p)) desiredPage = p;
   const numOrNull = key => {
     const raw = params.get(key);
     if (!raw) return null;
     const val = Number(raw);
     return Number.isInteger(val) && val > 0 ? val : null;
   };
-  context.patientId = numOrNull("patient");
-  context.sessionId = numOrNull("session");
-  context.clipId = numOrNull("clip");
+  return {
+    page: p && Object.hasOwn(pages, p) ? p : null,
+    patientId: numOrNull("patient"),
+    sessionId: numOrNull("session"),
+    clipId: numOrNull("clip"),
+  };
 }
 
-function writeHashState(page = currentPage) {
+function applyHashState(state) {
+  desiredPage = state.page;
+  context.patientId = state.patientId;
+  context.sessionId = state.sessionId;
+  context.clipId = state.clipId;
+  return state;
+}
+
+function readHashState() {
+  return applyHashState(parseHashState());
+}
+
+function hashFor(page) {
+  const params = new URLSearchParams();
+  if (page && Object.hasOwn(pages, page)) params.set("page", page);
+  if (context.patientId) params.set("patient", String(context.patientId));
+  if (context.sessionId) params.set("session", String(context.sessionId));
+  if (page === "professional" && context.clipId) params.set("clip", String(context.clipId));
+  const encoded = params.toString();
+  return window.location.pathname + window.location.search + (encoded ? `#${encoded}` : "");
+}
+
+function refreshNavigationHrefs() {
+  if (!user) return;
+  for (const item of byId("navigation").children) {
+    if (item.dataset.page) item.href = hashFor(item.dataset.page);
+  }
+}
+
+function writeHashState(page = currentPage, { replace = true } = {}) {
   try {
     if (!user || !clinicianRoles.has(user.role) || !user.badge_verified) {
       if (window.location.hash) {
@@ -56,14 +87,9 @@ function writeHashState(page = currentPage) {
       }
       return;
     }
-    const params = new URLSearchParams();
-    if (page && Object.hasOwn(pages, page)) params.set("page", page);
-    if (context.patientId) params.set("patient", String(context.patientId));
-    if (context.sessionId) params.set("session", String(context.sessionId));
-    if (context.clipId) params.set("clip", String(context.clipId));
-    const encoded = params.toString();
-    const target = window.location.pathname + window.location.search + (encoded ? `#${encoded}` : "");
-    window.history.replaceState(null, "", target);
+    const target = hashFor(page);
+    window.history[replace ? "replaceState" : "pushState"]({ page: page ?? null }, "", target);
+    refreshNavigationHrefs();
   } catch {
     /* ignore history restrictions */
   }
@@ -71,7 +97,7 @@ function writeHashState(page = currentPage) {
 
 const remember = next => {
   Object.assign(context, next);
-  writeHashState();
+  writeHashState(currentPage, { replace: true });
 };
 
 function saveToken(value) {
@@ -222,13 +248,32 @@ function renderLogin() {
   form.querySelector("[name='username']")?.focus();
 }
 
-function renderPage(page) {
+function focusPageHeading() {
+  const heading = view.querySelector("h1");
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    return;
+  }
+  view.tabIndex = -1;
+  view.focus({ preventScroll: true });
+}
+
+async function renderPage(page, { historyMode = "replace", focus = false, force = false } = {}) {
   if (!user?.badge_verified || !clinicianRoles.has(user.role)) return;
   if (user.role === "nurse" && page !== "nurse") return;
+  if (!force && page === currentPage) {
+    if (focus) {
+      window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+      focusPageHeading();
+    }
+    return;
+  }
   disposePage?.();
   disposePage = undefined;
   currentPage = page;
-  writeHashState(page);
+  if (historyMode !== "none") writeHashState(page, { replace: historyMode !== "push" });
+  document.title = `${pageTitle(page)} · 咽安护临床控制台`;
   document.body.classList.remove("print-preview");
   for (const item of byId("navigation").children) {
     if (item.dataset.page === page) item.setAttribute("aria-current", "page");
@@ -240,12 +285,20 @@ function renderPage(page) {
     view, api, user, showStatus, active: () => pageVersion === version,
     professional: () => renderPage("professional"), doctor: () => renderPage("doctor"), context, remember,
   };
-  if (page === "doctor") return renderDoctor(props);
+  let rendering;
+  if (page === "doctor") rendering = renderDoctor(props);
   if (page === "nurse") {
     disposePage = renderNurse(props);
-    return;
+  } else if (page === "professional") {
+    disposePage = renderProfessional(props);
   }
-  disposePage = renderProfessional(props);
+  if (focus) {
+    await Promise.resolve(rendering);
+    if (version === pageVersion) {
+      window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+      focusPageHeading();
+    }
+  }
 }
 
 function verifyBadge() {
@@ -301,10 +354,12 @@ function renderIdentity() {
   byId("web-link").hidden = !(user && user.role === "admin");
 
   if (!user) {
+    document.title = "临床工作台登录 · 咽安护";
     showStatus("请先登录");
     return renderLogin();
   }
   if (user.role === "admin") {
+    document.title = "云端数据中心 · 咽安护";
     showStatus("管理员账号已登录", "lock");
     return empty(
       "请前往云端数据中心",
@@ -314,10 +369,12 @@ function renderIdentity() {
     );
   }
   if (!clinicianRoles.has(user.role)) {
+    document.title = "受限访问 · 咽安护";
     showStatus("无临床控制台访问权限", "lock");
     return empty("患者／家属权限受限", "患者与家属端仅提供普通版随访指引，已物理剥离波形且无临床控制台访问权限。", "lock");
   }
   if (!user.badge_verified) {
+    document.title = "核验执业工牌 · 咽安护";
     showStatus("待工牌核验", "clipboard-check");
     return verifyBadge();
   }
@@ -325,15 +382,22 @@ function renderIdentity() {
   const available = user.role === "nurse" ? ["nurse"] : ["doctor", "nurse", "professional"];
   for (const page of available) {
     const [iconName, label] = pages[page];
-    const item = button(`${icon(iconName, "icon-sm")} ${label}`, () => renderPage(page));
+    const item = element("a");
+    item.href = hashFor(page);
+    item.innerHTML = `${icon(iconName, "icon-sm")}<span>${escape(label)}</span>`;
     item.dataset.page = page;
+    item.addEventListener("click", event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      renderPage(page, { historyMode: "push", focus: true });
+    });
     nav.append(item);
   }
   const initialPage = available.includes(desiredPage)
     ? desiredPage
     : (available.includes(currentPage) ? currentPage : available[0]);
   desiredPage = null;
-  renderPage(initialPage);
+  renderPage(initialPage, { historyMode: "replace" });
 }
 
 function logout(message = "") {
@@ -350,6 +414,10 @@ function logout(message = "") {
 }
 
 byId("logout").addEventListener("click", () => logout());
+byId("skip-link").addEventListener("click", event => {
+  event.preventDefault();
+  byId("main-content").focus();
+});
 
 async function restoreSession() {
   readHashState();
@@ -368,6 +436,22 @@ async function restoreSession() {
   }
   renderIdentity();
 }
+
+let pendingURLSync = 0;
+function syncPageFromLocation() {
+  if (!user?.badge_verified || !clinicianRoles.has(user.role)) return;
+  const state = applyHashState(parseHashState());
+  const available = user.role === "nurse" ? ["nurse"] : ["doctor", "nurse", "professional"];
+  const page = available.includes(state.page) ? state.page : available[0];
+  desiredPage = null;
+  renderPage(page, { historyMode: state.page === page ? "none" : "replace", focus: true, force: true });
+}
+function schedulePageSync() {
+  window.clearTimeout(pendingURLSync);
+  pendingURLSync = window.setTimeout(syncPageFromLocation, 0);
+}
+window.addEventListener("popstate", schedulePageSync);
+window.addEventListener("hashchange", schedulePageSync);
 
 restoreSession();
 

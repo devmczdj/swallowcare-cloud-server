@@ -10,6 +10,7 @@
   <script type="module" src="./console.js"></script>
 </head>
 <body>
+  <a class="skip-link" id="skip-link" href="#main-content">跳到主要内容</a>
   <div class="masthead-sentinel" aria-hidden="true"></div>
   <header class="masthead">
     <div class="masthead-surface">
@@ -26,7 +27,7 @@
       </div></div>
     </div>
   </header>
-  <main class="frame">
+  <main class="frame" id="main-content" tabindex="-1">
     <p id="notice" role="status" hidden></p>
     <div id="view"></div>
   </main>
