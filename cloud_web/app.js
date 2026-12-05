@@ -345,6 +345,16 @@
     return "上位机未提供状态";
   }
 
+  function reportStatusBadge(status) {
+    if (status === "attention") {
+      return '<span class="status-badge is-attention"><span class="dot-cinnabar"></span>需关注</span>';
+    }
+    if (status === "normal") {
+      return '<span class="status-badge is-normal"><span class="dot-qingdai"></span>未标记异常</span>';
+    }
+    return '<span class="status-badge is-muted">未提供状态</span>';
+  }
+
   function reportNotices() {
     return '<p class="calm-notice report-notice">' + NON_DIAGNOSTIC + "</p>";
   }
@@ -1012,7 +1022,7 @@
     }
 
     byId("overview-recent-tbody").innerHTML = recentRows.map(function (rep) {
-      var statusCell = escapeHtml(reportStatus(rep.status));
+      var statusCell = reportStatusBadge(rep.status);
       return (
         "<tr>" +
           "<td>" +
@@ -1098,11 +1108,11 @@
     byId("device-tbody").innerHTML = filtered.map(function (dev) {
       var statusBadge = "";
       if (dev.status === "active") {
-        statusBadge = '<span class="status-inline"><span class="dot-qingdai"></span>使用中</span>';
+        statusBadge = '<span class="status-badge is-normal"><span class="dot-qingdai"></span>使用中</span>';
       } else if (dev.status === "idle") {
-        statusBadge = '<span class="status-inline"><span class="dot-muted"></span>空闲</span>';
+        statusBadge = '<span class="status-badge is-muted"><span class="dot-muted"></span>空闲</span>';
       } else {
-        statusBadge = '<span class="status-inline"><span class="dot-cinnabar"></span>已停用</span>';
+        statusBadge = '<span class="status-badge is-attention"><span class="dot-cinnabar"></span>已停用</span>';
       }
       return (
         '<tr class="is-clickable ' + (dev.id === state.selectedDeviceId ? "is-selected" : "") + '" data-select-device="' + escapeHtml(dev.id) + '">' +
@@ -1381,7 +1391,7 @@
     }
 
     byId("report-tbody").innerHTML = pageItems.map(function (rep) {
-      var statusBadge = escapeHtml(reportStatus(rep.status));
+      var statusBadge = reportStatusBadge(rep.status);
       return (
         '<tr class="is-clickable ' + (rep.reportId === state.selectedReportId ? "is-selected" : "") + '" data-select-report="' + escapeHtml(rep.reportId) + '">' +
           "<td>" +
@@ -1416,7 +1426,7 @@
   }
 
   function renderReportDetailPane(rep) {
-    var statusBadge = escapeHtml(reportStatus(rep.status));
+    var statusBadge = reportStatusBadge(rep.status);
     var indicatorsHtml =
       buildIndicatorBarHtml(REFERENCE_RANGES.avgDurationSec, rep.avgDurationSec) +
       buildIndicatorBarHtml(REFERENCE_RANGES.maxDurationSec, rep.maxDurationSec) +
@@ -1633,13 +1643,13 @@
     byId("raw-tbody").innerHTML = pageItems.map(function (f) {
       var statusCell = "";
       if (f.status === "unavailable") {
-        statusCell = '<span class="status-inline">无关联原件</span>';
+        statusCell = '<span class="status-badge is-muted">无关联原件</span>';
       } else if (f.status === "reupload_pending") {
-        statusCell = '<span class="status-inline"><span class="dot-cinnabar"></span>待重传</span>';
+        statusCell = '<span class="status-badge is-attention"><span class="dot-cinnabar"></span>待重传</span>';
       } else if (f.hasPowerCutMark) {
-        statusCell = '<span class="status-inline"><span class="dot-cinnabar"></span>已存档（含断电标）</span>';
+        statusCell = '<span class="status-badge is-attention"><span class="dot-cinnabar"></span>含断电标</span>';
       } else {
-        statusCell = '<span class="status-inline"><span class="dot-qingdai"></span>已存档</span>';
+        statusCell = '<span class="status-badge is-normal"><span class="dot-qingdai"></span>已存档</span>';
       }
 
       var sizeText = '<span class="mono">' + escapeHtml(formatBytes(itemBytes(f)).text) + "</span>";
