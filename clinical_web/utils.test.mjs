@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  alertBadge,
   biomarkerRows,
   escape,
   fmt,
@@ -41,8 +42,15 @@ test("biomarkerRows marks HFR thresholds and missing readings", () => {
   );
   assert.match(html, /420 ms/);
   assert.match(html, /0\.74/);
-  assert.match(html, /重点复核/);
+  assert.match(html, /高危/);
   assert.match(html, /缺测/);
+});
+
+test("alertBadge keeps clinical grade separate from the alert label", () => {
+  const html = alertBadge("red", "IV");
+  assert.match(html, /IV 级/);
+  assert.match(html, /高危/);
+  assert.doesNotMatch(html, /红标/);
 });
 
 test("maskPhone obscures mainland mobile digits", () => {

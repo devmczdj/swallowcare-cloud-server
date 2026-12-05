@@ -50,10 +50,17 @@ export const biomarkers = {
   latency_ms: ["EMD 咽期启动潜伏期", "<380 ms", "avg_emd_ms", 0, "ms"],
   total_duration_s: ["PTT 吞咽总时程", "<1.90 s", "avg_ptt_s", 2, "s"],
   symmetry_pct: ["双侧 sEMG 对称度", ">75%", "avg_symmetry_pct", 1, "%"],
-  wet_voice_hfr: ["HFR 吞咽后声门湿音比", "≥0.35 关注（黄） / ≥0.70 高危（红）", "max_wet_voice_hfr", 2, ""],
+  wet_voice_hfr: ["HFR 吞咽后声门湿音比", "≥0.35 关注 / ≥0.70 高危", "max_wet_voice_hfr", 2, ""],
 };
 
-const statusNames = { red: "重点复核", yellow: "关注", normal: "常规" };
+export const alertNames = { red: "高危", yellow: "关注", normal: "常规" };
+export const alertClass = value => (Object.hasOwn(alertNames, value) ? value : "normal");
+
+export function alertBadge(level, grade) {
+  const risk = alertClass(level);
+  return `${grade ? `<span class="grade-note">${escape(grade)} 级</span>` : ""}
+    <span class="risk ${risk}">${icon(risk === "normal" ? "clipboard-check" : "flag", "icon-sm")}${alertNames[risk]}</span>`;
+}
 
 export function biomarkerRows(assessment, report) {
   return Object.entries(biomarkers).map(([key, [label, threshold, reportKey, digits, unit]]) => {
@@ -62,7 +69,7 @@ export function biomarkerRows(assessment, report) {
     const risk = !Number.isFinite(value) ? "normal" : key === "wet_voice_hfr"
       ? (value >= 0.70 ? "red" : value >= 0.35 ? "yellow" : "normal")
       : (metric?.abnormal ? "yellow" : "normal");
-    const match = !Number.isFinite(value) ? "缺测" : risk === "normal" ? "未命中" : statusNames[risk];
+    const match = !Number.isFinite(value) ? "缺测" : risk === "normal" ? "未命中" : alertNames[risk];
     return `<tr><th scope="row">${label}</th><td class="metric">${measurement(value, digits, unit ? ` ${unit}` : "")}</td>
       <td>${escape(threshold)}<small>暂定参考／待核实</small></td><td><span class="risk ${risk}">${match}</span></td></tr>`;
   }).join("");

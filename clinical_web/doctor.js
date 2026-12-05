@@ -1,20 +1,17 @@
-import { biomarkerRows, dateLabel, escape, fmt, measurement, syncBadge, syncLabel } from "./utils.js";
+import { alertBadge, alertClass, biomarkerRows, dateLabel, escape, fmt, measurement, syncBadge, syncLabel } from "./utils.js";
 import { icon } from "./icons.js";
 
 const riskOrder = { IV: 0, III: 1, II: 2, I: 3 };
-const statusNames = { red: "重点复核", yellow: "关注", normal: "常规" };
-const statusClass = value => (Object.hasOwn(statusNames, value) ? value : "normal");
 
 function patientButton(patient) {
-  const risk = statusClass(patient.alert_level);
+  const risk = alertClass(patient.alert_level);
   const latest = {
     sync_status: patient.latest_sync_status,
     is_offline_capture: patient.latest_is_offline_capture,
     abnormal_shutdown: patient.latest_abnormal_shutdown,
   };
-  const riskIcon = risk === "normal" ? "clipboard-check" : "flag";
   return `<button class="patient-row" type="button" data-patient="${escape(patient.patient_id)}" aria-pressed="false" aria-controls="doctor-report">
-    <span class="patient-line"><strong>${escape(patient.masked_name)}</strong><span class="risk ${risk}">${icon(riskIcon)}${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></span>
+    <span class="patient-line"><strong>${escape(patient.masked_name)}</strong><span class="clinical-context">${alertBadge(risk, patient.current_grade)}</span></span>
     <span class="subtle">${escape(patient.patient_code)} · ${escape(patient.diagnosis)}</span>
     ${patient.latest_session_id ? syncBadge(latest) : `<span class="sync-chip">${icon("cloud-off", "icon-sm")}暂无会话</span>`}
   </button>`;
@@ -50,12 +47,12 @@ function reportHTML({ assessment: a, patient, report, trends, user, unavailable 
   const meta = a.exploratory_score_meta;
   const archive = a.pdf_archive;
   const final = a.final_report || null;
-  const risk = statusClass(patient.alert_level);
+  const risk = alertClass(patient.alert_level);
   return `
     <header class="report-heading">
       <div><h1>医生结论单 <span class="edition-meta">普通版 · 单次会话</span></h1>
       <div class="patient-identity"><strong>${escape(a.masked_name)}</strong><span>${escape(a.patient_code)}</span>
-        <span class="risk ${risk}">${icon(risk === "normal" ? "clipboard-check" : "flag")}${escape(patient.current_grade)} 级 · ${statusNames[risk]}</span></div>
+        <span class="clinical-context">${alertBadge(risk, patient.current_grade)}</span></div>
       <div class="session-meta"><span>${escape(a.session_code)}</span><span>采集时间 ${escape(dateLabel(report?.sync_and_provenance?.started_at))}</span>${syncBadge(a)}</div></div>
       <div class="report-heading-actions screen-only">
         <button type="button" class="primary" data-action="professional">${icon("audio-waveform", "icon-sm")}进入专业详情页（四通道波形与事件复核）</button>

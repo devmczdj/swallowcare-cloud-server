@@ -20,7 +20,7 @@ const effectiveGrade = clip => ({
 const gradeLabel = grade => Object.hasOwn(gradeLabels, grade) ? gradeLabels[grade] : "待核对";
 const statusText = status => {
   if (status === "pending") return "待复核";
-  if (status === "confirmed_high_risk") return "已复核 · 高危标记";
+  if (status === "confirmed_high_risk") return "已复核 · 高危";
   if (status === "artifact_dismissed") return "已复核 · 伪影";
   if (Object.hasOwn(gradeLabels, status)) return `已复核 · ${gradeLabels[status]}`;
   return gradeLabel(status);
@@ -93,7 +93,7 @@ function waveformPanel(clip) {
     <p class="subtle">事件 EMD ${measurement(m.emd_ms, 0, " ms")} · ${Number.isFinite(m.onset_sec) && Number.isFinite(m.pvdf_peak_sec) ? "虚线为预存起动与峰值锚点" : "未上传起动或峰值锚点"}${Number.isFinite(m.wet_voice_sec) ? " · 红圈为预存疑似湿音位置" : ""}</p>
     <div class="hfr-reference"><strong>事件 HFR ${measurement(m.wet_voice_hfr, 2)}</strong><span>暂定参考／待核实</span>
       <div class="hfr-track"><i style="--position:35%" class="hfr-warn"></i><i style="--position:70%" class="hfr-high"></i>${hfr === null ? "" : `<b style="--position:${100*hfr}%" aria-label="该事件 HFR"></b>`}</div>
-      <small>0.35 关注黄标 ／ ≥0.70 高危红标 · 归一化指标独立刻度</small></div>
+      <small>≥0.35 关注 ／ ≥0.70 高危 · 归一化指标独立刻度</small></div>
     <div class="calibration">
       <label>Onset (s)<input data-value="onset" type="number" min="0" step="0.001" max="${lastSecond(clip)}"></label>
       <label>Offset (s)<input data-value="offset" type="number" min="0" step="0.001" max="${lastSecond(clip)}"></label>

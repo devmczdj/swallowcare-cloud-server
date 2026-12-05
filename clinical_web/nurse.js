@@ -1,13 +1,12 @@
-import { biomarkerRows, escape, fmt, measurement, syncBadge, syncLabel } from "./utils.js";
+import { alertBadge, alertClass, biomarkerRows, escape, fmt, measurement, syncBadge, syncLabel } from "./utils.js";
 import { icon } from "./icons.js";
 
 const stepLabels = ["定位患者", "审阅评估单", "核对切片", "签发处方"];
 const stageLabels = { WAIT_SLP: "待言语治疗师", WAIT_DOCTOR: "待医生", WAIT_NURSE: "待护士回访", CLOSED: "已结单" };
-const riskLabels = { red: "高危红标", yellow: "关注黄标", normal: "常规" };
 const channelLabels = { ref: "参考", emg1: "肌电 1", emg2: "肌电 2", mic: "声学", pdt: "机械" };
 const eventLabels = { delay: "疑似延迟", wet_cough: "疑似湿音", wet_voice: "疑似湿音", normal: "未触发事件规则", artifact: "疑似伪影" };
 const closedTicket = t => t.workflow_stage === "CLOSED" || ["RESOLVED", "ARTIFACT_DISMISSED"].includes(t.status);
-const risk = p => Object.hasOwn(riskLabels, p.alert_level) ? p.alert_level : "normal";
+const risk = p => alertClass(p.alert_level);
 const syncRisk = p => Boolean(p.latest_is_offline_capture || p.latest_abnormal_shutdown || p.latest_sync_status && p.latest_sync_status !== "synced" || p.pending_sync_count || p.daily_training?.some(d => d.sync_attention_count));
 const patientSync = p => [
   p.latest_session_id ? syncLabel({
@@ -25,7 +24,7 @@ const field = (label, name, min, max, step = 1) => `<label>${label}<input type="
 function ticketCategory(t) {
   if (t.alert_type === "electrode_detached") return ["yellow", "电极脱落随访（≥50 kΩ）", "power-off"];
   if (t.alert_type === "wet_voice_aspiration" && (t.review_alert_level === "red" || t.severity === "high")) return ["red", "疑似吞咽高危／误吸复核", "flag"];
-  if (t.alert_type === "wet_voice_aspiration") return ["yellow", "疑似吞咽异常／关注黄标", "flag"];
+  if (t.alert_type === "wet_voice_aspiration") return ["yellow", "疑似吞咽异常（关注）", "flag"];
   return [t.severity === "high" ? "red" : "yellow", "其他设备或临床关注", "clipboard-list"];
 }
 
@@ -47,7 +46,7 @@ function patientRow(p) {
     abnormal_shutdown: p.latest_abnormal_shutdown,
   };
   return `<article class="nurse-patient">
-    <div><h3>${patientTitle(p)}</h3><span class="risk ${level}">${icon(level === "normal" ? "clipboard-check" : "flag")}${escape(p.current_grade)} 级 · ${riskLabels[level]}</span></div>
+    <div><h3>${patientTitle(p)}</h3><span class="clinical-context">${alertBadge(level, p.current_grade)}</span></div>
     <div class="nurse-daily">${dailySummary(p)}</div>
     <div><div class="patient-sync">${p.latest_session_id ? syncBadge(latest) : `<span class="sync-chip">${icon("cloud-off", "icon-sm")}暂无同步会话</span>`}
       ${p.pending_sync_count ? `<span class="sync-chip attention">${icon("cloud-upload", "icon-sm")}设备待同步 ${fmt(p.pending_sync_count)} 项</span>` : ""}</div>
@@ -172,7 +171,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
     <header class="nurse-heading"><div><h1>护士监测页</h1><p class="subtle"><span data-day>正在读取今日监测…</span><span data-updated></span></p></div>
     <div class="nurse-heading-actions"><button type="button" data-action="tickets">${icon("clipboard-list", "icon-sm")}全部工单</button>
     <button type="button" data-action="refresh">${icon("refresh-cw", "icon-sm")}<span data-refresh-label>刷新监测</span></button></div></header>
-    <div class="nurse-kpis" role="group" data-kpis aria-label="按关键指标筛选"></div><div class="nurse-filters" role="group" data-filters aria-label="按状态筛选"></div>
+    <div class="nurse-filters" role="group" data-filters aria-label="按状态筛选"></div>
     <p data-message role="status" hidden></p><dialog data-flow class="nurse-flow" aria-labelledby="nurse-flow-title"></dialog>
     <section class="nurse-panel"><h2 class="icon-heading">${icon("users-round")}每日患者监测</h2><div data-patients></div></section>
     <dialog class="nurse-panel ticket-dialog" data-queue aria-labelledby="ticket-dialog-title"><header class="queue-heading"><h1 class="icon-heading dialog-title" id="ticket-dialog-title" tabindex="-1">${icon("clipboard-list")}MDT 工单与回访</h1><div class="queue-heading-actions"><button type="button" data-action="tickets" data-all-tickets>${icon("clipboard-list", "icon-sm")}全部工单</button><button type="button" data-action="close-tickets">关闭</button></div></header>
@@ -191,22 +190,16 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
   const replyDrafts = new Map();
   const pendingReplies = new Set();
   const filters = {
-    all: ["全部", () => true, "clipboard-list"], red: ["高危红标", p => risk(p) === "red", "flag"],
-    yellow: ["关注黄标", p => risk(p) === "yellow", "flag"], electrode: ["电极脱落", p => p.electrode_detached, "power-off"],
-    sync: ["未同步或离线", syncRisk, "cloud-off"],
+    all: ["全部", () => true, "clipboard-list"], red: ["高危", p => risk(p) === "red", "flag"],
+    yellow: ["关注", p => risk(p) === "yellow", "flag"], electrode: ["电极脱落", p => p.electrode_detached, "power-off"],
+    sync: ["同步异常", syncRisk, "cloud-off"],
   };
   const updateStatus = () => showStatus("上位机至云端：已读取监测状态");
 
   function drawMonitoring() {
-    const metrics = [
-      ["高危红标患者", patients.filter(filters.red[1]).length, "red", "flag", "red"], ["关注黄标患者", patients.filter(filters.yellow[1]).length, "yellow", "flag", "yellow"],
-      ["电极脱落需随访", patients.filter(filters.electrode[1]).length, "yellow", "power-off", "electrode"], ["同步异常患者", patients.filter(filters.sync[1]).length, "normal", "cloud-off", "sync"],
-    ];
-    get("kpis").innerHTML = metrics.map(([label, value, color, iconName, key]) =>
-      `<button type="button" class="nurse-kpi" data-action="filter" data-key="${key}" aria-pressed="${key === filter}"><span class="kpi-label">${icon(iconName, "icon-sm")}${label}</span><strong class="${color}">${value}</strong></button>`).join("");
     get("filters").innerHTML = Object.entries(filters).map(([key, [label, predicate, iconName]]) =>
       `<button data-action="filter" data-key="${key}" aria-pressed="${key === filter}" type="button">${icon(iconName, "icon-sm")}${label}
-        <span class="count">${patients.filter(predicate).length}</span></button>`).join("")
+        <span class="count ${key === "red" ? "danger" : key === "yellow" ? "warning" : ""}">${patients.filter(predicate).length}</span></button>`).join("")
       + '<span class="help-dot" role="img" tabindex="0" title="告警为暂定复核标记，单次疑似仅黄标" aria-label="告警为暂定复核标记，单次疑似仅黄标">?</span>';
     const shown = patients.filter(filters[filter][1]);
     get("patients").classList.toggle("no-daily", !shown.some(p => p.daily_training?.length));
@@ -232,7 +225,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
     queue.querySelector("[data-all-tickets]").hidden = ticketPatient == null;
     get("ticket-scope").textContent = selected
       ? `${selected.masked_name} / ${selected.patient_code} 的工单`
-      : `全部患者的近期工单 · 全部未结 ${pendingTotal} 项${pendingHighRisk ? ` · 待处理高危红标 ${pendingHighRisk} 项` : ""}`;
+      : `全部患者的近期工单 · 全部未结 ${pendingTotal} 项${pendingHighRisk ? ` · 待处理高危 ${pendingHighRisk} 项` : ""}`;
     ticketsBox.innerHTML = tickets.filter(t => ticketPatient == null || ticketPatient === t.patient_id)
       .sort((a, b) => Number(closedTicket(a)) - Number(closedTicket(b)))
       .map(t => ticketRow(t, replyDrafts.get(String(t.alert_id)), pendingReplies.has(String(t.alert_id)))).join("") || "<p class='subtle'>暂无相关工单。</p>";
@@ -314,7 +307,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
         <dt>家属端 200 mL 增稠用量</dt><dd>${escape(previews.family_27_200ml_scoops)}</dd>
         <dt>医护端</dt><dd>处方 #${fmt(r.prescription_id)} 已写回病历 · v${fmt(r.version_id)}</dd></dl></div>`;
     } else if (f.step === 0) {
-      body.innerHTML = `<p><span class="risk ${risk(f.patient)}">${riskLabels[risk(f.patient)]}</span> ${patientSync(f.patient)}</p>
+      body.innerHTML = `<p><span class="clinical-context">${alertBadge(risk(f.patient), f.patient.current_grade)}</span> ${patientSync(f.patient)}</p>
         <p>五点最大阻抗 ${impedance(f.patient)} · 待处理 MDT 工单 ${fmt(f.patient.pending_tickets)} 件</p>`;
     } else if (f.step === 1) {
       body.innerHTML = assessmentHTML(f.assessment);
@@ -392,8 +385,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
     if (action === "filter") {
       filter = key;
       drawMonitoring();
-      const target = button.classList.contains("nurse-kpi") ? get("kpis") : get("filters");
-      target.querySelector(`[data-key="${key}"]`)?.focus();
+      get("filters").querySelector(`[data-key="${key}"]`)?.focus();
     }
     if (action === "refresh") refresh();
     if (action === "tickets") openTickets(id);
