@@ -205,16 +205,28 @@ function renderLogin() {
     <form class="fields" data-login-form>
       <label>工号 / 账号<input name="username" type="text" autocomplete="username" required placeholder="请输入账号"></label>
       <label>密码<input name="password" type="password" autocomplete="current-password" required placeholder="请输入密码"></label>
-      <label class="consent"><input name="accept_consent" type="checkbox" checked> 我已阅读并遵守《临床数据访问与隐私保护规范》</label>
+      <label class="consent"><input name="accept_consent" type="checkbox"> 我已阅读并遵守《临床数据访问与隐私保护规范》</label>
       <button type="submit" class="primary">登录工作台</button>
     </form>`;
   const form = section.querySelector("[data-login-form]");
   const submitBtn = form.querySelector("button[type='submit']");
+  const consent = form.querySelector("[name='accept_consent']");
+  const consentLabel = consent.closest("label");
+  consent.addEventListener("change", () => {
+    if (consent.checked) {
+      consentLabel.classList.remove("is-invalid");
+      notice();
+    }
+  });
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(form));
-    const accepted = form.querySelector("[name='accept_consent']").checked;
-    if (!accepted) return notice("请先勾选同意《临床数据访问与隐私保护规范》。");
+    const accepted = consent.checked;
+    if (!accepted) {
+      consentLabel.classList.add("is-invalid");
+      consent.focus();
+      return notice("请先勾选同意《临床数据访问与隐私保护规范》。");
+    }
     const req = ++generation;
     submitBtn.disabled = true;
     notice("正在验证登录凭证…");
