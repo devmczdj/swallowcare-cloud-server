@@ -63,6 +63,9 @@ swallowcare-cloud-server/
 │   ├── styles.css
 │   ├── data.js
 │   └── app.js
+├── coss-ui/                               # 新版数据中心（React + Vite + Tailwind v4 + coss UI）
+│   ├── src/                               # 页面、组件与实时 API 适配
+│   └── README.md                          # 启动方式与迁移边界
 └── docs/                                  # 服务端协作规范、REST API 契约与数据库血缘图
     ├── 01_云端架构与团队协作边界.md
     ├── 02_REST_API契约与鉴权速查表.md
@@ -106,6 +109,7 @@ python3 -m venv .venv
 
 启动后可直接访问：
 - **云端数据管理后台 Web 端**：`http://127.0.0.1:8000/web/`
+- **coss UI 新版数据中心（开发预览）**：运行 `./start_coss_ui.sh`，默认把 `/api` 代理到 `http://127.0.0.1:8000`
 - **Swagger / OpenAPI 交互文档**：`http://127.0.0.1:8000/docs`（JSON 契约导出：`http://127.0.0.1:8000/openapi.json`）
 - **云端汇总台账接口**：`http://127.0.0.1:8000/api/v1/cloud-hub/summary`
 - **系统健康与架构自检接口**：`http://127.0.0.1:8000/health`
