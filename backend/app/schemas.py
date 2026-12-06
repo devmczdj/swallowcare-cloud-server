@@ -147,9 +147,12 @@ class NurseMessageRequest(BaseModel):
 
 class CareCircleMemberRequest(BaseModel):
     patient_id: int
-    member_name: str = Field(..., min_length=1)
-    relation_role: str = Field(default="collab_family", description="primary_family | collab_family | caregiver")
-    relation_label: str = Field(default="次女（协同看护）")
+    member_name: str = Field(..., min_length=1, max_length=64)
+    relation_role: Literal["primary_family", "collab_family", "caregiver"] = Field(
+        default="collab_family",
+        description="primary_family | collab_family | caregiver",
+    )
+    relation_label: str = Field(default="次女（协同看护）", min_length=1, max_length=32)
     alert_priority: int = Field(default=2, ge=1, le=99)
     can_view_medical: bool = Field(default=False)
 

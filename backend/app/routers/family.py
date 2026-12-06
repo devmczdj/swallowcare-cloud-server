@@ -515,9 +515,24 @@ def invite_care_member(
 ):
     """26 新增照护协同圈成员（支持主照护 / 协同家属 / 护工权限隔离）。"""
     patient = _get_patient_or_404(db, body.patient_id, current_user)
+    if current_user.role == "family":
+        inviter = (
+            db.query(CareBinding)
+            .filter(
+                CareBinding.user_id == current_user.id,
+                CareBinding.patient_id == patient.id,
+            )
+            .first()
+        )
+        if inviter is None or inviter.relation_role != "primary_family":
+            raise HTTPException(status_code=403, detail="仅主照护人可邀请新的照护成员")
+        if body.can_view_medical and not inviter.can_view_medical:
+            raise HTTPException(status_code=403, detail="邀请人不能授予高于自身的医疗查看权限")
+        if body.alert_priority < inviter.alert_priority:
+            raise HTTPException(status_code=403, detail="邀请人不能授予高于自身的告警优先级别")
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
     new_user = User(
-        openid=f"wx_invited_{int(datetime.utcnow().timestamp())}_{body.member_name}",
+        openid=f"wx_invited_{uuid.uuid4().hex}",
         role="family",
         display_name=body.member_name,
     )

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import (
     Alert,
+    CareBinding,
     CareMessage,
     ClinicalScale,
     DailyCheckin,
@@ -38,6 +39,44 @@ router = APIRouter(prefix="/api/v1/patient", tags=["03/04/14/05/21-24 病患适�
 
 def _get_patient_or_404(db: Session, patient_id: int, user: User) -> Patient:
     return get_accessible_patient(db, user, patient_id, "未找到对应长辈档案")
+
+
+def _has_self_binding(db: Session, user: User, patient_id: int) -> bool:
+    return (
+        db.query(CareBinding.id)
+        .filter(
+            CareBinding.user_id == user.id,
+            CareBinding.patient_id == patient_id,
+            CareBinding.relation_role == "patient",
+        )
+        .first()
+        is not None
+    )
+
+
+def _get_medical_patient_or_404(db: Session, patient_id: int, user: User) -> Patient:
+    patient = get_accessible_patient(
+        db,
+        user,
+        patient_id,
+        "未找到对应长辈档案",
+        require_medical=user.role != "patient",
+    )
+    if user.role == "patient" and not _has_self_binding(db, user, patient.id):
+        raise HTTPException(status_code=403, detail="仅患者本人可查看个人诊疗方案")
+    return patient
+
+
+def _require_self_reporter(db: Session, user: User, patient_id: int) -> None:
+    if user.role != "patient":
+        raise HTTPException(status_code=403, detail="该自评仅允许患者本人提交")
+    if not _has_self_binding(db, user, patient_id):
+        raise HTTPException(status_code=403, detail="该自评仅允许患者本人绑定账号提交")
+
+
+def _require_matching_patient_id(body_patient_id: int, path_patient_id: int) -> None:
+    if body_patient_id != path_patient_id:
+        raise HTTPException(status_code=422, detail="请求体 patient_id 与路径患者档案不一致")
 
 
 def _get_or_create_today_checkin(db: Session, patient_id: int) -> DailyCheckin:
@@ -125,7 +164,7 @@ def get_patient_diet_guide(
     db: Session = Depends(get_db),
 ):
     """04 这顿怎么吃配餐图解（闭环 1：实时承接 31 医师处方并彻底去英文转译）。"""
-    patient = _get_patient_or_404(db, patient_id, current_user)
+    patient = _get_medical_patient_or_404(db, patient_id, current_user)
     rx = Prescription.active_for_patient(db, patient.id)
     if rx is None:
         return {
@@ -155,7 +194,7 @@ def get_patient_ctar_plan(
     db: Session = Depends(get_db),
 ):
     """14 餐前吞咽操语音跟练 & 22 14 天坚持星星日历。"""
-    patient = _get_patient_or_404(db, patient_id, current_user)
+    patient = _get_medical_patient_or_404(db, patient_id, current_user)
     rx = Prescription.active_for_patient(db, patient.id)
     if rx is None:
         return {
@@ -206,7 +245,7 @@ def complete_ctar_set(
     db: Session = Depends(get_db),
 ):
     """14 -> 22 完成一组餐前跟练，达标后返回温暖赞许语与星星日历。"""
-    patient = _get_patient_or_404(db, patient_id, current_user)
+    patient = _get_medical_patient_or_404(db, patient_id, current_user)
     rx = Prescription.active_for_patient(db, patient.id)
     if rx is None:
         raise HTTPException(status_code=409, detail="请等待医护签发跟练方案。")
@@ -235,6 +274,8 @@ def submit_comfort_7pt(
 ):
     """05 佩戴松紧 7 区域反馈（闭环 4：同步 08/29；若任一部位 <=2 分勒紧，联动推送家属 18 调松指引）。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
+    _require_matching_patient_id(body.patient_id, patient_id)
+    _require_self_reporter(db, current_user, patient.id)
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
     scores = [max(1, min(7, int(v))) for v in body.region_scores.values()]
     if not scores:
@@ -396,6 +437,8 @@ def submit_patient_eat10(
 ):
     """24 大字语音进食自评提交（闭环 4：对长辈隐藏临床焦虑总分，后台自动写入 08 与 29）。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
+    _require_matching_patient_id(body.patient_id, patient_id)
+    _require_self_reporter(db, current_user, patient.id)
     total, clinical_flag, label = score_eat10(body.item_scores)
 
     scale = ClinicalScale(
