@@ -22,6 +22,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import Response
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -450,8 +451,28 @@ def ingest_workstation_analysis_result(
     db.flush()
 
     if raw_file is not None:
-        raw_file.session_id = sess.id
-        raw_file.patient_id = patient.id
+        claimed = (
+            db.query(RawDataFile)
+            .filter(
+                RawDataFile.id == raw_file.id,
+                RawDataFile.session_id.is_(None),
+                RawDataFile.device_sn == device.device_sn,
+                or_(
+                    RawDataFile.patient_id.is_(None),
+                    RawDataFile.patient_id == patient.id,
+                ),
+            )
+            .update(
+                {
+                    RawDataFile.session_id: sess.id,
+                    RawDataFile.patient_id: patient.id,
+                },
+                synchronize_session=False,
+            )
+        )
+        if claimed != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="原始数据文件已被其他监测会话占用")
 
     # Store workstation pre-sliced event clips verbatim (ZERO cloud signal processing!)
     stored_clips = 0
