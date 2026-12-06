@@ -131,7 +131,7 @@ export function LoginDialog({
               )}
               <div className="flex items-start gap-2 text-[11px] leading-5 text-muted-foreground">
                 <LockKeyhole className="mt-0.5 size-3.5 shrink-0" />
-                登录凭证仅在本次浏览器会话中用于调用云端接口，不会写入仓库。
+                登录凭证仅在当前浏览器标签页会话中用于调用云端接口，关闭标签页后需要重新登录。
               </div>
             </div>
           </DialogPanel>

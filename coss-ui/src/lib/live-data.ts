@@ -8,9 +8,8 @@ import {
   type Report,
   type ReportStatus,
   type RoleBoundary,
-  type TrendPoint,
   trendFromReports,
-} from "@/lib/dashboard-data"
+} from "./dashboard-data.ts"
 
 export type AuthUser = {
   username: string
@@ -396,9 +395,19 @@ export async function fetchLiveDashboard(
 }
 
 export function readStoredAuth(): AuthSession | null {
+  let raw: string | null
   try {
-    const raw = localStorage.getItem(AUTH_KEY)
-    if (!raw) return null
+    raw = sessionStorage.getItem(AUTH_KEY)
+  } catch {
+    return null
+  }
+  try {
+    localStorage.removeItem(AUTH_KEY)
+  } catch {
+    // Ignore legacy cleanup failures; this tab still uses sessionStorage.
+  }
+  if (!raw) return null
+  try {
     const parsed: unknown = JSON.parse(raw)
     if (!isRecord(parsed) || !isRecord(parsed.user)) return null
     const token = text(parsed.token)
@@ -418,9 +427,23 @@ export function readStoredAuth(): AuthSession | null {
 }
 
 export function storeAuth(session: AuthSession): void {
-  localStorage.setItem(AUTH_KEY, JSON.stringify(session))
+  sessionStorage.setItem(AUTH_KEY, JSON.stringify(session))
+  try {
+    localStorage.removeItem(AUTH_KEY)
+  } catch {
+    // Ignore legacy cleanup failures; the credential is already tab-scoped.
+  }
 }
 
 export function clearStoredAuth(): void {
-  localStorage.removeItem(AUTH_KEY)
+  try {
+    sessionStorage.removeItem(AUTH_KEY)
+  } catch {
+    // Clearing is best-effort when storage is unavailable.
+  }
+  try {
+    localStorage.removeItem(AUTH_KEY)
+  } catch {
+    // Clearing is best-effort when storage is unavailable.
+  }
 }
