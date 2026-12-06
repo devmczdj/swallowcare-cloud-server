@@ -1493,6 +1493,51 @@ def test_phase1_workstation_raw_file_link_immutable(client, phase1_scope):
         assert (raw.session_id, raw.patient_id, raw.device_sn) == (linked_session, patient_id, device_sn)
 
 
+def test_phase1_raw_file_claim_is_atomic_under_concurrency(client, phase1_scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.database import SessionLocal
+    from app.models import RawDataFile, SwallowSession
+
+    (org_id, patient_id, device_sn), _ = phase1_scope
+    code = f"RAW-ATOMIC-{device_sn}"
+    with SessionLocal() as db:
+        db.add(RawDataFile(file_code=code, organization_id=org_id, patient_id=patient_id,
+                           device_sn=device_sn, file_name="atomic.bin", storage_uri="local://atomic.bin",
+                           sha256_checksum="1" * 64, is_simulated=True))
+        db.commit()
+
+    gate = Barrier(2, timeout=5)
+    url = "/api/v1/workstation/results/ingest"
+
+    def ingest(key):
+        gate.wait()
+        return client.post(url, headers=WORKSTATION_HEADERS, json={
+            "device_sn": device_sn,
+            "patient_id": patient_id,
+            "idempotency_key": key,
+            "raw_file_code": code,
+            "swallow_event_count": 0,
+            "avg_duration_s": 0,
+            "is_simulated": True,
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = [future.result() for future in (
+            executor.submit(ingest, f"{code}-claim-a"),
+            executor.submit(ingest, f"{code}-claim-b"),
+        )]
+    assert sorted(result.status_code for result in results) == [200, 409]
+    winning_session = next(result.json()["session_id"] for result in results if result.status_code == 200)
+    with SessionLocal() as db:
+        raw = db.query(RawDataFile).filter_by(file_code=code).one()
+        assert raw.session_id == winning_session
+        assert db.query(SwallowSession).filter(
+            SwallowSession.idempotency_key.in_([f"{code}-claim-a", f"{code}-claim-b"])
+        ).count() == 1
+
+
 def test_phase1_review_signatures_and_calibration(client, phase1_scope):
     from app.database import SessionLocal
     from app.models import WaveformClip
@@ -2131,6 +2176,12 @@ def test_session_final_signoff_persists_across_clinicians_and_enforces_rules(cli
         "opinion": "重复定稿", "resolutions": [{"clip_id": rule_clip_id, "decision": "reject"}],
     })
     assert dup.status_code == 409
+    locked_review = client.post(
+        f"/api/v1/hospital/waveforms/{rule_clip_id}/review",
+        headers=doctor,
+        json={"decision": "artifact_dismissed", "reviewer_note": "定稿后尝试改判"},
+    )
+    assert locked_review.status_code == 409
 
     for h in (doctor, colleague_slp):
         assess = client.get(
@@ -2144,6 +2195,130 @@ def test_session_final_signoff_persists_across_clinicians_and_enforces_rules(cli
 
     hub = client.get("/api/v1/cloud-hub/live", headers=admin).json()
     assert any(log["actionType"] == "定稿" and "临床复核定稿" in log["detail"] for log in hub["operation_logs"])
+
+
+def test_patient_medical_scope_and_self_reporter_binding(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import CareBinding
+
+    (_, patient_id, device_sn), (_, other_patient_id, other_device_sn) = phase1_scope
+    family = _phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=False)
+    family_base = f"/api/v1/patient/{patient_id}"
+
+    assert client.get(f"{family_base}/home", headers=family).status_code == 200
+    assert client.get(f"{family_base}/diet-guide", headers=family).status_code == 403
+    assert client.get(f"{family_base}/ctar-plan", headers=family).status_code == 403
+    assert client.post(f"{family_base}/ctar-complete", headers=family).status_code == 403
+    assert client.post(f"{family_base}/comfort-7pt", headers=family, json={
+        "patient_id": patient_id,
+        "region_scores": {"前颈正中": 5},
+        "overall_feeling": "松紧刚好",
+    }).status_code == 403
+    assert client.post(f"{family_base}/eat10", headers=family, json={
+        "patient_id": patient_id,
+        "item_scores": [0] * 10,
+    }).status_code == 403
+
+    patient = _phase1_user("patient", patient_id=patient_id, device_sn=device_sn)
+    with SessionLocal() as db:
+        from app.security import decode_access_token
+
+        token = patient["Authorization"].split()[1]
+        patient_user_id = int(decode_access_token(token)["sub"])
+        db.add(CareBinding(
+            user_id=patient_user_id,
+            patient_id=other_patient_id,
+            device_sn=other_device_sn,
+            relation_role="primary_family",
+            relation_label="非本人绑定",
+            alert_priority=1,
+            can_view_medical=True,
+        ))
+        db.commit()
+
+    own = f"/api/v1/patient/{patient_id}"
+    assert client.post(f"{own}/eat10", headers=patient, json={
+        "patient_id": patient_id,
+        "item_scores": [0] * 10,
+    }).status_code == 200
+    assert client.post(f"{own}/eat10", headers=patient, json={
+        "patient_id": other_patient_id,
+        "item_scores": [0] * 10,
+    }).status_code == 422
+    assert client.post(f"/api/v1/patient/{other_patient_id}/eat10", headers=patient, json={
+        "patient_id": other_patient_id,
+        "item_scores": [0] * 10,
+    }).status_code == 403
+    assert client.get(f"/api/v1/patient/{other_patient_id}/diet-guide", headers=patient).status_code == 403
+    assert client.get(f"/api/v1/patient/{other_patient_id}/ctar-plan", headers=patient).status_code == 403
+
+
+def test_care_circle_invite_cannot_escalate_permissions(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import CareBinding
+    from app.security import decode_access_token
+
+    (_, patient_id, device_sn), _ = phase1_scope
+    primary = _phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=False)
+    collab = _phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=True)
+
+    def user_id(headers):
+        token = headers["Authorization"].split()[1]
+        return int(decode_access_token(token)["sub"])
+
+    with SessionLocal() as db:
+        # 将第二个绑定降为协同家属，确保其不能发起邀请。
+        collab_binding = db.query(CareBinding).filter_by(
+            user_id=user_id(collab), patient_id=patient_id,
+        ).one()
+        collab_binding.relation_role = "collab_family"
+        # 主照护人自身优先级为 2，后续用于验证不能授予更小的数值（更高优先级）。
+        primary_binding = db.query(CareBinding).filter_by(
+            user_id=user_id(primary), patient_id=patient_id,
+        ).one()
+        primary_binding.relation_role = "primary_family"
+        primary_binding.alert_priority = 2
+        db.commit()
+
+    url = "/api/v1/family/care-circle/invite"
+    payload = {
+        "patient_id": patient_id,
+        "member_name": "新成员",
+        "relation_role": "collab_family",
+        "relation_label": "协同家属",
+        "alert_priority": 2,
+        "can_view_medical": False,
+    }
+    assert client.post(url, headers=collab, json=payload).status_code == 403
+    assert client.post(url, headers=primary, json={**payload, "can_view_medical": True}).status_code == 403
+    assert client.post(url, headers=primary, json={**payload, "alert_priority": 1}).status_code == 403
+    assert client.post(url, headers=primary, json=payload).status_code == 200
+
+
+def test_clinical_seed_rejects_production_and_non_sqlite(tmp_path):
+    import subprocess
+    import sys
+
+    env = {
+        **os.environ,
+        "JWT_SECRET_KEY": "x" * 48,
+        "DATABASE_URL": f"sqlite:///{tmp_path / 'production-seed.db'}",
+        "SWALLOWCARE_ENV": "production",
+    }
+    result = subprocess.run(
+        [sys.executable, "-m", "app.clinical_seed"],
+        env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode != 0 and "生产环境禁止" in result.stderr
+    assert not (tmp_path / "production-seed.db").exists()
+
+    non_sqlite_url = "my" + "sql+pymysql://127.0.0.1/demo"
+    env.update({"SWALLOWCARE_ENV": "development", "DATABASE_URL": non_sqlite_url})
+    result = subprocess.run(
+        [sys.executable, "-m", "app.clinical_seed"],
+        env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode != 0 and "仅允许写入本地 SQLite" in result.stderr
 
 
 def test_admin_member_device_binding_writes_persist_and_mask_phones(client, phase1_scope):
