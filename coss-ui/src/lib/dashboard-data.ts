@@ -18,6 +18,7 @@ export type Report = {
   gender: string
   age: number | null
   collectedAt: string
+  uploadedAt: string
   deptId: string
   deptName: string
   deviceId: string
@@ -28,6 +29,8 @@ export type Report = {
   muscleResponseSec: number | null
   residueSound: number | null
   status: ReportStatus
+  syncStatus: string
+  powerCutMark: boolean
   rawSizeMB: number | null
   checksumTail: string
   note?: string
@@ -38,8 +41,8 @@ export type Device = {
   deptName: string
   station: string
   status: "active" | "idle" | "disabled"
-  uploadCount: number
-  lastSyncAt: string
+  pendingSyncCount: number
+  lastHeartbeatAt: string
   firmware: string
 }
 
@@ -50,7 +53,7 @@ export type RawFile = {
   deptName: string
   sizeMB: number
   checksumTail: string
-  status: "archived" | "reupload_pending"
+  status: "archived" | "reupload_pending" | "verification_failed"
   collectedAt: string
 }
 
@@ -161,20 +164,44 @@ export function totalAttention(departments: Department[]): number {
 }
 
 export function latestTrendValue(trend: TrendPoint[]): number {
-  return trend.at(-1)?.value ?? 0
+  for (let index = trend.length - 1; index >= 0; index -= 1) {
+    if (trend[index].value > 0) return trend[index].value
+  }
+  return 0
 }
 
-export function trendFromReports(reports: Report[]): TrendPoint[] {
+function localDateKey(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
+}
+
+export function trendFromReports(
+  reports: Report[],
+  endDate: Date | string = new Date()
+): TrendPoint[] {
   const counts = new Map<string, number>()
   for (const report of reports) {
-    const day = report.collectedAt.slice(5, 10)
-    if (!/^\d{2}-\d{2}$/.test(day)) continue
+    if (report.syncStatus !== "synced") continue
+    const day = report.uploadedAt.slice(0, 10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue
     counts.set(day, (counts.get(day) ?? 0) + 1)
   }
-  return [...counts.entries()]
-    .slice(0, 14)
-    .reverse()
-    .map(([date, value]) => ({ date, value }))
+
+  const endKey = typeof endDate === "string" ? endDate : localDateKey(endDate)
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endKey)
+  if (!match) return []
+  const endUtc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+
+  return Array.from({ length: 14 }, (_, index) => {
+    const date = new Date(endUtc - (13 - index) * 86_400_000)
+    const fullDate = date.toISOString().slice(0, 10)
+    return {
+      date: fullDate.slice(5),
+      value: counts.get(fullDate) ?? 0,
+    }
+  })
 }
 
 export function statusLabel(status: ReportStatus): string {

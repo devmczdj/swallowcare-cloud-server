@@ -93,7 +93,7 @@ export function OverviewPage({
           value={reportTotal}
         />
         <KpiCard
-          hint="仅统计已完成校验的入账记录"
+          hint="最近一次有成功入账的记录"
           icon={CloudUpload}
           label="最近一日"
           unit="份"
@@ -139,7 +139,9 @@ export function OverviewPage({
                 }}
               >
                 {trend.map((point, index) => {
-                  const height = Math.max(8, (point.value / maxTrend) * 100)
+                  const height = point.value
+                    ? Math.max(8, (point.value / maxTrend) * 100)
+                    : 0
                   const latest = index === trend.length - 1
                   return (
                     <div
@@ -392,8 +394,8 @@ export function DevicesPage({
         <MiniStat label="当前列出" value={`${devices.length} 台`} />
         <MiniStat label="运行中" value={`${active} 台`} />
         <MiniStat
-          label="最近同步"
-          value={devices[0]?.lastSyncAt.slice(5, 16) ?? "—"}
+          label="最近心跳"
+          value={devices[0]?.lastHeartbeatAt?.slice(5, 16) ?? "—"}
         />
       </div>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -428,9 +430,9 @@ export function DevicesPage({
                     <dd className="mt-1 text-[13px]">{device.station}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">累计上传</dt>
+                    <dt className="text-muted-foreground">待同步</dt>
                     <dd className="mt-1 tabular-nums">
-                      {device.uploadCount} 次
+                      {device.pendingSyncCount} 项
                     </dd>
                   </div>
                   <div>
@@ -438,8 +440,10 @@ export function DevicesPage({
                     <dd className="mt-1 font-mono">{device.firmware}</dd>
                   </div>
                   <div className="col-span-2">
-                    <dt className="text-muted-foreground">最近同步</dt>
-                    <dd className="mt-1 tabular-nums">{device.lastSyncAt}</dd>
+                    <dt className="text-muted-foreground">最近心跳</dt>
+                    <dd className="mt-1 tabular-nums">
+                      {device.lastHeartbeatAt}
+                    </dd>
                   </div>
                 </dl>
               </CardPanel>
@@ -476,7 +480,7 @@ export function RawFilesPage({
     (file) => scopeId === "all" || departmentNames.has(file.deptName)
   )
   const pending = files.filter(
-    (file) => file.status === "reupload_pending"
+    (file) => file.status !== "archived"
   ).length
 
   useEffect(() => {
@@ -493,7 +497,7 @@ export function RawFilesPage({
         <CardFrameHeader>
           <CardFrameTitle>原始文件台账</CardFrameTitle>
           <CardFrameDescription>
-            {files.length} 个文件 · {pending} 个待重传
+            {files.length} 个文件 · {pending} 个待处理
           </CardFrameDescription>
           <CardFrameAction>
             <Badge
@@ -502,7 +506,7 @@ export function RawFilesPage({
               }
             >
               {pending
-                ? "有待重传"
+                ? "有待处理"
                 : files.length
                   ? "全部已归档"
                   : "暂无文件"}
@@ -556,10 +560,16 @@ export function RawFilesPage({
                       variant={
                         file.status === "reupload_pending"
                           ? "warning"
-                          : "success"
+                          : file.status === "verification_failed"
+                            ? "error"
+                            : "success"
                       }
                     >
-                      {file.status === "reupload_pending" ? "待重传" : "已归档"}
+                      {file.status === "reupload_pending"
+                        ? "待重传"
+                        : file.status === "verification_failed"
+                          ? "校验未通过"
+                          : "已归档"}
                     </Badge>
                   </TableCell>
                   <TableCell className="pe-4 text-muted-foreground tabular-nums">
@@ -890,7 +900,17 @@ function ReportTable({
                 : `${report.avgDurationSec.toFixed(2)} 秒`}
             </TableCell>
             <TableCell className="pe-4">
-              <ReportStatusBadge status={report.status} />
+              <div className="flex flex-wrap gap-1">
+                <ReportStatusBadge status={report.status} />
+                {report.powerCutMark && (
+                  <Badge
+                    title="采集中断标记；上位机结果状态保持不变"
+                    variant="outline"
+                  >
+                    采集中断
+                  </Badge>
+                )}
+              </div>
             </TableCell>
           </TableRow>
         ))}

@@ -502,6 +502,7 @@ def get_cloud_hub_live(
             "gender": pat.gender if pat else None,
             "age": datetime.now(timezone.utc).year - pat.birth_year if pat and pat.birth_year else None,
             "collectedAt": sess.started_at.strftime("%Y-%m-%d %H:%M"),
+            "uploadedAt": sess.server_received_at.strftime("%Y-%m-%d %H:%M"),
             "deptId": dept_id,
             "deptName": dept_name,
             "deviceId": sess.device_sn,

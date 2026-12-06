@@ -78,20 +78,22 @@ function normalizeReport(item: UnknownRecord): Report | null {
   if (!id) return null
   const rawStatus = text(item.status).toLowerCase()
   const status: ReportStatus =
-    boolean(item.hasPowerCutMark ?? item.has_power_cut_mark) ||
-    ["attention", "follow_up", "review", "pending", "warning"].includes(
-      rawStatus
-    )
+    rawStatus === "attention"
       ? "attention"
       : rawStatus === "normal"
         ? "normal"
         : "unknown"
+  const collectedAt = text(item.collectedAt ?? item.collected_at, "—")
   return {
     id,
     subjectName: text(item.subjectName ?? item.subject_name, "未登记"),
     gender: text(item.gender, "—"),
     age: numberOrNull(item.age) === null ? null : Math.round(number(item.age)),
-    collectedAt: text(item.collectedAt ?? item.collected_at, "—"),
+    collectedAt,
+    uploadedAt: text(
+      item.uploadedAt ?? item.uploaded_at,
+      collectedAt === "—" ? "" : collectedAt
+    ),
     deptId: text(item.deptId ?? item.dept_id),
     deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
     deviceId: text(item.deviceId ?? item.device_id, "—"),
@@ -106,6 +108,8 @@ function normalizeReport(item: UnknownRecord): Report | null {
     ),
     residueSound: numberOrNull(item.residueSound ?? item.residue_sound),
     status,
+    syncStatus: text(item.syncStatus ?? item.sync_status),
+    powerCutMark: boolean(item.hasPowerCutMark ?? item.has_power_cut_mark),
     rawSizeMB: numberOrNull(item.rawSizeMB ?? item.raw_size_mb),
     checksumTail: text(item.checksumTail)
       ? text(item.checksumTail)
@@ -129,14 +133,11 @@ function normalizeDevice(item: UnknownRecord): Device | null {
     deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
     station: text(item.station ?? item.lastWorkstationId, "未登记工位"),
     status,
-    uploadCount: Math.round(
-      number(item.uploadCount ?? item.upload_count ?? item.pendingSyncCount)
+    pendingSyncCount: Math.round(
+      number(item.pendingSyncCount ?? item.pending_sync_count)
     ),
-    lastSyncAt: text(
-      item.lastSyncAt ??
-        item.last_sync_at ??
-        item.lastSyncTime ??
-        item.lastHeartbeatAt,
+    lastHeartbeatAt: text(
+      item.lastHeartbeatAt ?? item.last_heartbeat_at,
       "—"
     ),
     firmware: text(item.firmware ?? item.firmwareVersion, "—"),
@@ -146,7 +147,19 @@ function normalizeDevice(item: UnknownRecord): Device | null {
 function normalizeRawFile(item: UnknownRecord): RawFile | null {
   const id = text(item.fileCode ?? item.rawId ?? item.fileId ?? item.id)
   if (!id) return null
-  const rawStatus = text(item.status ?? item.syncStatus).toLowerCase()
+  const syncStatus = text(
+    item.syncStatus ?? item.sync_status ?? item.status
+  ).toLowerCase()
+  const integrityVerified = boolean(
+    item.integrityVerified ?? item.integrity_verified
+  )
+  const hasDiskBytes = boolean(item.hasDiskBytes ?? item.has_disk_bytes)
+  const status: RawFile["status"] =
+    syncStatus !== "synced"
+      ? "reupload_pending"
+      : !integrityVerified || !hasDiskBytes
+        ? "verification_failed"
+        : "archived"
   return {
     id,
     fileName: text(item.fileName ?? item.file_name, id),
@@ -156,10 +169,7 @@ function normalizeRawFile(item: UnknownRecord): RawFile | null {
     checksumTail: text(item.checksumTail)
       ? text(item.checksumTail)
       : text(item.checksum).slice(-4).toUpperCase(),
-    status:
-      rawStatus.includes("reupload") || rawStatus.includes("pending")
-        ? "reupload_pending"
-        : "archived",
+    status,
     collectedAt: text(item.uploadedAt ?? item.collectedAt, "—"),
   }
 }
@@ -178,18 +188,7 @@ function normalizeRole(item: UnknownRecord): RoleBoundary | null {
   }
 }
 
-function normalizeTrend(value: unknown, reports: Report[]): TrendPoint[] {
-  if (Array.isArray(value)) {
-    const points = value
-      .filter(isRecord)
-      .map((point) => ({
-        date: text(point.date ?? point.fullDate, ""),
-        value: number(point.value ?? point.count),
-      }))
-      .filter((point) => point.date)
-    if (points.length) return points.slice(-14)
-  }
-
+function normalizeTrend(reports: Report[]) {
   return trendFromReports(reports)
 }
 
@@ -304,7 +303,7 @@ export function normalizeLiveDashboard(payload: unknown): DashboardData | null {
     auditEntries,
     roles: roles.length ? roles : DEFAULT_ROLE_BOUNDARIES,
     members,
-    trend: normalizeTrend(root.uploadTrend14d, reports),
+    trend: normalizeTrend(reports),
   }
 }
 

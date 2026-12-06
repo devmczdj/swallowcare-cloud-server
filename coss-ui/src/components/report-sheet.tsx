@@ -51,7 +51,17 @@ export function ReportSheet({
                   {report.collectedAt}
                 </SheetDescription>
               </div>
-              <ReportStatusBadge status={report.status} />
+              <div className="flex flex-wrap justify-end gap-1">
+                <ReportStatusBadge status={report.status} />
+                {report.powerCutMark && (
+                  <Badge
+                    title="采集中断标记；上位机结果状态保持不变"
+                    variant="outline"
+                  >
+                    采集中断
+                  </Badge>
+                )}
+              </div>
             </div>
           </SheetHeader>
           <SheetPanel>

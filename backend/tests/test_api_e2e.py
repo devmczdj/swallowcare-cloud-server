@@ -1997,6 +1997,11 @@ def test_cloud_hub_live_returns_real_db_records_and_natural_audit_logs(client):
     assert body["summary"]["department_count"] >= 2
     assert body["summary"]["total_report_count"] == len(body["reports"])
     assert all("张建国" not in str(row) for row in body["reports"])
+    assert all(row["uploadedAt"] for row in body["reports"])
+    assert all(
+        {"syncStatus", "integrityVerified", "hasDiskBytes"} <= set(raw)
+        for raw in body["raw_files"]
+    )
     assert all("****" in m["phoneMasked"] or m["phoneMasked"] == "—" for m in body["members"])
     assert any(log["actionType"] == "复核" and "波形切片" in log["detail"] for log in body["operation_logs"])
 
