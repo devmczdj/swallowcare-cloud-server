@@ -567,10 +567,27 @@ def review_waveform_clip(
     if body.decision is not None and body.decision not in {"confirmed_high_risk", "artifact_dismissed"}:
         raise HTTPException(status_code=400, detail="decision 仅支持 confirmed_high_risk 或 artifact_dismissed")
 
+    clip_ref = (
+        db.query(WaveformClip.id, WaveformClip.session_id)
+        .filter(WaveformClip.id == clip_id)
+        .first()
+    )
+    if clip_ref is None:
+        raise HTTPException(status_code=404, detail="波形切片不存在")
+    session = (
+        db.query(SwallowSession)
+        .filter(SwallowSession.id == clip_ref.session_id)
+        .with_for_update()
+        .first()
+    )
+    if session is None:
+        raise HTTPException(status_code=404, detail="监测会话不存在")
     clip = db.query(WaveformClip).filter(WaveformClip.id == clip_id).with_for_update().first()
     if clip is None:
         raise HTTPException(status_code=404, detail="波形切片不存在")
     get_accessible_patient(db, clinician, clip.patient_id, "波形切片不存在", require_medical=True)
+    if _load_session_final_report(db, session) is not None:
+        raise HTTPException(status_code=409, detail="该版本评估会话已签发定稿，不可再修改切片复核结论")
 
     onset, offset = body.onset_sec, body.offset_sec
     recomputed_ptt_s = None
