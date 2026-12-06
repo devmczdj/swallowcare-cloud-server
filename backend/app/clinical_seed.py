@@ -17,7 +17,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from .config import RAW_STORAGE_DIR
+from .config import APP_ENV, DATABASE_URL, RAW_STORAGE_DIR
 from .database import Base, SessionLocal, engine
 from .hw_alignment import DEFAULT_SEMG_UV_PER_LSB
 from .models import (
@@ -39,6 +39,14 @@ from .models import (
 )
 from .security import hash_password
 from .simulator import generate_5s_four_channel_clip
+
+
+def assert_clinical_seed_allowed() -> None:
+    """Clinical sample seeding is limited to a non-production local SQLite demo DB."""
+    if APP_ENV == "production":
+        raise RuntimeError("生产环境禁止写入临床演示数据或执行演示库重置")
+    if not DATABASE_URL.startswith("sqlite:///"):
+        raise RuntimeError("临床演示数据仅允许写入本地 SQLite 演示库，拒绝非本地数据库")
 
 
 def _clean_4ch_channels(
@@ -91,6 +99,7 @@ def seed_realistic_clinical_data(
     now: Optional[datetime] = None,
 ) -> bool:
     """Populate realistic 2-institution / 7-account / 8-patient clinical data. Returns True if seeded."""
+    assert_clinical_seed_allowed()
     if db.query(Patient).filter(Patient.patient_code == "#1001").first() is not None:
         return False
 
@@ -1005,6 +1014,7 @@ def main() -> None:
     parser.add_argument("--reset", action="store_true", help="Drop existing tables and re-seed realistic clinical data.")
     args = parser.parse_args()
 
+    assert_clinical_seed_allowed()
     if args.reset:
         Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)

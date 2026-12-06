@@ -33,6 +33,11 @@ ensure_venv() {
   fi
 }
 
+clinical_seed_allowed() {
+  [[ "${SWALLOWCARE_ENV:-development}" != "production" ]] || return 1
+  [[ -z "${DATABASE_URL:-}" || "${DATABASE_URL}" == sqlite:///* ]]
+}
+
 if [[ "${1:-}" == "--setup" ]]; then
   ensure_venv
   exit 0
@@ -41,6 +46,10 @@ fi
 ensure_venv
 
 if [[ "${1:-}" == "--init-clinical" ]]; then
+  if ! clinical_seed_allowed; then
+    echo "拒绝初始化：临床演示数据仅允许写入非生产环境的本地 SQLite 数据库。" >&2
+    exit 1
+  fi
   echo ">>> 正在重建并初始化本地临床数据库与真实账号..."
   (cd "${BACKEND_DIR}" && "${VENV_PYTHON}" -m app.clinical_seed --reset)
   exit 0
@@ -59,7 +68,7 @@ if [[ "${1:-}" == "--simulate" ]]; then
   exec "${VENV_PYTHON}" "${BACKEND_DIR}/scripts/simulate_workstation_push.py" --api "${LIVE_BASE_URL}" "$@"
 fi
 
-if [[ ! -f "${BACKEND_DIR}/swallowcare_dev.db" ]]; then
+if [[ -z "${DATABASE_URL:-}" && "${SWALLOWCARE_ENV:-development}" == "development" && ! -f "${BACKEND_DIR}/swallowcare_dev.db" ]]; then
   echo ">>> 首次运行，正在初始化临床数据库与真实账号..."
   (cd "${BACKEND_DIR}" && "${VENV_PYTHON}" -m app.clinical_seed)
 fi
