@@ -184,7 +184,8 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     const draft = clip ? draftForClip() : null;
     const frozen = Boolean(session.final) || session.saving;
     get("current").textContent = clip?.clip_code ?? "暂无切片";
-    get("next").disabled = !clips().some(abnormal) || session.saving;
+    get("next").disabled =
+      !clips().some(clip => pending(clip) && abnormal(clip)) || session.saving;
     get("note").disabled = !clip || frozen;
     get("note").value = draft?.note ?? "";
     get("review").disabled = !draft?.grade || frozen;
@@ -324,7 +325,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
   function nextAbnormal() {
     const list = clips(), start = list.findIndex(clip => clip.clip_id === session.clipId);
     const ordered = [...list.slice(start + 1), ...list.slice(0, start + 1)];
-    const next = ordered.find(clip => pending(clip) && abnormal(clip)) ?? ordered.find(pending);
+    const next = ordered.find(clip => pending(clip) && abnormal(clip));
     if (next) selectClip(next.clip_id, true);
   }
 
