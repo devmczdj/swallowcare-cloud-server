@@ -20,7 +20,7 @@ import {
 import {
   ReportStatusBadge,
 } from "@/components/dashboard-pages"
-import type { Report } from "@/lib/dashboard-data"
+import { formatAge, type Report } from "@/lib/dashboard-data"
 
 type ReportSheetProps = {
   report: Report | null
@@ -47,7 +47,7 @@ export function ReportSheet({
               <div>
                 <SheetTitle>{report.subjectName}</SheetTitle>
                 <SheetDescription className="mt-2">
-                  {report.gender} · {report.age ?? "—"} 岁 ·{" "}
+                  {report.gender} · {formatAge(report.age)} ·{" "}
                   {report.collectedAt}
                 </SheetDescription>
               </div>
@@ -222,7 +222,7 @@ function exportReport(report: Report): void {
     ["报告编号", report.id],
     ["受试者", report.subjectName],
     ["性别", report.gender],
-    ["年龄", String(report.age ?? "—")],
+    ["年龄", formatAge(report.age)],
     ["采集时间", report.collectedAt],
     ["协作科室", report.deptName],
     ["设备编号", report.deviceId],

@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/table"
 import {
   deviceStatusLabel,
+  formatAge,
   latestTrendValue,
   scopedDepartments,
   scopedReports,
@@ -877,7 +878,7 @@ function ReportTable({
                 <span>
                   {report.subjectName}
                   <span className="ms-1.5 font-normal text-muted-foreground">
-                    {report.gender} {report.age ?? "—"} 岁
+                    {report.gender} {formatAge(report.age)}
                   </span>
                 </span>
               </Button>

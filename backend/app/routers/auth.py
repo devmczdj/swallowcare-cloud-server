@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -17,6 +16,7 @@ from ..schemas import (
     WechatLoginRequest,
 )
 from ..security import create_access_token, get_current_user, verify_password
+from ..timeutil import utc_iso, utc_now
 
 router = APIRouter(prefix="/api/v1/auth", tags=["01/13/19/20 认证、模式切换与合规"])
 
@@ -34,7 +34,7 @@ DEMO_OPENID_MAP = {
 def _issue_session_payload(user: User, db: Session) -> dict:
     """Build standard JWT login response shared by password and WeChat logins."""
     if user.consent_signed_at is None:
-        user.consent_signed_at = datetime.utcnow()
+        user.consent_signed_at = utc_now()
         db.commit()
 
     bindings = db.query(CareBinding).filter(CareBinding.user_id == user.id).all()
@@ -120,7 +120,7 @@ def wx_login(body: WechatLoginRequest, db: Session = Depends(get_db)):
                 openid=openid,
                 role="family",
                 display_name="微信新用户",
-                consent_signed_at=datetime.utcnow(),
+                consent_signed_at=utc_now(),
             )
             db.add(user)
             db.commit()
@@ -165,7 +165,7 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
             "mdt_group": current_user.mdt_group,
             "badge_no": current_user.badge_no,
             "badge_verified": current_user.badge_verified,
-            "consent_signed_at": current_user.consent_signed_at.isoformat() if current_user.consent_signed_at else None,
+            "consent_signed_at": utc_iso(current_user.consent_signed_at),
         },
         "privacy": {
             "privacy_hide_elder_waveform": current_user.privacy_hide_elder_waveform,
@@ -268,7 +268,7 @@ def get_compliance(current_user: User = Depends(get_current_user)):
     """20 知情同意、非医疗器械替代声明与数据共享授权信息。"""
     return {
         "consent_signed": current_user.consent_signed_at is not None,
-        "consent_signed_at": current_user.consent_signed_at.isoformat() if current_user.consent_signed_at else None,
+        "consent_signed_at": utc_iso(current_user.consent_signed_at),
         "non_diagnostic_disclaimer": NON_DIAGNOSTIC_DISCLAIMER,
         "encryption_standard": "全链路 HTTPS/TLS 1.3 + JWT RBAC 角色隔离 + 院内 PII 姓名脱敏",
         "medical_group_authorization": {

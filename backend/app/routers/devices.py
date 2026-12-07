@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -17,6 +16,7 @@ from ..schemas import DeviceBindRequest, DeviceResetCheckRequest, DeviceTelemetr
 from ..config import APP_ENV
 from ..security import get_accessible_device, get_current_user, require_workstation_key
 from ..simulator import generate_5s_four_channel_clip
+from ..timeutil import cn_label, utc_iso, utc_now
 from ..translation import classify_swallow_grade, evaluate_device_self_check
 
 router = APIRouter(prefix="/api/v1/devices", tags=["17/02/18/16/20 4G 颈环入网、自检与直传上报"])
@@ -58,7 +58,7 @@ def bind_device(
     device.patient_id = patient.id
     device.lifecycle_status = "bound"
     device.online_status = "online"
-    device.last_heartbeat_at = datetime.utcnow()
+    device.last_heartbeat_at = utc_now()
 
     db.add(
         CareBinding(
@@ -111,7 +111,7 @@ def get_device_self_check(
         "patient_id": device.patient_id,
         "battery_pct": device.battery_pct,
         "signal_rssi": device.signal_rssi,
-        "last_heartbeat_at": device.last_heartbeat_at.isoformat(),
+        "last_heartbeat_at": utc_iso(device.last_heartbeat_at),
         "next_screen_if_ok": "03" if current_user.role == "patient" else "06",
         "next_screen_if_blocked": "18",
         "self_check": check,
@@ -158,7 +158,7 @@ def simulate_device_state(
         raise HTTPException(status_code=403, detail="生产环境不提供设备故障态模拟")
     device = get_accessible_device(db, current_user, device_sn)
 
-    now = datetime.utcnow()
+    now = utc_now()
     if body.action == "recheck_normal":
         device.z_ref_kohm = 9.5
         device.z_emg1_kohm = 11.0
@@ -224,7 +224,7 @@ def ingest_4g_telemetry(body: DeviceTelemetryIngestRequest, db: Session = Depend
                 "triggered_alerts": [],
             }
 
-    now = datetime.utcnow()
+    now = utc_now()
     is_sim = body.is_simulated or (body.data_origin == "simulated")
     watermark_label = format_data_watermark(is_sim, body.data_origin)
     device.battery_pct = body.battery_pct
@@ -316,7 +316,7 @@ def ingest_4g_telemetry(body: DeviceTelemetryIngestRequest, db: Session = Depend
             wet_voice_hfr=body.wet_voice_hfr,
             silent_aspiration_flag=silent_flag,
             timeline_events_json=json.dumps(
-                [{"time": now.strftime("%H:%M"), "type": "alert" if grade in {"III", "IV"} else "meal_start", "title": summary, "status": "warn" if grade in {"III", "IV"} else "ok"}],
+                [{"time": cn_label(now, "%H:%M"), "type": "alert" if grade in {"III", "IV"} else "meal_start", "title": summary, "status": "warn" if grade in {"III", "IV"} else "ok"}],
                 ensure_ascii=False,
             ),
         )
@@ -332,7 +332,7 @@ def ingest_4g_telemetry(body: DeviceTelemetryIngestRequest, db: Session = Depend
                 session_id=sess.id,
                 patient_id=patient.id,
                 clip_index=1,
-                trigger_time_label=now.strftime("%H:%M:%S"),
+                trigger_time_label=cn_label(now, "%H:%M:%S"),
                 cursor_sec=3.30,
                 is_simulated=True,
                 data_origin="simulated",
@@ -356,7 +356,7 @@ def ingest_4g_telemetry(body: DeviceTelemetryIngestRequest, db: Session = Depend
                 clip_id=clip.id,
                 alert_type="wet_voice_aspiration",
                 severity="high" if grade == "IV" else "medium",
-                title_family=f"{now.strftime('%H:%M')} 进食检出轻微湿音 · 请按黄金三步确认安全",
+                title_family=f"{cn_label(now, '%H:%M')} 进食检出轻微湿音 · 请按黄金三步确认安全",
                 title_doctor=f"{grade}级异常待复核（{patient.patient_code} · HFR {body.wet_voice_hfr:.2f}）",
                 detail_text=summary,
                 status="PENDING",

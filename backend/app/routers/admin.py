@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import json
 from typing import Optional
 import uuid
@@ -20,6 +19,7 @@ from ..schemas import (
     OrganizationCreateRequest,
 )
 from ..security import RAW_FILE_ROLES, hash_password, mask_patient_name, mask_phone, require_roles, scope_raw_files
+from ..timeutil import utc_iso, utc_now
 
 router = APIRouter(prefix="/api/v1/admin", tags=["V1.0 云端数据管理平台（组织管理 · 终端台账 · 原始数据索引 · 权限审计）"])
 
@@ -85,7 +85,7 @@ def list_all_devices(
             "pdt_pressure_kpa": d.pdt_pressure_kpa,
             "patient_code": p.patient_code if p else None,
             "masked_name": mask_patient_name(p.full_name) if p else None,
-            "last_heartbeat_at": d.last_heartbeat_at.isoformat(),
+            "last_heartbeat_at": utc_iso(d.last_heartbeat_at),
         })
     return {"devices": result}
 
@@ -123,7 +123,7 @@ def register_new_device(
         lifecycle_status="registered",
         online_status=body.online_status,
         battery_pct=100,
-        last_heartbeat_at=datetime.utcnow(),
+        last_heartbeat_at=utc_now(),
     )
     db.add(dev)
     db.add(
@@ -249,7 +249,7 @@ def create_admin_member(
         hospital_name=org.org_name,
         badge_no=badge_no,
         badge_verified=True,
-        consent_signed_at=datetime.utcnow(),
+        consent_signed_at=utc_now(),
     )
     db.add(user)
     db.flush()
@@ -381,7 +381,7 @@ def list_organizations(
             "member_count": db.query(User).filter(User.organization_id == o.id).count(),
             "device_count": db.query(Device).filter(Device.organization_id == o.id).count(),
             "raw_file_count": db.query(RawDataFile).filter(RawDataFile.organization_id == o.id).count(),
-            "created_at": o.created_at.isoformat(),
+            "created_at": utc_iso(o.created_at),
         })
     return {"total": len(items), "organizations": items}
 
@@ -454,7 +454,7 @@ def list_raw_data_files(
                 "is_simulated": r.is_simulated,
                 "data_origin": r.data_origin,
                 "abnormal_shutdown": r.abnormal_shutdown,
-                "uploaded_at": r.uploaded_at.isoformat(),
+                "uploaded_at": utc_iso(r.uploaded_at),
                 "download_url": f"/api/v1/workstation/raw-files/{r.file_code}/download",
             }
             for r in rows
@@ -488,7 +488,7 @@ def list_audit_logs(
                 "resource_code": l.resource_code,
                 "status": l.status,
                 "detail": json.loads(l.detail_json or "{}"),
-                "created_at": l.created_at.isoformat(),
+                "created_at": utc_iso(l.created_at),
             }
             for l in rows
         ],

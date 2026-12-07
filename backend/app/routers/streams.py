@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -51,6 +50,7 @@ from ..schemas import (
 )
 from ..security import require_workstation_key
 from ..simulator import generate_5s_four_channel_clip
+from ..timeutil import utc_iso, utc_now
 
 router = APIRouter(prefix="/api/v1/streams", tags=["硬件连续数据流 · STM32微秒时钟对齐、离线幂等与可插拔算法"])
 
@@ -139,7 +139,7 @@ def register_recording_stream(body: StreamRegisterRequest, db: Session = Depends
                 "data_origin": existing_stream.data_origin,
                 "watermark_label": format_data_watermark(existing_stream.is_simulated, existing_stream.data_origin),
                 "recompute_version": existing_stream.recompute_version,
-                "server_received_at": existing_stream.server_received_at.isoformat(),
+                "server_received_at": utc_iso(existing_stream.server_received_at),
             }
 
     patient_id = body.patient_id or device.patient_id
@@ -149,7 +149,7 @@ def register_recording_stream(body: StreamRegisterRequest, db: Session = Depends
     if patient is None:
         raise HTTPException(status_code=404, detail=f"受试者 ID={patient_id} 不存在")
 
-    now = datetime.utcnow()
+    now = utc_now()
     is_sim = body.is_simulated or (body.data_origin == "simulated")
     watermark_label = format_data_watermark(is_sim, body.data_origin)
 
@@ -240,7 +240,7 @@ def register_recording_stream(body: StreamRegisterRequest, db: Session = Depends
         "data_origin": stream.data_origin,
         "watermark_label": watermark_label,
         "recompute_version": stream.recompute_version,
-        "server_received_at": stream.server_received_at.isoformat(),
+        "server_received_at": utc_iso(stream.server_received_at),
     }
 
 
@@ -408,7 +408,7 @@ def ingest_stream_markers(
         })
 
     stream.u32_wrap_count = wraps
-    stream.server_received_at = datetime.utcnow()
+    stream.server_received_at = utc_now()
     if created_clip_ids:
         stream.status = "segmented"
     if sess is not None:
@@ -450,7 +450,7 @@ def update_stream_sync_status(
         raise HTTPException(status_code=404, detail=f"连续采集流 {stream_code} 不存在")
     sess = db.query(SwallowSession).filter(SwallowSession.id == stream.session_id).first()
 
-    now = datetime.utcnow()
+    now = utc_now()
     prev_status = stream.sync_status
     stream.sync_status = body.sync_status
     stream.server_received_at = now
@@ -485,7 +485,7 @@ def update_stream_sync_status(
         "is_simulated": stream.is_simulated,
         "data_origin": stream.data_origin,
         "watermark_label": format_data_watermark(stream.is_simulated, stream.data_origin),
-        "server_received_at": stream.server_received_at.isoformat(),
+        "server_received_at": utc_iso(stream.server_received_at),
         "note": body.note,
     }
 
@@ -551,7 +551,7 @@ def analyze_recording_stream(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     summary = result.session_summary
-    now = datetime.utcnow()
+    now = utc_now()
     watermark = format_data_watermark(stream.is_simulated, stream.data_origin)
 
     # Update session & stream metrics and bump recompute_version
@@ -724,8 +724,8 @@ def get_recording_stream_detail(stream_code: str, db: Session = Depends(get_db))
         "hw_ts_end_us": stream.hw_ts_end_us,
         "duration_hw_sec": round((stream.hw_ts_end_us - stream.hw_ts_start_us) / 1_000_000.0, 3),
         "u32_wrap_count": stream.u32_wrap_count,
-        "host_utc_anchor": stream.host_utc_anchor.isoformat(),
-        "server_received_at": stream.server_received_at.isoformat(),
+        "host_utc_anchor": utc_iso(stream.host_utc_anchor),
+        "server_received_at": utc_iso(stream.server_received_at),
         "semg_spec": {
             "sample_rate_hz": stream.semg_fs_hz,
             "channels": stream.semg_channels,

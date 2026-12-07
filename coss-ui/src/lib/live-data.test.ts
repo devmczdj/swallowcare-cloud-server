@@ -102,3 +102,20 @@ test("upload trend uses full upload dates and fills 14 calendar days", () => {
   assert.equal(trend.find((point) => point.date === "12-05")?.value, 0)
   assert.equal(latestTrendValue(trend), 1)
 })
+
+test("upload trend groups UTC timestamps by Beijing calendar day", () => {
+  const base = dashboard.reports[0]
+  const trend = trendFromReports(
+    [
+      {
+        ...base,
+        id: "BEIJING-NEXT-DAY",
+        uploadedAt: "2026-12-06T23:30:00Z",
+      },
+    ],
+    "2026-12-07"
+  )
+
+  assert.equal(trend.at(-1)?.date, "12-07")
+  assert.equal(trend.at(-1)?.value, 1)
+})

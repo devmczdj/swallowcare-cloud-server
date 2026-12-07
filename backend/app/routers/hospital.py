@@ -12,7 +12,7 @@ import csv
 import io
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -55,6 +55,7 @@ from ..security import (
     mask_surname_badge,
     require_verified_clinician,
 )
+from ..timeutil import age_from_birth_year, cn_date_key, cn_datetime, utc_iso, utc_now
 from ..translation import (
     IDDSI_FOOD_MAP,
     IDDSI_LIQUID_MAP,
@@ -117,7 +118,7 @@ def _load_session_final_report(db: Session, sess: SwallowSession) -> Optional[di
                 "audit_id": row.id,
                 "session_id": sess.id,
                 "recompute_version": sess.recompute_version,
-                "signed_at": row.created_at.isoformat() + "Z",
+                "signed_at": utc_iso(row.created_at),
                 "signed_by": detail.get("signed_by") or row.actor_name,
                 "signed_by_role": detail.get("signed_by_role") or "",
                 "opinion": detail.get("opinion") or "",
@@ -138,9 +139,6 @@ def _impedance(device: Optional[Device]) -> dict:
 SUSPECTED_CATEGORIES = {"delay", "wet_cough", "wet_voice"}
 REVIEWED_SUSPECTED = {"confirmed_high_risk", "delay", "wet_voice"}
 REVIEWED_NON_SUSPECTED = {"artifact_dismissed", "artifact", "normal"}
-CLINICAL_DAY_OFFSET = timedelta(hours=8)
-
-
 def _suspected_count(db: Session, sess: SwallowSession) -> int:
     if sess.abnormal_event_count:
         return sess.abnormal_event_count
@@ -237,7 +235,7 @@ def _patient_masked_card(db: Session, p: Patient) -> dict:
         .filter(Alert.patient_id == p.id, Alert.status.in_(["PENDING", "CLAIMED"]))
         .count()
     )
-    age = datetime.utcnow().year - p.birth_year
+    age = age_from_birth_year(p.birth_year)
     impedance = _impedance(device)
     max_impedance = max((v for v in impedance.values() if v is not None), default=None)
     return {
@@ -302,8 +300,9 @@ def get_mdt_triage(
 
     day_fields = {}
     if daily_monitoring:
-        local_now = datetime.utcnow() + CLINICAL_DAY_OFFSET
-        day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0) - CLINICAL_DAY_OFFSET
+        local_now = cn_datetime(utc_now())
+        day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+        day_start = day_start.astimezone(timezone.utc).replace(tzinfo=None)
         today = db.query(SwallowSession).filter(
             SwallowSession.patient_id.in_([card["patient_id"] for card in cards]),
             SwallowSession.started_at >= day_start,
@@ -407,7 +406,7 @@ def get_patient_assessment(
         "is_simulated": sess.is_simulated,
         "data_origin": sess.data_origin,
         "watermark_label": format_data_watermark(sess.is_simulated, sess.data_origin),
-        "server_received_at": sess.server_received_at.isoformat() if sess.server_received_at else None,
+        "server_received_at": utc_iso(sess.server_received_at),
         "ai_review_badge": _review_badge(clips),
         "conclusion_headline": (
             f"疑似吞咽异常 {suspected_count} 次，建议结合 VFSS/FEES 复核。"
@@ -598,7 +597,7 @@ def review_waveform_clip(
     elif body.recomputed_ptt_s is not None:
         raise HTTPException(status_code=422, detail="校准 PTT 必须同时提供 Onset 和 Offset")
 
-    now = datetime.utcnow()
+    now = utc_now()
     from_status = clip.review_status
     decision = body.decision
     if decision is None and body.grade_code == "artifact":
@@ -667,7 +666,7 @@ def get_review_audit(
     return [
         {
             "id": row.id, "reviewer_id": row.actor_id, "reviewer_name": row.actor_name,
-            "created_at": row.created_at.isoformat() + "Z", "clip_code": row.resource_code,
+            "created_at": utc_iso(row.created_at), "clip_code": row.resource_code,
             **json.loads(row.detail_json),
         }
         for row in entries
@@ -724,7 +723,7 @@ def submit_session_final_signoff(
         "archive_status": pdf_archive["status"],
         "filename": pdf_archive["filename"],
     }
-    now = datetime.utcnow()
+    now = utc_now()
     audit_row = AuditLog(
         actor_type="user",
         actor_id=str(clinician.id),
@@ -745,7 +744,7 @@ def submit_session_final_signoff(
         "audit_id": audit_row.id,
         "session_id": sess.id,
         "recompute_version": sess.recompute_version,
-        "signed_at": audit_row.created_at.isoformat() + "Z",
+        "signed_at": utc_iso(audit_row.created_at),
         "signed_by": clinician.display_name,
         "signed_by_role": clinician.role,
         "opinion": detail["opinion"],
@@ -866,7 +865,7 @@ def get_patient_clinical_profile(
                 "label": s.grade_label,
                 "pdt_kpa": s.pdt_kpa_at_record,
                 "recorded_by": s.recorded_by_role,
-                "date": s.created_at.strftime("%Y-%m-%d"),
+                "date": cn_date_key(s.created_at),
             })
 
     ctar_adherence_pct = (
@@ -880,7 +879,7 @@ def get_patient_clinical_profile(
             "patient_code": patient.patient_code,
             "masked_name": mask_patient_name(patient.full_name),
             "gender": patient.gender,
-            "age": datetime.utcnow().year - patient.birth_year,
+            "age": age_from_birth_year(patient.birth_year),
             "diagnosis": patient.diagnosis,
             "device_sn": device.device_sn if device else "",
             "current_grade": patient.current_grade,
@@ -901,7 +900,7 @@ def get_patient_clinical_profile(
                 "ctar": f"{rx.ctar_sets_per_day}组×{rx.ctar_reps_per_set}次({rx.ctar_hold_sec}s)",
                 "signed_by": rx.signed_by_doctor,
                 "is_active": rx.is_active,
-                "created_at": rx.created_at.strftime("%Y-%m-%d %H:%M"),
+                "created_at": utc_iso(rx.created_at),
             }
             for rx in prescriptions
         ],
@@ -1048,7 +1047,7 @@ def list_mdt_tickets(
             "clip_id": a.clip_id,
             "claimed_by_name": a.claimed_by_name,
             "resolution_note": a.resolution_note,
-            "created_at": a.created_at.isoformat(),
+            "created_at": utc_iso(a.created_at),
         })
     return {"total": len(items), "tickets": items, "pending_total": pending_total, "pending_high_risk": pending_high_risk}
 
@@ -1078,7 +1077,7 @@ def reply_mdt_ticket(
     if body.close_ticket:
         alert.status = "RESOLVED"
         alert.workflow_stage = "CLOSED"
-        alert.resolved_at = datetime.utcnow()
+        alert.resolved_at = utc_now()
     db.commit()
 
     return {

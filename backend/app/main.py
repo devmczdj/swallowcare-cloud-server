@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 import json
 import math
 import os
@@ -29,6 +28,7 @@ from .phase2_migration import ensure_user_credential_columns
 from .routers import admin, auth, devices, family, hospital, patient, streams, v1_portal, workstation
 from .security import mask_patient_name, mask_phone, require_roles
 from .simulator import seed_demo_data_if_empty
+from .timeutil import age_from_birth_year, utc_iso
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CLINICAL_WEB_DIR = Path(os.getenv("CLINICAL_WEB_DIR", str(PROJECT_ROOT / "clinical_web")))
@@ -248,7 +248,7 @@ def _format_audit_log_for_cloud_web(
 
     return {
         "id": f"LOG-DB-{row.id}",
-        "time": row.created_at.strftime("%Y-%m-%d %H:%M"),
+        "time": utc_iso(row.created_at),
         "operator": operator_name,
         "role": role_label,
         "deptId": dept_id,
@@ -500,9 +500,9 @@ def get_cloud_hub_live(
             "subjectName": mask_patient_name(pat.full_name) if pat else "***",
             "patientCode": pat.patient_code if pat else None,
             "gender": pat.gender if pat else None,
-            "age": datetime.now(timezone.utc).year - pat.birth_year if pat and pat.birth_year else None,
-            "collectedAt": sess.started_at.strftime("%Y-%m-%d %H:%M"),
-            "uploadedAt": sess.server_received_at.strftime("%Y-%m-%d %H:%M"),
+            "age": age_from_birth_year(pat.birth_year) if pat else None,
+            "collectedAt": utc_iso(sess.started_at),
+            "uploadedAt": utc_iso(sess.server_received_at),
             "deptId": dept_id,
             "deptName": dept_name,
             "deviceId": sess.device_sn,
@@ -575,7 +575,7 @@ def get_cloud_hub_live(
             "patientCode": pat.patient_code if pat else None,
             "unbound": d.patient_id is None,
             "bindings": active_bindings,
-            "lastHeartbeatAt": d.last_heartbeat_at.strftime("%Y-%m-%d %H:%M"),
+            "lastHeartbeatAt": utc_iso(d.last_heartbeat_at),
         })
 
     raw_files = []
@@ -602,7 +602,7 @@ def get_cloud_hub_live(
             "uploadSource": rf.upload_source,
             "syncStatus": rf.sync_status,
             "abnormalShutdown": bool(rf.abnormal_shutdown),
-            "uploadedAt": rf.uploaded_at.strftime("%Y-%m-%d %H:%M"),
+            "uploadedAt": utc_iso(rf.uploaded_at),
             "downloadUrl": f"/api/v1/workstation/raw-files/{rf.file_code}/download",
             "hasDiskBytes": bool(rf.integrity_verified and workstation.raw_archive_path(rf).is_file()),
         })

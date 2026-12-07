@@ -9,19 +9,33 @@ export const fmt = (value, digits = 0) => (Number.isFinite(value) ? value.toFixe
 export const measurement = (value, digits = 0, unit = "") =>
   (Number.isFinite(value) ? value.toFixed(digits) + unit : "未测");
 
-export function dateLabel(value) {
+const CLINICAL_TIME_ZONE = "Asia/Shanghai";
+
+function parseClinicalDateTime(value) {
   if (!value) return "—";
-  const date = new Date(/(Z|[+-]\d\d:\d\d)$/.test(value) ? value : `${value}Z`);
-  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("zh-CN", {
-    dateStyle: "short", timeStyle: "short", hourCycle: "h23",
-  }).format(date);
+  const text = String(value).trim();
+  const normalized = /(Z|[+-]\d\d:\d\d)$/i.test(text) ? text : `${text}Z`;
+  return new Date(normalized);
 }
 
-export const timeText = value => {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("zh-CN", { hour12: false });
-};
+function clinicalDateTimeLabel(value) {
+  const date = parseClinicalDateTime(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: CLINICAL_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const part = type => parts.find(item => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}`;
+}
+
+export const dateLabel = clinicalDateTimeLabel;
+export const timeText = clinicalDateTimeLabel;
 
 export function syncLabel(record) {
   return [

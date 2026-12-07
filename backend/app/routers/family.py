@@ -30,16 +30,15 @@ from ..schemas import (
     NurseMessageRequest,
 )
 from ..security import get_accessible_patient, get_current_user, require_roles
+from ..timeutil import cn_date_key, cn_datetime, cn_label, utc_iso, utc_now
 from ..translation import IDDSI_LIQUID_MAP, compute_thickener_recipe
 
 router = APIRouter(prefix="/api/v1/family", tags=["06-08/15/25-28 照护家人远程看护端"])
 
 
-CLINICAL_OFFSET = timedelta(hours=8)
-
-
 def _clinical_sessions(db: Session, patient_id: int, days: int, now: datetime) -> list[SwallowSession]:
-    today = (now + CLINICAL_OFFSET).replace(hour=0, minute=0, second=0, microsecond=0) - CLINICAL_OFFSET
+    local_now = cn_datetime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+    today = local_now.astimezone(timezone.utc).replace(tzinfo=None)
     return db.query(SwallowSession).filter(
         SwallowSession.patient_id == patient_id,
         SwallowSession.started_at >= today - timedelta(days=days - 1),
@@ -51,7 +50,7 @@ def _smooth_trajectory(sessions: list[SwallowSession]) -> list[dict]:
     groups = defaultdict(list)
     for session in sessions:
         if session.smooth_rate_pct is not None:
-            date = (session.started_at + CLINICAL_OFFSET).date().isoformat()
+            date = cn_date_key(session.started_at)
             groups[date].append(session.smooth_rate_pct)
     return [{"day": date, "smooth_pct": round(sum(values) / len(values), 1)} for date, values in groups.items()]
 
@@ -69,10 +68,10 @@ def get_family_dashboard(
     """06 远程在线看护首页。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    today = (now + CLINICAL_OFFSET).date().isoformat()
+    now = utc_now()
+    today = cn_date_key(now)
     week = _clinical_sessions(db, patient.id, 7, now)
-    sessions = [s for s in week if (s.started_at + CLINICAL_OFFSET).date().isoformat() == today]
+    sessions = [s for s in week if cn_date_key(s.started_at) == today]
     trajectory = _smooth_trajectory(week)
     active_alert = (
         db.query(Alert)
@@ -121,7 +120,7 @@ def get_family_dashboard(
                 "session_id": s.id,
                 "meal_slot": s.meal_slot,
                 "meal_label": s.meal_label,
-                "time_str": (s.started_at + CLINICAL_OFFSET).strftime("%H:%M"),
+                "time_str": cn_label(s.started_at, "%H:%M"),
                 "smooth_rate_pct": s.smooth_rate_pct,
                 "has_warning": s.swallow_grade in {"III", "IV"},
             }
@@ -151,7 +150,7 @@ def get_family_session_detail(
         "session_id": sess.id,
         "session_code": sess.session_code,
         "meal_label": sess.meal_label,
-        "started_at": sess.started_at.strftime("%Y-%m-%d %H:%M"),
+        "started_at": utc_iso(sess.started_at),
         "duration_min": sess.duration_min,
         "total_swallows": sess.total_swallows,
         "smooth_rate_pct": sess.smooth_rate_pct,
@@ -193,10 +192,10 @@ def list_family_alerts(
                 "status": a.status,
                 "claimed_by_user_id": a.claimed_by_user_id,
                 "claimed_by_name": a.claimed_by_name,
-                "claimed_at": a.claimed_at.isoformat() if a.claimed_at else None,
-                "resolved_at": a.resolved_at.isoformat() if a.resolved_at else None,
+                "claimed_at": utc_iso(a.claimed_at),
+                "resolved_at": utc_iso(a.resolved_at),
                 "resolution_note": a.resolution_note,
-                "created_at": a.created_at.isoformat(),
+                "created_at": utc_iso(a.created_at),
             }
             for a in alerts
         ],
@@ -216,7 +215,7 @@ def family_alert_action(
         raise HTTPException(status_code=404, detail="告警不存在")
     _get_patient_or_404(db, alert.patient_id, current_user, require_medical=True)
 
-    now = datetime.utcnow()
+    now = utc_now()
     open_alert = (
         update(Alert)
         .where(Alert.id == alert_id, Alert.status.in_(["PENDING", "CLAIMED"]), Alert.workflow_stage != "CLOSED")
@@ -266,7 +265,7 @@ def family_alert_action(
             if sess:
                 events = json.loads(sess.timeline_events_json or "[]")
                 events.append({
-                    "time": now.strftime("%H:%M"),
+                    "time": cn_label(now, "%H:%M"),
                     "type": "care",
                     "title": f"{current_user.display_name} 已确认安全：{body.resolution_note}",
                     "status": "ok",
@@ -294,7 +293,7 @@ def get_family_trends(
     """08 14 日康复轨迹、舒适度均值、EAT-10 同步与随访医嘱笺。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     rx = Prescription.active_for_patient(db, patient.id)
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = utc_now()
     trajectory = _smooth_trajectory(_clinical_sessions(db, patient.id, range_days, now))
     comfort_rows = (
         db.query(ClinicalScale)
@@ -333,7 +332,7 @@ def get_family_trends(
         } if rx else None,
         "comfort_14d_avg": comfort_avg,
         "eat10_history": [
-            {"date": r.created_at.strftime("%m-%d"), "score": int(r.score_value), "label": r.grade_label}
+            {"date": cn_date_key(r.created_at), "score": int(r.score_value), "label": r.grade_label}
             for r in eat10_rows
         ],
         "followup_order": {
@@ -387,9 +386,9 @@ def get_voice_and_spoon(
                 "sender_name": v.sender_name,
                 "content_text": v.content_text,
                 "audio_duration_sec": v.audio_duration_sec,
-                "created_at": v.created_at.strftime("%H:%M"),
-                "played_at": v.played_at.strftime("%H:%M") if v.played_at else None,
-                "receipt_label": f"{v.played_at.strftime('%H:%M')} 爸爸已收听" if v.played_at else "已推送至长辈首页，待收听",
+                "created_at": utc_iso(v.created_at),
+                "played_at": utc_iso(v.played_at),
+                "receipt_label": f"{cn_label(v.played_at, '%H:%M')} 爸爸已收听" if v.played_at else "已推送至长辈首页，待收听",
             }
             for v in voices
         ],
@@ -405,7 +404,7 @@ def get_voice_and_spoon(
         "nurse_latest_feedback": {
             "sender_name": latest_nurse.sender_name,
             "content_text": latest_nurse.content_text,
-            "created_at": latest_nurse.created_at.strftime("%m-%d %H:%M"),
+            "created_at": utc_iso(latest_nurse.created_at),
         } if latest_nurse else None,
     }
 
@@ -572,7 +571,7 @@ def get_followup_and_chat(
     """28 门诊复诊预约摘要单 + 延续护师异步留言板。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     rx = Prescription.active_for_patient(db, patient.id)
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = utc_now()
     trajectory = _smooth_trajectory(_clinical_sessions(db, patient.id, 14, now))
     latest_eat10 = (
         db.query(ClinicalScale)
@@ -618,7 +617,7 @@ def get_followup_and_chat(
                 "sender_name": m.sender_name,
                 "content_text": m.content_text,
                 "image_tag": m.image_tag,
-                "created_at": m.created_at.strftime("%m-%d %H:%M"),
+                "created_at": utc_iso(m.created_at),
             }
             for m in msgs
         ],
@@ -645,7 +644,7 @@ def send_nurse_message(
     db.add(msg)
 
     ticket = Alert(
-        alert_code=f"ALT-MSG-{int(datetime.utcnow().timestamp())}-{uuid.uuid4().hex[:4].upper()}",
+        alert_code=f"ALT-MSG-{int(utc_now().timestamp())}-{uuid.uuid4().hex[:4].upper()}",
         patient_id=patient.id,
         device_sn=device.device_sn if device else "NS-0108",
         alert_type="nurse_message",

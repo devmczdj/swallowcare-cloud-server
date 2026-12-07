@@ -8,6 +8,7 @@ import {
   type Report,
   type ReportStatus,
   type RoleBoundary,
+  formatBeijingDateTime,
   trendFromReports,
 } from "./dashboard-data.ts"
 
@@ -83,16 +84,20 @@ function normalizeReport(item: UnknownRecord): Report | null {
       : rawStatus === "normal"
         ? "normal"
         : "unknown"
-  const collectedAt = text(item.collectedAt ?? item.collected_at, "—")
+  const collectedAt = formatBeijingDateTime(
+    text(item.collectedAt ?? item.collected_at, "—")
+  )
   return {
     id,
     subjectName: text(item.subjectName ?? item.subject_name, "未登记"),
     gender: text(item.gender, "—"),
     age: numberOrNull(item.age) === null ? null : Math.round(number(item.age)),
     collectedAt,
-    uploadedAt: text(
-      item.uploadedAt ?? item.uploaded_at,
-      collectedAt === "—" ? "" : collectedAt
+    uploadedAt: formatBeijingDateTime(
+      text(
+        item.uploadedAt ?? item.uploaded_at,
+        collectedAt === "—" ? "" : collectedAt
+      )
     ),
     deptId: text(item.deptId ?? item.dept_id),
     deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
@@ -136,9 +141,8 @@ function normalizeDevice(item: UnknownRecord): Device | null {
     pendingSyncCount: Math.round(
       number(item.pendingSyncCount ?? item.pending_sync_count)
     ),
-    lastHeartbeatAt: text(
-      item.lastHeartbeatAt ?? item.last_heartbeat_at,
-      "—"
+    lastHeartbeatAt: formatBeijingDateTime(
+      text(item.lastHeartbeatAt ?? item.last_heartbeat_at, "—")
     ),
     firmware: text(item.firmware ?? item.firmwareVersion, "—"),
   }
@@ -170,7 +174,9 @@ function normalizeRawFile(item: UnknownRecord): RawFile | null {
       ? text(item.checksumTail)
       : text(item.checksum).slice(-4).toUpperCase(),
     status,
-    collectedAt: text(item.uploadedAt ?? item.collectedAt, "—"),
+    collectedAt: formatBeijingDateTime(
+      text(item.uploadedAt ?? item.collectedAt, "—")
+    ),
   }
 }
 
@@ -286,7 +292,7 @@ export function normalizeLiveDashboard(payload: unknown): DashboardData | null {
     const id = text(entry.id ?? entry.logId, `live-audit-${index}`)
     return {
       id,
-      time: text(entry.time ?? entry.createdAt, "—"),
+      time: formatBeijingDateTime(text(entry.time ?? entry.createdAt, "—")),
       actor: text(entry.actor ?? entry.operator, "系统"),
       role: text(entry.role, "云端记录"),
       action: text(entry.action, "操作记录"),

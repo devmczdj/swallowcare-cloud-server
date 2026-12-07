@@ -16,6 +16,7 @@ from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .database import Base
+from .timeutil import utc_now
 
 
 class Organization(Base):
@@ -27,7 +28,7 @@ class Organization(Base):
     org_type: Mapped[str] = mapped_column(String(32), default="research_lab")
     contact_name: Mapped[str] = mapped_column(String(64), default="")
     status: Mapped[str] = mapped_column(String(24), default="active")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class User(Base):
@@ -48,7 +49,7 @@ class User(Base):
     consent_signed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     privacy_hide_elder_waveform: Mapped[bool] = mapped_column(Boolean, default=True)
     privacy_hospital_desensitize: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class Patient(Base):
@@ -69,7 +70,7 @@ class Patient(Base):
     current_fois: Mapped[int] = mapped_column(Integer, default=5)
     current_grade: Mapped[str] = mapped_column(String(8), default="II")
     next_followup_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class Device(Base):
@@ -99,7 +100,7 @@ class Device(Base):
     pdt_pressure_kpa: Mapped[float] = mapped_column(Float, default=25.0)
     low_battery_silent_family: Mapped[bool] = mapped_column(Boolean, default=True)
     over_pressure_guard_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    last_heartbeat_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    last_heartbeat_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class CareBinding(Base):
@@ -113,7 +114,7 @@ class CareBinding(Base):
     relation_label: Mapped[str] = mapped_column(String(32))
     alert_priority: Mapped[int] = mapped_column(Integer, default=1)
     can_view_medical: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class SwallowSession(Base):
@@ -137,8 +138,8 @@ class SwallowSession(Base):
     workstation_id: Mapped[str] = mapped_column(String(64), default="PC-WS-LAB-01")
     workstation_algo_version: Mapped[str] = mapped_column(String(64), default="ws_v1.0.0")
     raw_file_url: Mapped[str] = mapped_column(String(255), default="")
-    started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    server_received_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    server_received_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     duration_min: Mapped[int] = mapped_column(Integer, default=20)
     total_swallows: Mapped[int] = mapped_column(Integer, default=14)
     avg_duration_s: Mapped[float] = mapped_column(Float, default=0.92)
@@ -157,7 +158,7 @@ class SwallowSession(Base):
     iddsi_food_tag: Mapped[Optional[str]] = mapped_column(String(64))
     timeline_events_json: Mapped[str] = mapped_column(Text, default="[]")
     report_summary_json: Mapped[str] = mapped_column(Text, default="{}")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     def workstation_report(self) -> dict:
         try:
@@ -181,8 +182,8 @@ class RecordingStream(Base):
     hw_ts_start_us: Mapped[int] = mapped_column(BigInteger, default=0)
     hw_ts_end_us: Mapped[int] = mapped_column(BigInteger, default=0)
     u32_wrap_count: Mapped[int] = mapped_column(Integer, default=0)
-    host_utc_anchor: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    server_received_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    host_utc_anchor: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    server_received_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     semg_fs_hz: Mapped[int] = mapped_column(Integer, default=1000)
     semg_channels: Mapped[int] = mapped_column(Integer, default=2)
     semg_ch1_site: Mapped[str] = mapped_column(String(32), default="suprahyoid")
@@ -200,7 +201,7 @@ class RecordingStream(Base):
     recompute_version: Mapped[int] = mapped_column(Integer, default=1)
     raw_stream_url: Mapped[str] = mapped_column(String(255), default="")
     status: Mapped[str] = mapped_column(String(24), default="completed")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class WaveformClip(Base):
@@ -233,7 +234,7 @@ class WaveformClip(Base):
     reviewed_by_doctor: Mapped[str] = mapped_column(String(64), default="")
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     channels_json: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class StreamMarker(Base):
@@ -253,7 +254,7 @@ class StreamMarker(Base):
     bolus_type: Mapped[str] = mapped_column(String(32), default="water_5ml")
     note: Mapped[str] = mapped_column(String(255), default="")
     clip_id: Mapped[Optional[int]] = mapped_column(ForeignKey("waveform_clips.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class Alert(Base):
@@ -277,7 +278,7 @@ class Alert(Base):
     claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     resolution_note: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class Prescription(Base):
@@ -298,7 +299,7 @@ class Prescription(Base):
     signed_by_doctor: Mapped[str] = mapped_column(String(64), default="", server_default="")
     signed_by_slp: Mapped[str] = mapped_column(String(64), default="", server_default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     @classmethod
     def active_for_patient(cls, db: Session, patient_id: int) -> Optional[Prescription]:
@@ -321,7 +322,7 @@ class ClinicalScale(Base):
     recorded_by_role: Mapped[str] = mapped_column(String(24))
     pdt_kpa_at_record: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     payload_json: Mapped[str] = mapped_column(Text, default="{}")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class DailyCheckin(Base):
@@ -339,7 +340,7 @@ class DailyCheckin(Base):
     sit_upright_30m: Mapped[bool] = mapped_column(Boolean, default=False)
     oral_hygiene_done: Mapped[bool] = mapped_column(Boolean, default=False)
     ctar_sets_completed: Mapped[int] = mapped_column(Integer, default=0)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class CareMessage(Base):
@@ -355,7 +356,7 @@ class CareMessage(Base):
     image_tag: Mapped[str] = mapped_column(String(64), default="")
     media_url: Mapped[str] = mapped_column(String(255), default="")
     played_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class RawDataFile(Base):
@@ -386,7 +387,7 @@ class RawDataFile(Base):
     data_origin: Mapped[str] = mapped_column(String(24), default="real_device")
     sync_status: Mapped[str] = mapped_column(String(24), default="synced")
     abnormal_shutdown: Mapped[bool] = mapped_column(Boolean, default=False)
-    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
 class AuditLog(Base):
@@ -403,4 +404,4 @@ class AuditLog(Base):
     resource_code: Mapped[str] = mapped_column(String(64), default="")
     status: Mapped[str] = mapped_column(String(24), default="success")
     detail_json: Mapped[str] = mapped_column(Text, default="{}")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)

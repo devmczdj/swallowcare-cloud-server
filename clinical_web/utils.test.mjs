@@ -6,9 +6,11 @@ import {
   escape,
   fmt,
   formatApiError,
+  dateLabel,
   maskPhone,
   measurement,
   syncLabel,
+  timeText,
 } from "./utils.js";
 
 test("escape prevents HTML injection", () => {
@@ -69,4 +71,9 @@ test("formatApiError handles string detail, 422 arrays, and HTML 502 responses",
     formatApiError(502, null, "<html><body>502 Bad Gateway</body></html>"),
     "服务暂时不可用（HTTP 502），请稍后重试。",
   );
+});
+
+test("dateLabel and timeText render UTC instants in Asia/Shanghai", () => {
+  assert.equal(dateLabel("2026-12-06T23:30:00Z"), "2026-12-07 07:30");
+  assert.equal(timeText("2026-12-06T23:30:00Z"), "2026-12-07 07:30");
 });

@@ -10,7 +10,7 @@ Strictly aligns with the V1.0 4-module Mini-Program spec:
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -29,6 +29,7 @@ from ..security import (
     require_verified_clinician,
     scope_raw_files,
 )
+from ..timeutil import cn_label, utc_iso, utc_now
 
 router = APIRouter(prefix="/api/v1/portal", tags=["V1.0 微信小程序应用端（设备查看 · 监测记录 · 上位机结果与趋势只读展示）"])
 
@@ -93,7 +94,7 @@ def get_v1_portal_overview(
         {
             "session_id": s.id,
             "session_code": s.session_code,
-            "date_label": s.started_at.strftime("%m-%d %H:%M"),
+            "date_label": cn_label(s.started_at, "%m-%d %H:%M"),
             "swallow_event_count": s.total_swallows,
             "avg_duration_s": s.avg_duration_s,
             "avg_interval_s": s.avg_interval_s,
@@ -120,7 +121,7 @@ def get_v1_portal_overview(
                 "connection_mode": primary_device.connection_mode,
                 "sensor_channels": primary_device.sensor_channels_label,
                 "last_workstation_id": primary_device.last_workstation_id,
-                "last_heartbeat_at": primary_device.last_heartbeat_at.isoformat(),
+                "last_heartbeat_at": utc_iso(primary_device.last_heartbeat_at),
             }
             if primary_device
             else None
@@ -139,7 +140,7 @@ def get_v1_portal_overview(
                 "sync_status": latest.sync_status,
                 "abnormal_shutdown": latest.abnormal_shutdown,
                 "watermark_label": format_data_watermark(latest.is_simulated, latest.data_origin),
-                "started_at": latest.started_at.isoformat(),
+                "started_at": utc_iso(latest.started_at),
             }
             if latest
             else None
@@ -184,7 +185,7 @@ def list_v1_portal_devices(
             ),
             "raw_file_count": raw_count,
             "record_count": rec_count,
-            "last_heartbeat_at": d.last_heartbeat_at.isoformat(),
+            "last_heartbeat_at": utc_iso(d.last_heartbeat_at),
         })
     return {"total": len(items), "devices": items}
 
@@ -230,8 +231,8 @@ def list_v1_monitoring_records(
             "is_simulated": s.is_simulated,
             "data_origin": s.data_origin,
             "watermark_label": format_data_watermark(s.is_simulated, s.data_origin),
-            "started_at": s.started_at.isoformat(),
-            "server_received_at": s.server_received_at.isoformat() if s.server_received_at else None,
+            "started_at": utc_iso(s.started_at),
+            "server_received_at": utc_iso(s.server_received_at),
             "raw_file": (
                 {
                     "file_code": rf.file_code,
@@ -313,8 +314,8 @@ def get_v1_record_report(
             "is_simulated": sess.is_simulated,
             "data_origin": sess.data_origin,
             "watermark_label": format_data_watermark(sess.is_simulated, sess.data_origin),
-            "started_at": sess.started_at.isoformat(),
-            "server_received_at": sess.server_received_at.isoformat() if sess.server_received_at else None,
+            "started_at": utc_iso(sess.started_at),
+            "server_received_at": utc_iso(sess.server_received_at),
         },
         "raw_file": (
             {
@@ -356,7 +357,7 @@ def get_v1_historical_trends(
     if exclude_simulated:
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
 
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = utc_now()
     rows = list(reversed(q.filter(
         SwallowSession.started_at >= now - timedelta(days=days),
         SwallowSession.started_at <= now,
@@ -368,8 +369,8 @@ def get_v1_historical_trends(
             {
                 "session_id": s.id,
                 "session_code": s.session_code,
-                "timestamp": s.started_at.isoformat(),
-                "date_label": s.started_at.strftime("%m-%d"),
+                "timestamp": utc_iso(s.started_at),
+                "date_label": cn_label(s.started_at, "%m-%d"),
                 "swallow_event_count": s.total_swallows,
                 "avg_duration_s": s.avg_duration_s,
                 "avg_interval_s": s.avg_interval_s,

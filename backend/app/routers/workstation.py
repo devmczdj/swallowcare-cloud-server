@@ -51,6 +51,7 @@ from ..models import (
 )
 from ..schemas import WorkstationRawFileUploadRequest, WorkstationResultIngestRequest
 from ..security import RAW_FILE_ROLES, decode_access_token, require_workstation_key, scope_raw_files, valid_workstation_key
+from ..timeutil import cn_label, utc_now
 
 router = APIRouter(prefix="/api/v1/workstation", tags=["V1.0 PC上位机核心数据网关（原始数据校验入库 · 上位机结果存储 · 零云端算法）"])
 
@@ -197,7 +198,7 @@ def upload_raw_data_file(
     if existing is not None:
         return _deduplicated_upload(db, existing, body)
 
-    now = datetime.utcnow()
+    now = utc_now()
     safe_ext = re.sub(r"[^a-z0-9]", "", body.file_format.lower())[:8] or "bin"
     file_code = f"RAW-{now.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:12].upper()}"
 
@@ -371,7 +372,7 @@ def ingest_workstation_analysis_result(
             "cloud_signal_analysis_performed": False,
         }
 
-    now = datetime.utcnow()
+    now = utc_now()
     started_at = now
     if body.started_at_iso:
         try:
@@ -404,7 +405,7 @@ def ingest_workstation_analysis_result(
 
     timeline_events = [
         {
-            "time": started_at.strftime("%H:%M"),
+            "time": cn_label(started_at, "%H:%M"),
             "type": "meal_start",
             "title": f"PC上位机({body.workstation_id})完成分析：识别 {body.swallow_event_count} 次吞咽，平均时长 {body.avg_duration_s:.2f}s，事件间隔 {body.avg_interval_s:.2f}s",
             "status": "warn" if body.suspected_count > 0 else "ok",

@@ -107,6 +107,42 @@
     family: "家属"
   };
 
+  function shanghaiDateParts(value) {
+    var text = String(value || "").trim();
+    if (!text || text === "—") return null;
+    var normalized = /(Z|[+-]\d\d:\d\d)$/i.test(text)
+      ? text
+      : (text.indexOf("T") === -1 ? text.replace(" ", "T") + "Z" : text + "Z");
+    var date = new Date(normalized);
+    if (Number.isNaN(date.getTime())) return null;
+    var parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23"
+    }).formatToParts(date);
+    var result = {};
+    parts.forEach(function (part) {
+      if (part.type !== "literal") result[part.type] = part.value;
+    });
+    return result;
+  }
+
+  function formatBeijingTimestamp(value) {
+    if (!value) return "—";
+    var parts = shanghaiDateParts(value);
+    if (!parts) return String(value);
+    return parts.year + "-" + parts.month + "-" + parts.day + " " + parts.hour + ":" + parts.minute;
+  }
+
+  function beijingDateKey(value) {
+    var parts = shanghaiDateParts(value);
+    return parts ? parts.year + "-" + parts.month + "-" + parts.day : String(value || "").slice(0, 10);
+  }
+
   function initialState() {
     return {
       auth: null,
@@ -329,6 +365,10 @@
 
   function numberLabel(value, digits, unit) {
     return Number.isFinite(value) ? value.toFixed(digits) + unit : "未测";
+  }
+
+  function ageLabel(value) {
+    return Number.isFinite(value) ? "约 " + Math.round(value) + " 岁" : "—";
   }
 
   function formatBytes(bytes) {
@@ -1142,7 +1182,7 @@
         "<tr>" +
           "<td>" +
             "<strong>" + escapeHtml(rep.subjectName) + "</strong>" +
-            '<span class="cell-muted">（' + escapeHtml(rep.gender) + ' <span class="mono">' + numberLabel(rep.age, 0, " 岁") + "</span>）</span>" +
+            '<span class="cell-muted">（' + escapeHtml(rep.gender) + ' <span class="mono">' + ageLabel(rep.age) + "</span>）</span>" +
           "</td>" +
           '<td class="mono cell-secondary">' + escapeHtml(rep.collectedAt) + "</td>" +
           "<td>" + escapeHtml(rep.deptName) + "</td>" +
@@ -1510,7 +1550,7 @@
         '<tr class="is-clickable ' + (rep.reportId === state.selectedReportId ? "is-selected" : "") + '" data-select-report="' + escapeHtml(rep.reportId) + '">' +
           "<td>" +
             rowButton(rep.subjectName, rep.reportId, rep.reportId === state.selectedReportId) +
-            '<span class="cell-muted">（' + escapeHtml(rep.gender) + ' <span class="mono">' + numberLabel(rep.age, 0, " 岁") + "</span>）</span>" +
+            '<span class="cell-muted">（' + escapeHtml(rep.gender) + ' <span class="mono">' + ageLabel(rep.age) + "</span>）</span>" +
           "</td>" +
           '<td class="mono cell-secondary">' + escapeHtml(rep.collectedAt) + "</td>" +
           "<td>" + escapeHtml(rep.deptName) + "</td>" +
@@ -1551,7 +1591,7 @@
       '<div class="detail-block">' +
         '<div class="detail-head-row">' +
           "<div>" +
-            '<h3 class="detail-title">' + escapeHtml(rep.subjectName) + "（" + escapeHtml(rep.gender) + ' <span class="mono">' + numberLabel(rep.age, 0, " 岁") + "</span>）</h3>" +
+            '<h3 class="detail-title">' + escapeHtml(rep.subjectName) + "（" + escapeHtml(rep.gender) + ' <span class="mono">' + ageLabel(rep.age) + "</span>）</h3>" +
             '<p class="detail-subtitle">' + statusBadge + "</p>" +
           "</div>" +
           '<div class="toolbar-right detail-head-actions">' +
@@ -1626,7 +1666,7 @@
         reportNotices() +
         '<div class="a4-meta-grid">' +
           '<div class="kv-item"><div class="kv-label">受试者姓名</div><div class="kv-val"><strong>' + escapeHtml(rep.subjectName) + "</strong></div></div>" +
-          '<div class="kv-item"><div class="kv-label">性别与年龄</div><div class="kv-val">' + escapeHtml(rep.gender) + ' / <span class="mono">' + numberLabel(rep.age, 0, " 岁") + "</span></div></div>" +
+          '<div class="kv-item"><div class="kv-label">性别与年龄</div><div class="kv-val">' + escapeHtml(rep.gender) + ' / <span class="mono">' + ageLabel(rep.age) + "</span></div></div>" +
           '<div class="kv-item"><div class="kv-label">有效吞咽次数</div><div class="kv-val"><span class="mono">' + numberLabel(rep.swallowCount, 0, " 次") + "</span></div></div>" +
           '<div class="kv-item"><div class="kv-label">采集终端编号</div><div class="kv-val mono">' + escapeHtml(rep.deviceId) + "</div></div>" +
           '<div class="kv-item"><div class="kv-label">科室工作站编号</div><div class="kv-val">' + escapeHtml(rep.operator) + "</div></div>" +
@@ -1818,7 +1858,7 @@
         '<div class="detail-head-row">' +
           "<div>" +
             '<h3 class="detail-title mono">' + escapeHtml(rawFile.rawId) + "</h3>" +
-            '<p class="detail-subtitle">' + escapeHtml(rawFile.subjectName) + "（" + escapeHtml(rawFile.gender) + ' <span class="mono">' + numberLabel(rawFile.age, 0, " 岁") + "</span>） / " + escapeHtml(rawFile.deptName) + "</p>" +
+            '<p class="detail-subtitle">' + escapeHtml(rawFile.subjectName) + "（" + escapeHtml(rawFile.gender) + ' <span class="mono">' + ageLabel(rawFile.age) + "</span>） / " + escapeHtml(rawFile.deptName) + "</p>" +
           "</div>" +
           '<div class="detail-head-actions">' +
             (rawFile.reportId
@@ -1988,7 +2028,7 @@
           '<td class="mono cell-secondary">' + escapeHtml(log.time) + "</td>" +
           "<td><strong>" + escapeHtml(log.operator) + '</strong><span class="cell-muted">（' + escapeHtml(log.role) + "）</span></td>" +
           "<td>" + escapeHtml(log.deptName) + "</td>" +
-          "<td>" +
+          '<td title="' + escapeHtml([log.rawAction, log.rawStatus].filter(Boolean).join(" · ")) + '">' +
             '<span class="status-inline">' +
               (isAlertLog ? '<span class="dot-cinnabar"></span>' : '<span class="dot-qingdai"></span>') +
               escapeHtml(log.actionType) +
@@ -2248,7 +2288,7 @@
         patientCode: item.patientCode || null,
         gender: item.gender || "—",
         age: item.age ?? null,
-        collectedAt: item.collectedAt || item.collected_at || "—",
+        collectedAt: formatBeijingTimestamp(item.collectedAt || item.collected_at || "—"),
         deptId: item.deptId || item.dept_id || "",
         deptName: item.deptName || item.dept_name || "未归属科室",
         deviceId: item.deviceId || item.device_id || "—",
@@ -2305,7 +2345,7 @@
         patientCode: rf.patientCode || (linkedRep ? linkedRep.patientCode : null),
         gender: linkedRep ? linkedRep.gender : "—",
         age: linkedRep ? linkedRep.age : null,
-        collectedAt: rf.uploadedAt || (linkedRep ? linkedRep.collectedAt : "—"),
+        collectedAt: formatBeijingTimestamp(rf.uploadedAt || (linkedRep ? linkedRep.collectedAt : "—")),
         deptId: rf.deptId || "",
         deptName: rf.deptName || "未归属科室",
         deviceId: rf.deviceSn || "—",
@@ -2351,8 +2391,8 @@
         unbound: Boolean(d.unbound),
         station: d.lastWorkstationId || ((d.deptName || "科室") + " 上位机工位"),
         custodian: deptObj ? deptObj.leadName : "科室设备管理员",
-        boundDate: d.lastHeartbeatAt ? String(d.lastHeartbeatAt).slice(0, 10) : "—",
-        lastSyncAt: d.lastHeartbeatAt || "—",
+        boundDate: d.lastHeartbeatAt ? formatBeijingTimestamp(d.lastHeartbeatAt).slice(0, 10) : "—",
+        lastSyncAt: formatBeijingTimestamp(d.lastHeartbeatAt || "—"),
         firmware: d.firmwareVersion || "V1.0",
         transferMode: d.connectionMode === "sd_card" ? "SD 存储卡离线同步" : "USB 数据线与 SD 卡双模",
         sensorChannels: d.sensorChannels || "4通道（呼吸/音频/EMG×2）",
@@ -2387,7 +2427,7 @@
     var operationLogs = rawLogs.map(function (lg, idx) {
       return {
         id: String(lg.id || ("LOG-" + idx)),
-        time: String(lg.time || lg.created_at || "—"),
+        time: formatBeijingTimestamp(lg.time || lg.created_at || "—"),
         operator: String(lg.operator || "系统"),
         role: String(lg.role || "平台成员"),
         deptId: String(lg.deptId || lg.dept_id || ""),
@@ -3144,7 +3184,7 @@
           r.reportId,
           r.subjectName,
           r.gender,
-          r.age,
+          ageLabel(r.age),
           r.collectedAt,
           r.deptName,
           r.deviceId,

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -32,6 +31,7 @@ from ..schemas import (
     GentleSelfHelpAckRequest,
 )
 from ..security import get_accessible_patient, get_current_user
+from ..timeutil import cn_date_key, cn_datetime, utc_iso, utc_now
 from ..translation import score_eat10, translate_prescription_for_elderly
 
 router = APIRouter(prefix="/api/v1/patient", tags=["03/04/14/05/21-24 病患适老关怀大字端 (Track A)"])
@@ -80,7 +80,7 @@ def _require_matching_patient_id(body_patient_id: int, path_patient_id: int) -> 
 
 
 def _get_or_create_today_checkin(db: Session, patient_id: int) -> DailyCheckin:
-    today = datetime.utcnow().strftime("%Y-%m-%d")
+    today = cn_date_key(utc_now())
     row = (
         db.query(DailyCheckin)
         .filter(DailyCheckin.patient_id == patient_id, DailyCheckin.checkin_date == today)
@@ -121,7 +121,7 @@ def get_patient_home(
         .first()
     )
 
-    hour = datetime.now().hour
+    hour = cn_datetime(utc_now()).hour
     greet_period = "早上好" if hour < 11 else ("中午好" if hour < 14 else ("下午好" if hour < 18 else "晚上好"))
     dialect_label = "粤语语音播报" if patient.preferred_dialect == "cantonese" else "普通话语音播报"
 
@@ -252,7 +252,7 @@ def complete_ctar_set(
     target = rx.ctar_sets_per_day
     checkin = _get_or_create_today_checkin(db, patient.id)
     checkin.ctar_sets_completed = min(10, checkin.ctar_sets_completed + 1)
-    checkin.updated_at = datetime.utcnow()
+    checkin.updated_at = utc_now()
     db.commit()
 
     all_done = checkin.ctar_sets_completed >= target
@@ -302,7 +302,7 @@ def submit_comfort_7pt(
     tight_alert_code = None
     if min_score <= 2 or body.overall_feeling == "有点勒紧":
         alt = Alert(
-            alert_code=f"ALT-TIGHT-{int(datetime.utcnow().timestamp())}-{uuid.uuid4().hex[:4].upper()}",
+            alert_code=f"ALT-TIGHT-{int(utc_now().timestamp())}-{uuid.uuid4().hex[:4].upper()}",
             patient_id=patient.id,
             device_sn=device.device_sn if device else "NS-0108",
             alert_type="over_pressure_65kpa",
@@ -416,7 +416,7 @@ def update_daily_checkin(
         val = getattr(body, field_name)
         if val is not None:
             setattr(c, field_name, val)
-    c.updated_at = datetime.utcnow()
+    c.updated_at = utc_now()
     db.commit()
     return {
         "updated": True,
@@ -480,10 +480,10 @@ def mark_family_voice_played(
     )
     if msg is None:
         raise HTTPException(status_code=404, detail="未找到该条亲情语音")
-    msg.played_at = datetime.utcnow()
+    msg.played_at = utc_now()
     db.commit()
     return {
         "played": True,
         "message_id": msg.id,
-        "played_at": msg.played_at.isoformat(),
+        "played_at": utc_iso(msg.played_at),
     }
