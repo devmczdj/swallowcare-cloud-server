@@ -1816,6 +1816,11 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
     assert client.post(f"/api/v1/devices/{device_sn}/unbind", headers=admin).status_code == 200
     assert client.get(self_check, headers=scoped_family).status_code == 403
     new_family = _phase1_user("family")
+    missing_birth_year = client.post("/api/v1/devices/bind", headers=new_family, json={
+        "device_sn": device_sn, "patient_full_name": "测试新患者", "patient_call_name": "测试",
+        "gender": "男", "diagnosis": "测试",
+    })
+    assert missing_birth_year.status_code == 422
     bound = client.post("/api/v1/devices/bind", headers=new_family, json={
         "device_sn": device_sn, "patient_full_name": "测试新患者", "patient_call_name": "测试",
         "gender": "男", "birth_year": 1960, "diagnosis": "测试",

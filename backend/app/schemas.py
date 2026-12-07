@@ -49,7 +49,7 @@ class DeviceBindRequest(BaseModel):
     device_sn: str = Field(..., description="扫码识别的颈环机身 SN，如 NS-0125")
     patient_call_name: str = Field(..., description="长辈称谓，如 李阿姨")
     patient_full_name: str = Field(..., description="受试者姓名")
-    birth_year: int = Field(default=1958, ge=1920, le=2020)
+    birth_year: int = Field(..., ge=1920, le=2020)
     gender: str = Field(default="男")
     diagnosis: str = Field(default="脑卒中恢复期")
     preferred_dialect: str = Field(default="cantonese", description="cantonese | mandarin")
