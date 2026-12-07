@@ -40,7 +40,8 @@ swallowcare-cloud-server/
 │   │   ├── models.py                      # 16 张核心业务与审计表 ORM 模型
 │   │   ├── schemas.py                     # Pydantic v2 请求/响应数据契约
 │   │   ├── security.py                    # JWT 签发校验与密码/令牌安全工具
-│   │   ├── simulator.py                   # 开发环境演示种子数据自动初始化
+│   │   ├── simulator.py                   # 轻量启动期演示数据（SEED_DEMO_DATA=1 时才写入）
+│   │   ├── clinical_seed.py               # 主临床演示数据集（仅本地 SQLite）
 │   │   └── routers/                       # 模块化业务路由（workstation / admin / auth / devices / patient / family / hospital / v1_portal / streams）
 │   ├── sdk/
 │   │   └── cloud_uploader.py              # V1.0 PC 上位机单向断点续传与 SHA-256 校验客户端 SDK（零第三方依赖）
@@ -58,12 +59,12 @@ swallowcare-cloud-server/
 │   ├── DEPLOY_TENCENT_CLOUD.md            # 腾讯云轻量应用服务器 + SSL + 域名备案部署手册
 │   ├── .env.example                       # 环境变量配置模板
 │   └── requirements.txt                   # Python 依赖锁定清单
-├── cloud_web/                             # 「咽安护数据中心」云端多科室管理平台 Web 前端（挂载于 /web/）
+├── cloud_web/                             # 当前演示版「咽安护数据中心」（挂载于 /web/）
 │   ├── index.html
 │   ├── styles.css
 │   ├── data.js
 │   └── app.js
-├── coss-ui/                               # 新版数据中心（React + Vite + Tailwind v4 + coss UI）
+├── coss-ui/                               # 开发中预览版数据中心（React + Vite + Tailwind v4 + coss UI）
 │   ├── src/                               # 页面、组件与实时 API 适配
 │   └── README.md                          # 启动方式与迁移边界
 └── docs/                                  # 服务端协作规范、REST API 契约与数据库血缘图
@@ -103,16 +104,24 @@ python3 -m venv .venv
 # 运行自动化测试
 .venv/bin/pytest -v
 
-# 启动开发服务器（零配置默认使用本地 SQLite，首次启动自动注入演示种子数据）
+# 启动开发服务器（零配置默认使用本地 SQLite）
+# 如需轻量演示数据，请显式设置 SEED_DEMO_DATA=1
+SEED_DEMO_DATA=1 \
 .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 启动后可直接访问：
-- **云端数据管理后台 Web 端**：`http://127.0.0.1:8000/web/`
+- **当前演示版云端管理后台**：`http://127.0.0.1:8000/web/`
 - **coss UI 新版数据中心（开发预览）**：运行 `./start_coss_ui.sh`，默认把 `/api` 代理到 `http://127.0.0.1:8000`
 - **Swagger / OpenAPI 交互文档**：`http://127.0.0.1:8000/docs`（JSON 契约导出：`http://127.0.0.1:8000/openapi.json`）
 - **云端汇总台账接口**：`http://127.0.0.1:8000/api/v1/cloud-hub/summary`
 - **系统健康与架构自检接口**：`http://127.0.0.1:8000/health`
+
+演示数据有两套，边界如下：
+- `backend/app/clinical_seed.py` 是主临床演示数据集，用于完整病例、波形和审计演示；
+- `backend/app/simulator.py` 是启动期轻量数据，仅当 `SEED_DEMO_DATA=1` 时写入；
+- 两套数据都只允许本地 SQLite，生产环境和非 SQLite 数据库会直接拒绝；
+- `start_server.sh` 仅在未显式指定 `DATABASE_URL` 的开发模式下自动打开 `SEED_DEMO_DATA`。
 
 ---
 

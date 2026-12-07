@@ -33,6 +33,7 @@ DEVELOPMENT_WORKSTATION_API_KEY = "swallowcare-pc-workstation-v1-key"
 WORKSTATION_API_KEY = os.getenv("WORKSTATION_API_KEY", DEVELOPMENT_WORKSTATION_API_KEY)
 if APP_ENV == "production" and WORKSTATION_API_KEY == DEVELOPMENT_WORKSTATION_API_KEY:
     WORKSTATION_API_KEY = ""
+SEED_DEMO_DATA = os.getenv("SEED_DEMO_DATA", "0").strip().lower() in {"1", "true", "yes", "on"}
 RAW_STORAGE_DIR = BASE_DIR / "storage" / "raw_files"
 MAX_RAW_UPLOAD_BYTES = 32 * 1024 * 1024
 

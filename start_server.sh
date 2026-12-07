@@ -87,4 +87,7 @@ echo "  [提示] 运行全量自动化测试     : ./start_server.sh --test"
 echo "======================================================================"
 
 cd "${BACKEND_DIR}"
+if [[ "${SWALLOWCARE_ENV:-development}" == "development" && -z "${DATABASE_URL:-}" ]]; then
+  export SEED_DEMO_DATA="${SEED_DEMO_DATA:-1}"
+fi
 exec "${VENV_UVICORN}" app.main:app --reload --host "${HOST}" --port "${PORT}"

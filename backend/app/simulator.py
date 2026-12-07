@@ -16,8 +16,11 @@ from typing import List
 from sqlalchemy.orm import Session
 
 from .algorithm_plugin import format_data_watermark
+from .config import SEED_DEMO_DATA
 from .hw_alignment import DEFAULT_SEMG_UV_PER_LSB
 from .security import hash_password
+from .seed_guard import assert_local_sqlite_seed_allowed
+from .timeutil import utc_now
 from .models import (
     Alert,
     AuditLog,
@@ -110,12 +113,19 @@ def generate_5s_four_channel_clip(
     }
 
 
+def assert_demo_seed_allowed() -> None:
+    assert_local_sqlite_seed_allowed("启动期演示数据")
+
+
 def seed_demo_data_if_empty(db: Session) -> None:
     """Populate rich, clinically authentic v13.0 demo data aligned with Figma screens 01–32."""
+    if not SEED_DEMO_DATA:
+        return
+    assert_demo_seed_allowed()
     if db.query(User).count() > 0:
         return
 
-    now = datetime.utcnow()
+    now = utc_now()
 
     # 0. Organizations (V1.0 云端用户与组织管理)
     org_lab = Organization(

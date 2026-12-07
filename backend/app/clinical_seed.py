@@ -17,7 +17,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from .config import APP_ENV, DATABASE_URL, RAW_STORAGE_DIR
+from .config import RAW_STORAGE_DIR
 from .database import Base, SessionLocal, engine
 from .hw_alignment import DEFAULT_SEMG_UV_PER_LSB
 from .models import (
@@ -38,15 +38,14 @@ from .models import (
     WaveformClip,
 )
 from .security import hash_password
+from .seed_guard import assert_local_sqlite_seed_allowed
 from .simulator import generate_5s_four_channel_clip
+from .timeutil import utc_now
 
 
 def assert_clinical_seed_allowed() -> None:
     """Clinical sample seeding is limited to a non-production local SQLite demo DB."""
-    if APP_ENV == "production":
-        raise RuntimeError("生产环境禁止写入临床演示数据或执行演示库重置")
-    if not DATABASE_URL.startswith("sqlite:///"):
-        raise RuntimeError("临床演示数据仅允许写入本地 SQLite 演示库，拒绝非本地数据库")
+    assert_local_sqlite_seed_allowed("临床演示数据")
 
 
 def _clean_4ch_channels(
@@ -103,7 +102,7 @@ def seed_realistic_clinical_data(
     if db.query(Patient).filter(Patient.patient_code == "#1001").first() is not None:
         return False
 
-    now = now or datetime.utcnow()
+    now = now or utc_now()
 
     # 1. Two clinical / research institutions
     org_rehab = Organization(

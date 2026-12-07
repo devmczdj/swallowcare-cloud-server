@@ -19,6 +19,7 @@ _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _tmp_db.close()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.name}"
 os.environ["CORS_ALLOWED_ORIGINS"] = "http://localhost:8000"
+os.environ["SEED_DEMO_DATA"] = "1"
 
 import pytest
 from fastapi.testclient import TestClient
