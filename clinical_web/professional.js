@@ -126,7 +126,8 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
         <section class="pro-workflow">
           <header class="pro-workflow-head"><span class="step-badge">1</span><div><strong>定位与信号审阅</strong></div></header>
           <section class="pro-block"><header class="pro-section-head"><h2 class="icon-heading">${icon("audio-waveform")}Swallowgram 会话导航</h2>
-            <button type="button" data-action="next" data-next>${icon("flag", "icon-sm")}下一异常 <kbd>N</kbd></button></header>
+            <div class="next-abnormal-actions"><span class="subtle" data-next-note role="status"></span>
+            <button type="button" data-action="next" data-next>${icon("flag", "icon-sm")}下一异常 <kbd>N</kbd></button></div></header>
             <div data-timeline></div><p class="subtle gram-legend"><span class="normal">正常</span><span class="delay">延迟</span><span class="wet_voice">湿音</span><span class="artifact">伪影</span><span>${icon("clipboard-check", "icon-xs")}已复核</span></p></section>
           <section class="pro-block"><h2 class="icon-heading">${icon("clipboard-list")}事件列表</h2><div class="table-scroll" tabindex="0" role="region" aria-label="事件列表"><table><thead><tr><th>切片</th><th>触发时间</th><th>规则分类</th><th>特征</th><th>复核状态</th></tr></thead><tbody data-events></tbody></table></div></section>
           <section class="pro-block" data-waveform></section>
@@ -186,6 +187,9 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     get("current").textContent = clip?.clip_code ?? "暂无切片";
     get("next").disabled =
       !clips().some(clip => pending(clip) && abnormal(clip)) || session.saving;
+    const hasAbnormal = clips().some(abnormal);
+    const hasPendingAbnormal = clips().some(clip => pending(clip) && abnormal(clip));
+    get("next-note").textContent = hasPendingAbnormal ? "" : hasAbnormal ? "异常切片已全部复核" : "当前会话无疑似异常切片";
     get("note").disabled = !clip || frozen;
     get("note").value = draft?.note ?? "";
     get("review").disabled = !draft?.grade || frozen;
@@ -326,7 +330,11 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     const list = clips(), start = list.findIndex(clip => clip.clip_id === session.clipId);
     const ordered = [...list.slice(start + 1), ...list.slice(0, start + 1)];
     const next = ordered.find(clip => pending(clip) && abnormal(clip));
-    if (next) selectClip(next.clip_id, true);
+    if (next) {
+      selectClip(next.clip_id, true);
+      return;
+    }
+    message(list.some(abnormal) ? "异常切片已全部复核。" : "当前会话没有疑似异常切片。");
   }
 
   function nextPendingAfter(clipId) {

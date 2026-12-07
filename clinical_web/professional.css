@@ -1,5 +1,7 @@
 .professional { padding-block: 18px 24px; }
 .pro-header, .pro-section-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
+.next-abnormal-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.next-abnormal-actions .subtle { margin: 0; font-size: 12px; }
 .pro-header { margin-bottom: 8px; }
 .pro-header h1 { font-size: var(--text-display); letter-spacing: -0.025em; line-height: 1.2; margin: 0 0 3px; }
 .professional p { margin-block: 4px 8px; }
