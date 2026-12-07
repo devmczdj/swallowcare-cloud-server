@@ -67,8 +67,17 @@ def _format_audit_log_for_cloud_web(
     }
     action_label = action_map.get(
         row.action,
-        "导出" if "export" in row.action else ("下载" if "download" in row.action else ("绑定" if "bind" in row.action else "上传")),
+        "其他操作",
     )
+    review_status_map = {
+        "pending": "待复核",
+        "confirmed_high_risk": "高危标记",
+        "wet_voice": "疑似湿音",
+        "delay": "疑似延迟",
+        "artifact_dismissed": "判为伪影",
+        "artifact": "疑似伪影",
+        "normal": "未见异常",
+    }
     operator_name = row.actor_name or row.actor_id or "科室上位机"
     role_label = "科室采集操作员" if row.actor_type == "workstation" else "平台临床/管理人员"
 
@@ -86,8 +95,8 @@ def _format_audit_log_for_cloud_web(
     elif row.action == "raw_file_download":
         detail_text = f"{operator_name} 下载了已归档原始波形文件 {row.resource_code}，平台已留存访问记录。"
     elif row.action == "waveform_review":
-        from_s = detail_obj.get("from_status") or "待复核"
-        to_s = detail_obj.get("to_status") or "已复核"
+        from_s = review_status_map.get(detail_obj.get("from_status"), "待复核")
+        to_s = review_status_map.get(detail_obj.get("to_status"), "已复核")
         note = detail_obj.get("reviewer_note") or ""
         suffix = f"（备注：{note}）" if note else ""
         detail_text = f"{operator_name} 复核了波形切片 {row.resource_code}（{from_s} → {to_s}）{suffix}。"
@@ -126,7 +135,7 @@ def _format_audit_log_for_cloud_web(
         org_title = detail_obj.get("org_name") or row.resource_code
         detail_text = f"{operator_name} 新增协作科室档案「{org_title}」（编码 {row.resource_code}）。"
     else:
-        detail_text = f"{operator_name} 执行了 {row.action}（对象 {row.resource_code}，状态 {row.status}）。"
+        detail_text = f"{operator_name} 执行了其他操作（对象 {row.resource_code}）。"
 
     detail_text = mask_phone(detail_text)
 
@@ -143,6 +152,8 @@ def _format_audit_log_for_cloud_web(
         "deptName": dept_name,
         "actionType": action_label,
         "status": row.status,
+        "rawAction": row.action,
+        "rawStatus": row.status,
         "detail": detail_text,
     }
 

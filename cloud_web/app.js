@@ -2433,6 +2433,8 @@
         deptId: String(lg.deptId || lg.dept_id || ""),
         deptName: String(lg.deptName || lg.dept_name || "平台中心"),
         actionType: String(lg.actionType || lg.action_type || "操作"),
+        rawAction: String(lg.rawAction || lg.action || ""),
+        rawStatus: String(lg.rawStatus || lg.status || ""),
         detail: maskPhone(String(lg.detail || ""))
       };
     });
