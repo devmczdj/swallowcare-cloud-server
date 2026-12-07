@@ -1,4 +1,4 @@
-import { escape, fmt, measurement, syncLabel, timeText } from "./utils.js";
+import { dateLabel, escape, fmt, measurement, syncLabel, timeText } from "./utils.js";
 import { icon } from "./icons.js";
 import { channelsFor, drawEnvelopeSpectrum, drawWaveforms } from "./professional-waveform.js";
 import { clearDraft, loadDraft, saveDraft } from "./clinical-draft.js";
@@ -112,7 +112,7 @@ function profileHTML(profile) {
     <ul class="profile-scales">${Object.entries(profile.five_scales).map(([key, rows]) => `<li><strong>${escape(scaleLabels[key] ?? key)}</strong>
       ${rows.length ? `<ul>${rows.map(row => `<li>${escape(row.date)} · ${escape(row.label)}</li>`).join("")}</ul>` : " · 暂无记录"}</li>`).join("")}</ul>
     <h3>历次处方</h3>${profile.prescription_history.length ? `<ul class="profile-scales">${profile.prescription_history.map(rx =>
-      `<li>v${fmt(rx.version_id)} · ${escape(rx.created_at)} · 液体 ${escape(rx.iddsi_liquid)} · 食物 ${escape(rx.iddsi_food)} · ${fmt(rx.bolus_limit_ml)} mL · CTAR ${escape(rx.ctar)}${rx.is_active ? " · 当前" : ""}</li>`).join("")}</ul>` : "<p>暂无处方。</p>"}`;
+      `<li>v${fmt(rx.version_id)} · ${escape(dateLabel(rx.created_at))} · 液体 ${escape(rx.iddsi_liquid)} · 食物 ${escape(rx.iddsi_food)} · ${fmt(rx.bolus_limit_ml)} mL · CTAR ${escape(rx.ctar)}${rx.is_active ? " · 当前" : ""}</li>`).join("")}</ul>` : "<p>暂无处方。</p>"}`;
 }
 
 export function renderProfessional({ view, api, active, user, showStatus, context, remember, doctor }) {
