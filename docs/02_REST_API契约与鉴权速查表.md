@@ -29,7 +29,7 @@
 | Method | Path | 鉴权 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | 公开 | 返回服务版本、V1.0 单向通信声明与 `cloud_signal_analysis_deployed: false` 状态 |
-| `GET` | `/api/v1/cloud-hub/summary` | 公开（管理台聚合） | 返回数据库实时会话/原始文件/审计计数及 4 科室基准台账，供 `/web/` 消费 |
+| `GET` | `/api/v1/cloud-hub/summary` | `admin` JWT | 兼容旧 `/web/` 的只读汇总；所有计数与明细直接来自数据库，不再包含基准台账。新客户端优先使用 `/api/v1/cloud-hub/live` |
 | `GET` | `/web/` | 静态资源 | 「咽安护数据中心」云端管理平台 Web 界面 |
 
 ### 2. V1.0 PC 上位机核心数据网关（`routers/workstation.py`）
@@ -55,7 +55,7 @@
 | `POST` | `/api/v1/auth/wx-login` | 公开 | 微信 code 登录（开发环境支持 `demo_role` 快捷签发各角色测试 Token） |
 | `GET` | `/api/v1/auth/me` | 全登录角色 | 获取当前用户信息、绑定患者与隐私设置 |
 | `POST` | `/api/v1/auth/clinician-verify` | 登录用户 | 医护工牌与医院科室身份核验 |
-| `POST` | `/api/v1/devices/bind` | 登录用户 | 扫码机身 SN 绑定受试者并建立照护关系 |
+| `POST` | `/api/v1/devices/bind` | 登录用户 | 扫码机身 SN 绑定受试者并建立照护关系；`birth_year` 为必填（1920–2020），缺失返回 `422` |
 | `GET` | `/api/v1/devices/{device_sn}/self-check` | 登录用户 | 查询终端通道状态、佩戴贴合与最近同步心跳 |
 
 ### 5. 病患适老端、家属看护端与医护工作端（`patient.py`, `family.py`, `hospital.py`, `v1_portal.py`）
@@ -68,7 +68,21 @@
 
 ---
 
-## 三、开发调试快捷获取测试 Token 示例
+## 三、时间字段与小程序兼容约定
+
+- 后端数据库统一存储无时区 UTC；机器可读时间字段统一返回 ISO 8601 并以 `Z` 结尾。
+- 临床控制台、旧数据中心和 coss UI 负责转换为 `Asia/Shanghai` 后显示。
+- 为避免破坏已有小程序，下列展示字段保持旧格式，同时新增 `_iso` 机器字段：
+
+| 接口 | 旧展示字段（保持不变） | 新增机器字段 |
+| :--- | :--- | :--- |
+| `GET /api/v1/family/{patient_id}/voice-and-spoon` | `voice_messages[].created_at`、`played_at`：`HH:MM`；`nurse_latest_feedback.created_at`：`MM-DD HH:MM` | 对应 `created_at_iso`、`played_at_iso` |
+| `GET /api/v1/family/{patient_id}/followup-and-chat` | `nurse_messages[].created_at`：`MM-DD HH:MM` | `created_at_iso` |
+| `GET /api/v1/family/{patient_id}/trends` | `eat10_history[].date`：`MM-DD` | `date_iso` |
+
+- `POST /api/v1/devices/bind` 的 `birth_year` 现在为必填字段，避免缺失时伪造年龄；小程序需显式提交出生年份。
+
+## 四、开发调试快捷获取测试 Token 示例
 
 本地开发环境下（`SWALLOWCARE_ENV=development`），可直接用 `curl` 获取任意角色 Token 调试接口：
 

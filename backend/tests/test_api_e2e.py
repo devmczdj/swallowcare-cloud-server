@@ -294,6 +294,54 @@ def test_loop4_comfort_over_tight_and_eat10_hidden_score(client: TestClient):
     assert any(item["score"] == 10.0 for item in profile["five_scales"]["EAT_10"])
 
 
+def test_family_legacy_time_contract_and_iso_fields(client: TestClient):
+    """小程序兼容：旧展示字段保持原格式，同时提供带 Z 的机器可读字段。"""
+    fam = _login(client, "family")
+    pat = _login(client, "patient")
+    pid = pat["user"]["default_patient_id"]
+    fam_headers = _headers(fam["access_token"])
+    pat_headers = _headers(pat["access_token"])
+
+    push = client.post("/api/v1/family/voice-push", headers=fam_headers, json={
+        "patient_id": pid, "content_text": "兼容字段验证：慢慢食", "audio_duration_sec": 3,
+    })
+    assert push.status_code == 200, push.text
+    message_id = push.json()["message_id"]
+    assert client.post(
+        f"/api/v1/patient/{pid}/voice/{message_id}/played", headers=pat_headers
+    ).status_code == 200
+
+    voice = client.get(f"/api/v1/family/{pid}/voice-and-spoon", headers=fam_headers).json()
+    message = next(item for item in voice["voice_messages"] if item["id"] == message_id)
+    assert len(message["created_at"]) == 5 and message["created_at"][2] == ":"
+    assert message["created_at_iso"].endswith("Z")
+    assert len(message["played_at"]) == 5 and message["played_at"][2] == ":"
+    assert message["played_at_iso"].endswith("Z")
+
+    sent = client.post("/api/v1/family/nurse-message", headers=fam_headers, json={
+        "patient_id": pid, "content_text": "兼容字段验证：护师留言",
+    })
+    assert sent.status_code == 200, sent.text
+    followup = client.get(
+        f"/api/v1/family/{pid}/followup-and-chat", headers=fam_headers
+    ).json()
+    nurse_message = next(
+        item for item in followup["nurse_messages"] if item["id"] == sent.json()["message_id"]
+    )
+    assert len(nurse_message["created_at"]) == 11
+    assert nurse_message["created_at"][2] == "-" and nurse_message["created_at"][5] == " "
+    assert nurse_message["created_at_iso"].endswith("Z")
+
+    assert client.post(f"/api/v1/patient/{pid}/eat10", headers=pat_headers, json={
+        "patient_id": pid, "item_scores": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+    }).status_code == 200
+    trends = client.get(f"/api/v1/family/{pid}/trends", headers=fam_headers).json()
+    assert trends["eat10_history"]
+    for row in trends["eat10_history"]:
+        assert len(row["date"]) == 5 and row["date"][2] == "-"
+        assert row["date_iso"].endswith("Z")
+
+
 def test_hardware_safety_redlines_65kpa_and_50kohm(client: TestClient):
     """硬件安全红线：>65 kPa 痛觉熔断阻断；≥50 kΩ 电极脱落阻断；复位重检放行。"""
     fam = _login(client, "family")

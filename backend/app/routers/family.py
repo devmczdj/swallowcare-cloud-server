@@ -29,7 +29,7 @@ from ..schemas import (
     FamilyVoicePushRequest,
     NurseMessageRequest,
 )
-from ..security import get_accessible_patient, get_current_user, require_roles
+from ..security import get_accessible_patient, require_roles
 from ..timeutil import cn_date_key, cn_datetime, cn_label, utc_iso, utc_now
 from ..translation import IDDSI_LIQUID_MAP, compute_thickener_recipe
 
@@ -332,7 +332,12 @@ def get_family_trends(
         } if rx else None,
         "comfort_14d_avg": comfort_avg,
         "eat10_history": [
-            {"date": cn_date_key(r.created_at), "score": int(r.score_value), "label": r.grade_label}
+            {
+                "date": cn_label(r.created_at, "%m-%d"),
+                "date_iso": utc_iso(r.created_at),
+                "score": int(r.score_value),
+                "label": r.grade_label,
+            }
             for r in eat10_rows
         ],
         "followup_order": {
@@ -386,8 +391,10 @@ def get_voice_and_spoon(
                 "sender_name": v.sender_name,
                 "content_text": v.content_text,
                 "audio_duration_sec": v.audio_duration_sec,
-                "created_at": utc_iso(v.created_at),
-                "played_at": utc_iso(v.played_at),
+                "created_at": cn_label(v.created_at, "%H:%M"),
+                "created_at_iso": utc_iso(v.created_at),
+                "played_at": cn_label(v.played_at, "%H:%M"),
+                "played_at_iso": utc_iso(v.played_at),
                 "receipt_label": f"{cn_label(v.played_at, '%H:%M')} 爸爸已收听" if v.played_at else "已推送至长辈首页，待收听",
             }
             for v in voices
@@ -404,7 +411,8 @@ def get_voice_and_spoon(
         "nurse_latest_feedback": {
             "sender_name": latest_nurse.sender_name,
             "content_text": latest_nurse.content_text,
-            "created_at": utc_iso(latest_nurse.created_at),
+            "created_at": cn_label(latest_nurse.created_at, "%m-%d %H:%M"),
+            "created_at_iso": utc_iso(latest_nurse.created_at),
         } if latest_nurse else None,
     }
 
@@ -630,7 +638,8 @@ def get_followup_and_chat(
                 "sender_name": m.sender_name,
                 "content_text": m.content_text,
                 "image_tag": m.image_tag,
-                "created_at": utc_iso(m.created_at),
+                "created_at": cn_label(m.created_at, "%m-%d %H:%M"),
+                "created_at_iso": utc_iso(m.created_at),
             }
             for m in msgs
         ],
