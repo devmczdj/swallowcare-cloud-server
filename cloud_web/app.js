@@ -11,7 +11,6 @@
 
   var PAGE_SIZE = 12;
   var LIVE_ENDPOINT = "/api/v1/cloud-hub/live";
-  var LEGACY_SUMMARY_ENDPOINT = "/api/v1/cloud-hub/summary";
 
   var NON_DIAGNOSTIC = "本报告仅供临床复核参考，不作为诊断依据。疑似异常建议结合 VFSS/FEES 复核。";
   var PROVISIONAL = "暂定参考／待核实";
@@ -108,12 +107,17 @@
   };
 
   function shanghaiDateParts(value) {
-    var text = String(value || "").trim();
-    if (!text || text === "—") return null;
-    var normalized = /(Z|[+-]\d\d:\d\d)$/i.test(text)
-      ? text
-      : (text.indexOf("T") === -1 ? text.replace(" ", "T") + "Z" : text + "Z");
-    var date = new Date(normalized);
+    var date;
+    if (value instanceof Date) {
+      date = value;
+    } else {
+      var text = String(value || "").trim();
+      if (!text || text === "—") return null;
+      var normalized = /(Z|[+-]\d\d:\d\d)$/i.test(text)
+        ? text
+        : (text.indexOf("T") === -1 ? text.replace(" ", "T") + "Z" : text + "Z");
+      date = new Date(normalized);
+    }
     if (Number.isNaN(date.getTime())) return null;
     var parts = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Shanghai",
@@ -2187,26 +2191,33 @@
   }
 
   function buildTrend14d(reports, departments) {
-    var maxTime = new Date();
-    maxTime.setHours(12, 0, 0, 0);
+    function shiftDateKey(dateKey, offsetDays) {
+      var parts = dateKey.split("-");
+      var date = new Date(Date.UTC(
+        Number(parts[0]),
+        Number(parts[1]) - 1,
+        Number(parts[2]) + offsetDays,
+        12
+      ));
+      return date.getUTCFullYear() + "-" +
+        String(date.getUTCMonth() + 1).padStart(2, "0") + "-" +
+        String(date.getUTCDate()).padStart(2, "0");
+    }
+
+    var maxDateKey = beijingDateKey(new Date());
     reports.forEach(function (r) {
       var datePart = String(r.collectedAt || "").slice(0, 10);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
-        var parsed = new Date(datePart + "T12:00:00");
-        if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > maxTime.getTime()) {
-          maxTime = parsed;
-        }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(datePart) && datePart > maxDateKey) {
+        maxDateKey = datePart;
       }
     });
 
     var bucketByDay = Object.create(null);
     var days = [];
     for (var offset = 13; offset >= 0; offset -= 1) {
-      var d = new Date(maxTime.getTime() - offset * 86400000);
-      var yyyy = d.getFullYear();
-      var mm = String(d.getMonth() + 1).padStart(2, "0");
-      var dd = String(d.getDate()).padStart(2, "0");
-      var fullDate = yyyy + "-" + mm + "-" + dd;
+      var fullDate = shiftDateKey(maxDateKey, -offset);
+      var mm = fullDate.slice(5, 7);
+      var dd = fullDate.slice(8, 10);
       var byDept = Object.create(null);
       departments.forEach(function (dept) { byDept[dept.id] = 0; });
       var entry = { fullDate: fullDate, date: mm + "-" + dd, byDept: byDept };
@@ -2636,13 +2647,6 @@
         cache: "no-store",
         signal: controller.signal
       });
-      if (response.status === 404) {
-        response = await window.fetch(LEGACY_SUMMARY_ENDPOINT, {
-          headers: { Accept: "application/json", Authorization: "Bearer " + state.auth.token },
-          cache: "no-store",
-          signal: controller.signal
-        });
-      }
       if (generation !== identityGeneration || identityRequest !== controller) return;
       if (response.status === 401) {
         resetIdentity("登录已失效，请重新登录");

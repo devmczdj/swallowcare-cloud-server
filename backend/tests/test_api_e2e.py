@@ -1028,7 +1028,8 @@ def test_cloud_hub_summary_and_static_web_mounts(client: TestClient):
 
     web_js = client.get("/web/app.js")
     assert web_js.status_code == 200
-    assert "/api/v1/cloud-hub/summary" in web_js.text
+    assert "/api/v1/cloud-hub/live" in web_js.text
+    assert "/api/v1/cloud-hub/summary" not in web_js.text
 
     # 3. 验证小程序只读探测接口可访问性
     mp_probe = client.get("/api/v1/portal/reports/latest", headers=h_admin)
