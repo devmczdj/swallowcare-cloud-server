@@ -985,8 +985,127 @@ def test_cloud_hub_summary_and_static_web_mounts(client: TestClient):
     # 3. 验证小程序只读探测接口可访问性
     mp_probe = client.get("/api/v1/portal/reports/latest", headers=h_admin)
     assert mp_probe.status_code == 200
-    assert mp_probe.json()["cloud_signal_analysis_deployed"] is False
-    assert mp_probe.json()["checksum_tail"] == "c409"
+    latest = mp_probe.json()
+    assert latest["cloud_signal_analysis_deployed"] is False
+    assert latest["latest_report_id"] == live_payload["reports"][0]["reportId"]
+    assert latest["device_sn"] == live_payload["reports"][0]["deviceId"]
+    assert latest["checksum_tail"] == live_payload["reports"][0]["checksumTail"]
+
+
+def test_cloud_hub_and_clinical_assessment_share_utc_iso_time(client: TestClient):
+    admin = _headers(_login(client, "admin")["access_token"])
+    doctor = _headers(_login(client, "doctor")["access_token"])
+    triage = client.get("/api/v1/hospital/triage", headers=doctor)
+    assert triage.status_code == 200, triage.text
+    patient_id = triage.json()["patients"][0]["patient_id"]
+    assessment = client.get(
+        f"/api/v1/hospital/patients/{patient_id}/assessment",
+        headers=doctor,
+    )
+    assert assessment.status_code == 200, assessment.text
+    session_id = assessment.json()["session_id"]
+
+    live = client.get("/api/v1/cloud-hub/live", headers=admin)
+    assert live.status_code == 200, live.text
+    report = next(item for item in live.json()["reports"] if item["sessionId"] == session_id)
+    clinical_time = assessment.json()["server_received_at"]
+    assert report["uploadedAt"].endswith("Z")
+    assert clinical_time.endswith("Z")
+    assert report["uploadedAt"] == clinical_time
+
+
+def test_cloud_hub_summary_is_database_only(client: TestClient):
+    admin = _headers(_login(client, "admin")["access_token"])
+    summary_response = client.get("/api/v1/cloud-hub/summary", headers=admin)
+    live_response = client.get("/api/v1/cloud-hub/live", headers=admin)
+    assert summary_response.status_code == live_response.status_code == 200
+    summary = summary_response.json()
+    live = live_response.json()
+    assert summary["summary"]["department_count"] == len(live["departments"])
+    assert summary["summary"]["total_report_count"] == live["summary"]["total_report_count"]
+    assert summary["summary"]["staff_member_count"] == live["summary"]["staff_member_count"]
+    assert "baseline_report_count" not in summary["summary"]
+    assert "benchmark_record" not in summary or summary["benchmark_record"] is None
+
+
+def test_cloud_audit_labels_hide_internal_codes():
+    from app.main import _format_audit_log_for_cloud_web
+    from app.models import AuditLog
+    from app.timeutil import utc_now
+
+    unknown = _format_audit_log_for_cloud_web(AuditLog(
+        action="internal_magic",
+        status="success",
+        resource_code="OBJ-1",
+        actor_name="测试人员",
+        actor_type="user",
+        created_at=utc_now(),
+    ))
+    assert unknown["actionType"] == "其他操作"
+    assert unknown["rawAction"] == "internal_magic"
+    assert "internal_magic" not in unknown["detail"]
+    assert "success" not in unknown["detail"]
+
+    review = _format_audit_log_for_cloud_web(AuditLog(
+        action="waveform_review",
+        status="success",
+        resource_code="CLIP-1",
+        actor_name="测试人员",
+        actor_type="user",
+        detail_json='{"from_status":"pending","to_status":"artifact_dismissed"}',
+        created_at=utc_now(),
+    ))
+    assert "待复核 → 判为伪影" in review["detail"]
+    assert "pending" not in review["detail"]
+    assert "artifact_dismissed" not in review["detail"]
+
+
+def test_demo_seed_is_opt_in_and_rejects_production(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from app import simulator
+
+    monkeypatch.setattr(simulator, "SEED_DEMO_DATA", False)
+
+    def unexpected_guard():
+        raise AssertionError("disabled demo seeding must not inspect the database target")
+
+    monkeypatch.setattr(simulator, "assert_demo_seed_allowed", unexpected_guard)
+    simulator.seed_demo_data_if_empty(None)
+
+    db_path = tmp_path / "no-auto-seed.db"
+    env = {
+        **os.environ,
+        "DATABASE_URL": f"sqlite:///{db_path}",
+        "SWALLOWCARE_ENV": "development",
+    }
+    env.pop("SEED_DEMO_DATA", None)
+    result = subprocess.run(
+        [sys.executable, "-c", """
+from fastapi.testclient import TestClient
+from app.database import SessionLocal
+from app.main import app
+from app.models import User
+with TestClient(app):
+    with SessionLocal() as db:
+        assert db.query(User).count() == 0
+"""],
+        env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+
+    env["SWALLOWCARE_ENV"] = "production"
+    env["JWT_SECRET_KEY"] = "x" * 48
+    env["SEED_DEMO_DATA"] = "1"
+    result = subprocess.run(
+        [sys.executable, "-c", """
+from app.simulator import assert_demo_seed_allowed
+assert_demo_seed_allowed()
+"""],
+        env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode != 0 and "生产环境禁止" in result.stderr
 
 
 def test_clinical_console_static_shell_and_permissions(client: TestClient):
@@ -2293,6 +2412,9 @@ def test_care_circle_invite_cannot_escalate_permissions(client, phase1_scope):
     assert client.post(url, headers=primary, json={**payload, "alert_priority": 1}).status_code == 403
     assert client.post(url, headers=primary, json=payload).status_code == 200
 
+    admin = _headers(_login(client, "admin")["access_token"])
+    assert client.post(url, headers=admin, json={**payload, "relation_role": "primary_family"}).status_code == 409
+
 
 def test_clinical_seed_rejects_production_and_non_sqlite(tmp_path):
     import subprocess
@@ -2318,9 +2440,6 @@ def test_clinical_seed_rejects_production_and_non_sqlite(tmp_path):
         env=env, capture_output=True, text=True, timeout=20,
     )
     assert result.returncode != 0 and "仅允许写入本地 SQLite" in result.stderr
-
-    admin = _headers(_login(client, "admin")["access_token"])
-    assert client.post(url, headers=admin, json={**payload, "relation_role": "primary_family"}).status_code == 409
 
 
 def test_admin_member_device_binding_writes_persist_and_mask_phones(client, phase1_scope):
