@@ -933,7 +933,7 @@ def test_v1_miniprogram_portal_and_organization_management(client: TestClient):
 
 
 def test_cloud_hub_summary_and_static_web_mounts(client: TestClient):
-    """云端平台联调校验：GET /api/v1/cloud-hub/summary 只读汇总接口（零云端算法 + 4科室基准闭合）、/web/ 云端管理台静态挂载及只读探测接口。"""
+    """云端平台联调校验：summary/live 均只读数据库，静态管理台与只读探测接口可用。"""
     # 1. 验证云端数据管理平台只读汇总接口
     assert client.get("/api/v1/cloud-hub/summary").status_code == 401
     assert client.get("/api/v1/portal/reports/latest").status_code == 401
@@ -955,25 +955,17 @@ def test_cloud_hub_summary_and_static_web_mounts(client: TestClient):
     assert live_counts["audit_logs_total"] >= 1
     assert live_counts["real_workstation_sessions"] >= 1
 
-    # V1.0 四科室基准台账与张建国标杆记录 100% 闭合校验
-    assert len(payload["departments"]) == 4
-    assert [d["name"] for d in payload["departments"]] == [
-        "华南理工康复实验室",
-        "中山三院康复医学科",
-        "广医二院神经内科",
-        "省人民医院老年医学科",
-    ]
-    assert payload["summary"]["department_count"] == 4
-    assert payload["summary"]["device_total"] == 18
-    assert payload["summary"]["baseline_report_count"] == 284
-    assert payload["summary"]["baseline_raw_storage_gb"] == 12.4
-    assert payload["summary"]["total_report_count"] >= 285
-    assert payload["benchmark_record"]["reportId"] == "RPT-20261122-0108"
-    assert payload["benchmark_record"]["rawId"] == "RAW-20261122-8F1A"
-    assert payload["benchmark_record"]["deviceId"] == "NS-0108"
-    assert payload["benchmark_record"]["checksumTail"] == "c409"
-    assert len(payload["benchmark_record"]["checksum"]) == 64
-    assert len(payload["recent_reports"]) >= 2
+    live = client.get("/api/v1/cloud-hub/live", headers=h_admin)
+    assert live.status_code == 200, live.text
+    live_payload = live.json()
+    assert len(payload["departments"]) == len(live_payload["departments"])
+    assert payload["summary"] == live_payload["summary"]
+    assert payload["summary"]["department_count"] == len(live_payload["departments"])
+    assert payload["summary"]["total_report_count"] == len(live_payload["reports"])
+    assert payload["db_live_counts"]["sessions_total"] == len(live_payload["reports"])
+    assert payload["recent_reports"] == live_payload["reports"][:20]
+    assert "baseline_report_count" not in payload["summary"]
+    assert "benchmark_record" not in payload
     assert len(payload["operation_logs"]) >= 1
 
     # 2. 验证 /web/ 云端数据管理平台静态页面及静态资源可访问性

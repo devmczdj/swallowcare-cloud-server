@@ -34,118 +34,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CLINICAL_WEB_DIR = Path(os.getenv("CLINICAL_WEB_DIR", str(PROJECT_ROOT / "clinical_web")))
 CLOUD_WEB_DIR = Path(os.getenv("CLOUD_WEB_DIR", str(PROJECT_ROOT / "cloud_web")))
 
-V1_BASELINE_DEPARTMENTS = [
-    {
-        "id": "dept-scut",
-        "name": "华南理工康复实验室",
-        "shortName": "华南理工康复实验室",
-        "deviceTotal": 6,
-        "deviceActive": 4,
-        "deviceIdle": 2,
-        "deviceDisabled": 0,
-        "reportCount": 112,
-        "normalCount": 106,
-        "attentionCount": 6,
-        "rawStorageGB": 4.8,
-        "pendingReuploadCount": 0,
-        "powerCutMarkCount": 2,
-        "memberCount": 8,
-        "wechatUserCount": 42,
-        "leadName": "周明远",
-        "location": "五山校区康复工程楼三层",
-    },
-    {
-        "id": "dept-sysu3",
-        "name": "中山三院康复医学科",
-        "shortName": "中山三院康复医学科",
-        "deviceTotal": 5,
-        "deviceActive": 5,
-        "deviceIdle": 0,
-        "deviceDisabled": 0,
-        "reportCount": 84,
-        "normalCount": 78,
-        "attentionCount": 6,
-        "rawStorageGB": 3.7,
-        "pendingReuploadCount": 0,
-        "powerCutMarkCount": 1,
-        "memberCount": 6,
-        "wechatUserCount": 38,
-        "leadName": "梁慧敏",
-        "location": "天河院区住院部七楼吞咽评估室",
-    },
-    {
-        "id": "dept-gy2",
-        "name": "广医二院神经内科",
-        "shortName": "广医二院神经内科",
-        "deviceTotal": 4,
-        "deviceActive": 3,
-        "deviceIdle": 0,
-        "deviceDisabled": 1,
-        "reportCount": 50,
-        "normalCount": 46,
-        "attentionCount": 4,
-        "rawStorageGB": 2.3,
-        "pendingReuploadCount": 1,
-        "powerCutMarkCount": 1,
-        "memberCount": 5,
-        "wechatUserCount": 26,
-        "leadName": "郑国强",
-        "location": "昌岗院区神经功能检查室",
-    },
-    {
-        "id": "dept-gdph",
-        "name": "省人民医院老年医学科",
-        "shortName": "省人民医院老年医学科",
-        "deviceTotal": 3,
-        "deviceActive": 3,
-        "deviceIdle": 0,
-        "deviceDisabled": 0,
-        "reportCount": 38,
-        "normalCount": 35,
-        "attentionCount": 3,
-        "rawStorageGB": 1.6,
-        "pendingReuploadCount": 0,
-        "powerCutMarkCount": 1,
-        "memberCount": 4,
-        "wechatUserCount": 20,
-        "leadName": "何婉仪",
-        "location": "东川院区老年综合评估中心",
-    },
-]
-
-V1_BENCHMARK_REPORT = {
-    "reportId": "RPT-20261122-0108",
-    "rawId": "RAW-20261122-8F1A",
-    "subjectName": "张*国",
-    "gender": "男",
-    "age": 68,
-    "collectedAt": "2026-11-22 09:16",
-    "deptId": "dept-scut",
-    "deptName": "华南理工康复实验室",
-    "deviceId": "NS-0108",
-    "operator": "林志远",
-    "swallowCount": 5,
-    "avgDurationSec": 0.93,
-    "maxDurationSec": 1.18,
-    "muscleResponseSec": 0.41,
-    "residueSound": 0.74,
-    "status": "normal",
-    "isSimulated": True,
-    "rawFileAvailable": False,
-    "reportSizeMB": 0.4,
-    "rawSizeMB": 11.2,
-    "totalSizeMB": 11.6,
-    "checksum": "8f1a3c90b72d44e19a05c1187f62d3049c82e412d607b1935a84c20e719bc409",
-    "checksumTail": "c409",
-    "hasPowerCutMark": False,
-    "summaryNote": (
-        "共完成 5 次吞咽评估，平均每次吞咽用时 0.93 秒（正常 0.70–1.00 秒），"
-        "最慢单次 1.18 秒（正常 0.70–1.20 秒），肌肉响应 0.41 秒（正常 0.25–0.45 秒），"
-        "最高咽后残留水声 0.74（正常 0.00–0.80），各项指标均处于正常范围。"
-    ),
-}
-
-
 def _format_audit_log_for_cloud_web(
     row: AuditLog,
     org_map: dict[int, Organization] | None = None,
@@ -294,104 +182,17 @@ def get_cloud_hub_summary(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_roles("admin")),
 ):
-    """只读汇总接口：查询数据库真实会话/原始文件/审计记录数量，并与 V1.0 四科室基准台账整合返回供 cloud_web 展示。"""
-    db_sessions_total = db.query(SwallowSession).count()
-    db_simulated_sessions = db.query(SwallowSession).filter(SwallowSession.is_simulated == True).count()  # noqa: E712
-    db_raw_files_total = db.query(RawDataFile).count()
-    db_verified_raw_files = db.query(RawDataFile).filter(RawDataFile.integrity_verified == True).count()  # noqa: E712
-    db_audit_logs_total = db.query(AuditLog).count()
-    db_devices_total = db.query(Device).count()
-    db_organizations_total = db.query(Organization).count()
-    db_users_total = db.query(User).count()
-
-    live_ws_sessions = (
+    """兼容旧数据中心的只读汇总，所有计数和明细均直接来自数据库。"""
+    live = _build_cloud_hub_live_data(db)
+    real_workstation_sessions = (
         db.query(SwallowSession)
         .filter(
             SwallowSession.is_simulated == False,  # noqa: E712
             SwallowSession.source_mode.in_(["usb_realtime", "sd_offline_import"]),
             SwallowSession.data_origin.in_(["real_device", "sd_offline_import"]),
         )
-        .order_by(SwallowSession.started_at.desc())
-        .limit(20)
-        .all()
+        .count()
     )
-
-    recent_reports = [dict(V1_BENCHMARK_REPORT)]
-    live_normal_added = 0
-    live_attention_added = 0
-    live_raw_mb_added = 0.0
-
-    for sess in live_ws_sessions:
-        rf = db.query(RawDataFile).filter(RawDataFile.session_id == sess.id).first()
-        pat = db.get(Patient, sess.patient_id)
-        checksum = (rf.sha256_checksum or None) if rf else None
-        raw_mb = rf.file_size_bytes / (1024 * 1024) if rf else None
-        report = sess.workstation_report()
-        status = report.get("status")
-        if status not in ("attention", "normal"):
-            status = None
-        max_duration = report.get("max_duration_s", report.get("maxDurationSec"))
-        if type(max_duration) not in (float, int) or not 0 <= max_duration < math.inf:
-            max_duration = None
-        live_attention_added += status == "attention"
-        live_normal_added += status == "normal"
-        live_raw_mb_added += raw_mb if raw_mb is not None else 0
-
-        recent_reports.append(
-            {
-                "reportId": sess.session_code,
-                "rawId": rf.file_code if rf else None,
-                "rawFileAvailable": bool(rf and checksum and rf.integrity_verified and workstation.raw_archive_path(rf).is_file()),
-                "isSimulated": sess.is_simulated,
-                "dataOrigin": sess.data_origin,
-                "watermarkLabel": format_data_watermark(sess.is_simulated, sess.data_origin),
-                "subjectName": mask_patient_name(pat.full_name) if pat else "***",
-                "gender": pat.gender if pat else None,
-                "age": datetime.now(timezone.utc).year - pat.birth_year if pat and pat.birth_year else None,
-                "collectedAt": sess.started_at.strftime("%Y-%m-%d %H:%M"),
-                "deptId": "dept-scut",
-                "deptName": "华南理工康复实验室",
-                "deviceId": sess.device_sn,
-                "operator": sess.workstation_id,
-                "swallowCount": sess.total_swallows,
-                "avgDurationSec": sess.avg_duration_s,
-                "maxDurationSec": max_duration,
-                "muscleResponseSec": sess.latency_ms / 1000 if sess.latency_ms is not None else None,
-                "residueSound": sess.wet_voice_hfr,
-                "status": status,
-                "reportSizeMB": None,
-                "rawSizeMB": raw_mb,
-                "totalSizeMB": None,
-                "checksum": checksum,
-                "checksumTail": checksum[-4:] if checksum else None,
-                "hasPowerCutMark": bool(sess.abnormal_shutdown),
-                "summaryNote": report.get("summary") if isinstance(report.get("summary"), str) else None,
-            }
-        )
-
-    departments = []
-    for dept in V1_BASELINE_DEPARTMENTS:
-        dept_copy = dict(dept)
-        if dept_copy["id"] == "dept-scut" and live_ws_sessions:
-            dept_copy["reportCount"] += len(live_ws_sessions)
-            dept_copy["normalCount"] += live_normal_added
-            dept_copy["attentionCount"] += live_attention_added
-            dept_copy["rawStorageGB"] = round(dept_copy["rawStorageGB"] + (live_raw_mb_added / 1000.0), 1)
-        departments.append(dept_copy)
-
-    audit_rows = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(30).all()
-    org_map = {org.id: org for org in db.query(Organization).all()}
-    operation_logs = []
-    for row in audit_rows:
-        mapped = _format_audit_log_for_cloud_web(row, org_map=org_map)
-        if mapped is not None:
-            operation_logs.append(mapped)
-
-    baseline_reports = 284
-    baseline_normal = 265
-    baseline_attention = 19
-    baseline_storage_gb = 12.4
-    live_count = len(live_ws_sessions)
 
     return {
         "status": "ok",
@@ -401,41 +202,20 @@ def get_cloud_hub_summary(
         "storage_policy": "STORE_AND_VERIFY_ONLY_ZERO_CLOUD_DSP",
         "communication_direction": "PC_WORKSTATION_ONE_WAY_PUSH_TO_CLOUD_ONLY",
         "db_live_counts": {
-            "sessions_total": db_sessions_total,
-            "real_workstation_sessions": live_count,
-            "simulated_sessions": db_simulated_sessions,
-            "raw_files_total": db_raw_files_total,
-            "verified_raw_files": db_verified_raw_files,
-            "audit_logs_total": db_audit_logs_total,
-            "devices_total": db_devices_total,
-            "organizations_total": db_organizations_total,
-            "users_total": db_users_total,
+            "sessions_total": db.query(SwallowSession).count(),
+            "real_workstation_sessions": real_workstation_sessions,
+            "simulated_sessions": db.query(SwallowSession).filter(SwallowSession.is_simulated == True).count(),  # noqa: E712
+            "raw_files_total": db.query(RawDataFile).count(),
+            "verified_raw_files": db.query(RawDataFile).filter(RawDataFile.integrity_verified == True).count(),  # noqa: E712
+            "audit_logs_total": db.query(AuditLog).count(),
+            "devices_total": db.query(Device).count(),
+            "organizations_total": db.query(Organization).count(),
+            "users_total": db.query(User).count(),
         },
-        "summary": {
-            "baseline_is_simulated": True,
-            "department_count": 4,
-            "device_total": 18,
-            "device_active": 15,
-            "device_idle": 2,
-            "device_disabled": 1,
-            "baseline_report_count": baseline_reports,
-            "live_uploaded_report_count": live_count,
-            "total_report_count": baseline_reports + live_count,
-            "normal_report_count": baseline_normal + live_normal_added,
-            "attention_report_count": baseline_attention + live_attention_added,
-            "baseline_raw_storage_gb": baseline_storage_gb,
-            "total_raw_storage_gb": round(baseline_storage_gb + (live_raw_mb_added / 1000.0), 1),
-            "pending_reupload_count": 1,
-            "staff_member_count": 23,
-            "wechat_viewer_count": 126,
-            "db_sessions_count": db_sessions_total,
-            "db_raw_files_count": db_raw_files_total,
-            "db_audit_logs_count": db_audit_logs_total,
-        },
-        "benchmark_record": dict(V1_BENCHMARK_REPORT),
-        "departments": departments,
-        "recent_reports": recent_reports,
-        "operation_logs": operation_logs,
+        "summary": live["summary"],
+        "departments": live["departments"],
+        "recent_reports": live["reports"][:20],
+        "operation_logs": live["operation_logs"],
     }
 
 
@@ -444,6 +224,10 @@ def get_cloud_hub_live(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_roles("admin")),
 ):
+    return _build_cloud_hub_live_data(db)
+
+
+def _build_cloud_hub_live_data(db: Session) -> dict:
     """纯数据库实时台账接口（管理员专用，零硬编码基准数，全量脱敏姓名与掩码手机号）。"""
     orgs = db.query(Organization).order_by(Organization.id.asc()).all()
     org_map = {o.id: o for o in orgs}
@@ -697,18 +481,35 @@ def get_v1_portal_latest_probe(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_roles("admin")),
 ):
-    """只读探测与标杆摘要接口：供小程序与 H5 交互预览页确认云端只读服务在线状态（零云端算法）。"""
+    """只读探测接口：返回数据库中最新的真实会话与关联原件索引。"""
+    sess = (
+        db.query(SwallowSession)
+        .order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc())
+        .first()
+    )
+    patient = db.get(Patient, sess.patient_id) if sess else None
+    raw_file = (
+        db.query(RawDataFile)
+        .filter(RawDataFile.session_id == sess.id)
+        .order_by(RawDataFile.uploaded_at.desc(), RawDataFile.id.desc())
+        .first()
+        if sess
+        else None
+    )
+    checksum = raw_file.sha256_checksum if raw_file else None
     return {
         "status": "ok",
         "architecture_version": ARCHITECTURE_VERSION,
         "cloud_signal_analysis_deployed": CLOUD_SIGNAL_ANALYSIS_ENABLED,
         "read_only": True,
-        "latest_report_id": V1_BENCHMARK_REPORT["reportId"],
-        "raw_file_code": V1_BENCHMARK_REPORT["rawId"],
-        "subject_name": mask_patient_name(V1_BENCHMARK_REPORT["subjectName"]),
-        "device_sn": V1_BENCHMARK_REPORT["deviceId"],
-        "checksum": V1_BENCHMARK_REPORT["checksum"],
-        "checksum_tail": V1_BENCHMARK_REPORT["checksumTail"],
+        "latest_report_id": sess.session_code if sess else None,
+        "raw_file_code": raw_file.file_code if raw_file else None,
+        "subject_name": mask_patient_name(patient.full_name) if patient else None,
+        "device_sn": sess.device_sn if sess else None,
+        "checksum": checksum,
+        "checksum_tail": checksum[-4:] if checksum else None,
+        "collected_at": utc_iso(sess.started_at) if sess else None,
+        "server_received_at": utc_iso(sess.server_received_at) if sess else None,
         "db_sessions_count": db.query(SwallowSession).count(),
         "db_raw_files_count": db.query(RawDataFile).count(),
     }
