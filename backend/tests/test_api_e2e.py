@@ -2283,6 +2283,7 @@ def test_care_circle_invite_cannot_escalate_permissions(client, phase1_scope):
         "can_view_medical": False,
     }
     assert client.post(url, headers=collab, json=payload).status_code == 403
+    assert client.post(url, headers=primary, json={**payload, "relation_role": "primary_family"}).status_code == 403
     assert client.post(url, headers=primary, json={**payload, "can_view_medical": True}).status_code == 403
     assert client.post(url, headers=primary, json={**payload, "alert_priority": 1}).status_code == 403
     assert client.post(url, headers=primary, json=payload).status_code == 200
@@ -2312,6 +2313,9 @@ def test_clinical_seed_rejects_production_and_non_sqlite(tmp_path):
         env=env, capture_output=True, text=True, timeout=20,
     )
     assert result.returncode != 0 and "仅允许写入本地 SQLite" in result.stderr
+
+    admin = _headers(_login(client, "admin")["access_token"])
+    assert client.post(url, headers=admin, json={**payload, "relation_role": "primary_family"}).status_code == 409
 
 
 def test_admin_member_device_binding_writes_persist_and_mask_phones(client, phase1_scope):

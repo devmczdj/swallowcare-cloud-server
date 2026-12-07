@@ -514,6 +514,19 @@ def invite_care_member(
 ):
     """26 新增照护协同圈成员（支持主照护 / 协同家属 / 护工权限隔离）。"""
     patient = _get_patient_or_404(db, body.patient_id, current_user)
+    if body.relation_role == "primary_family" and current_user.role == "family":
+        raise HTTPException(status_code=403, detail="主照护人转让需由平台管理员处理，家属邀请不能直接设置主照护人")
+    if body.relation_role == "primary_family":
+        existing_primary = (
+            db.query(CareBinding)
+            .filter(
+                CareBinding.patient_id == patient.id,
+                CareBinding.relation_role == "primary_family",
+            )
+            .first()
+        )
+        if existing_primary is not None:
+            raise HTTPException(status_code=409, detail="该患者已有主照护人，请先通过管理员完成转让")
     if current_user.role == "family":
         inviter = (
             db.query(CareBinding)
