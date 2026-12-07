@@ -40,7 +40,7 @@ from .models import (
 from .security import hash_password
 from .seed_guard import assert_local_sqlite_seed_allowed
 from .simulator import generate_5s_four_channel_clip
-from .timeutil import utc_now
+from .timeutil import cn_date_key, utc_now
 
 
 def assert_clinical_seed_allowed() -> None:
@@ -978,7 +978,7 @@ def seed_realistic_clinical_data(
 
     # 12. 7-day Daily Checkins for #1001 & #1005 + CareMessages
     for days_ago in range(6, -1, -1):
-        d_str = (now - timedelta(days=days_ago)).strftime("%Y-%m-%d")
+        d_str = cn_date_key(now - timedelta(days=days_ago))
         db.add(DailyCheckin(
             patient_id=patients["1001"].id, checkin_date=d_str,
             breakfast_done=True, snack_done=True, lunch_done=True, dinner_done=(days_ago > 0),

@@ -20,7 +20,7 @@ from .config import SEED_DEMO_DATA
 from .hw_alignment import DEFAULT_SEMG_UV_PER_LSB
 from .security import hash_password
 from .seed_guard import assert_local_sqlite_seed_allowed
-from .timeutil import utc_now
+from .timeutil import cn_date_key, utc_now
 from .models import (
     Alert,
     AuditLog,
@@ -821,9 +821,9 @@ def seed_demo_data_if_empty(db: Session) -> None:
     ])
 
     # 10. 14-day Daily Check-in Streak for Zhang (drives 22 star calendar & 23 oral hygiene/meal log)
-    today_str = now.strftime("%Y-%m-%d")
+    today_str = cn_date_key(now)
     for days_ago in range(13, 0, -1):
-        d_str = (now - timedelta(days=days_ago)).strftime("%Y-%m-%d")
+        d_str = cn_date_key(now - timedelta(days=days_ago))
         db.add(
             DailyCheckin(
                 patient_id=p_zhang.id,
