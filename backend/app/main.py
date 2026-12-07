@@ -13,7 +13,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
-from .algorithm_plugin import format_data_watermark
 from .config import (
     APP_ENV,
     APP_NAME,

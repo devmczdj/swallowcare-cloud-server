@@ -309,7 +309,7 @@ def submit_comfort_7pt(
             severity="medium",
             title_family=f"{patient.call_name}反馈颈环有点勒紧（最低 {min_score}/7 分）· 请协助将后颈磁吸扣外调一格",
             title_doctor=f"佩戴过紧人因反馈（{patient.patient_code} · 最低 {min_score}/7 分）",
-            detail_text=f"患者端 05 屏反馈部分区域偏紧，已同步引导家属查看 18 屏磁吸扣外调指引。",
+            detail_text="患者端 05 屏反馈部分区域偏紧，已同步引导家属查看 18 屏磁吸扣外调指引。",
             status="PENDING",
             workflow_stage="WAIT_NURSE",
         )
