@@ -2170,13 +2170,14 @@ def test_cloud_hub_live_returns_real_db_records_and_natural_audit_logs(client):
 
 def test_clinical_seed_builds_isolated_multi_institution_dataset_and_verifiable_raw_files(tmp_path, monkeypatch):
     import hashlib
+    from datetime import datetime
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
     from app import config
     from app.clinical_seed import seed_realistic_clinical_data
     from app.database import Base, get_db
-    from app.models import Organization, Patient, RawDataFile, User
+    from app.models import DailyCheckin, Organization, Patient, RawDataFile, User
     from app.routers import workstation as ws_router
 
     raw_dir = tmp_path / "raw_files"
@@ -2187,11 +2188,16 @@ def test_clinical_seed_builds_isolated_multi_institution_dataset_and_verifiable_
     monkeypatch.setattr(ws_router, "RAW_STORAGE_DIR", raw_dir)
 
     with TestingSession() as db:
-        assert seed_realistic_clinical_data(db, raw_storage_dir=raw_dir) is True
+        fixed_now = datetime(2026, 12, 6, 23, 30)
+        assert seed_realistic_clinical_data(db, raw_storage_dir=raw_dir, now=fixed_now) is True
         assert seed_realistic_clinical_data(db, raw_storage_dir=raw_dir) is False
         assert db.query(Organization).count() == 2
         assert db.query(User).count() == 7
         assert db.query(Patient).count() == 8
+        patient_1001 = db.query(Patient).filter_by(patient_code="#1001").one()
+        assert db.query(DailyCheckin).filter_by(
+            patient_id=patient_1001.id, checkin_date="2026-12-07",
+        ).count() == 1
         rf = db.query(RawDataFile).filter_by(file_code="RAW-1001-03").one()
 
     def _override_db():
@@ -2227,6 +2233,35 @@ def test_clinical_seed_builds_isolated_multi_institution_dataset_and_verifiable_
     finally:
         app.dependency_overrides.pop(get_db, None)
         db_engine.dispose()
+
+
+def test_startup_seed_uses_beijing_checkin_date(tmp_path, monkeypatch):
+    from datetime import datetime
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app import simulator
+    from app.database import Base
+    from app.models import DailyCheckin, Patient
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'startup-seed.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(bind=engine)
+    TestingSession = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    monkeypatch.setattr(simulator, "SEED_DEMO_DATA", True)
+    monkeypatch.setattr(simulator, "assert_demo_seed_allowed", lambda: None)
+    monkeypatch.setattr(simulator, "utc_now", lambda: datetime(2026, 12, 6, 23, 30))
+    try:
+        with TestingSession() as db:
+            simulator.seed_demo_data_if_empty(db)
+            patient = db.query(Patient).filter_by(patient_code="#0108").one()
+            assert db.query(DailyCheckin).filter_by(
+                patient_id=patient.id, checkin_date="2026-12-07",
+            ).count() == 1
+    finally:
+        engine.dispose()
 
 
 def test_session_final_signoff_persists_across_clinicians_and_enforces_rules(client, phase1_scope):
