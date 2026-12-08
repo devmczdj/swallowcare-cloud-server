@@ -3143,3 +3143,83 @@ def test_bootstrap_admin_production_idempotent_and_login(tmp_path):
         timeout=20,
     )
     assert verify.returncode == 0, verify.stderr
+
+
+def test_clinical_seed_staging_demo_requires_double_opt_in_and_strong_passwords(tmp_path):
+    import subprocess
+    import sys
+
+    db_path = tmp_path / "staging-demo.db"
+    base_env = {
+        **os.environ,
+        "SWALLOWCARE_ENV": "production",
+        "JWT_SECRET_KEY": "x" * 48,
+        "DATABASE_URL": f"sqlite:///{db_path}",
+    }
+
+    missing_flag = subprocess.run(
+        [sys.executable, "-m", "app.clinical_seed", "--allow-staging-demo"],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert missing_flag.returncode != 0
+    assert not db_path.exists()
+
+    weak_pw = subprocess.run(
+        [sys.executable, "-m", "app.clinical_seed", "--allow-staging-demo"],
+        env={
+            **base_env,
+            "ALLOW_CLOUD_DEMO_SEED": "YES_STAGING_DEMO",
+            "SEED_ADMIN_PASSWORD": "Admin@2026",
+            "SEED_STAFF_PASSWORD": "Swallow@2026",
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert weak_pw.returncode != 0
+    assert not db_path.exists()
+
+    good_env = {
+        **base_env,
+        "ALLOW_CLOUD_DEMO_SEED": "YES_STAGING_DEMO",
+        "SEED_ADMIN_PASSWORD": "SC-ProdAdm-9876",
+        "SEED_STAFF_PASSWORD": "SC-ProdStf-5432",
+    }
+    seeded = subprocess.run(
+        [sys.executable, "-m", "app.clinical_seed", "--allow-staging-demo"],
+        env=good_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert seeded.returncode == 0, seeded.stderr
+    combined_out = seeded.stdout + seeded.stderr
+    assert "SC-ProdAdm-9876" not in combined_out
+    assert "SC-ProdStf-5432" not in combined_out
+
+    verify_script = (
+        "from fastapi.testclient import TestClient\n"
+        "from app.main import app\n"
+        "with TestClient(app) as client:\n"
+        "    assert client.post('/api/v1/auth/login', json={'username': 'admin', 'password': 'Admin@2026', 'accept_consent': True}).status_code == 401\n"
+        "    adm = client.post('/api/v1/auth/login', json={'username': 'admin', 'password': 'SC-ProdAdm-9876', 'accept_consent': True})\n"
+        "    assert adm.status_code == 200, adm.text\n"
+        "    assert client.post('/api/v1/auth/login', json={'username': 'dr_li', 'password': 'Swallow@2026', 'accept_consent': True}).status_code == 401\n"
+        "    doc = client.post('/api/v1/auth/login', json={'username': 'dr_li', 'password': 'SC-ProdStf-5432', 'accept_consent': True})\n"
+        "    assert doc.status_code == 200, doc.text\n"
+        "    live = client.get('/api/v1/cloud-hub/live', headers={'Authorization': f\"Bearer {adm.json()['access_token']}\"}) \n"
+        "    assert live.status_code == 200, live.text\n"
+        "    dept_ids = {d['id'] for d in live.json()['departments']}\n"
+        "    assert {'ORG-SC-REHAB', 'ORG-SCUT-LAB'} <= dept_ids\n"
+    )
+    verify = subprocess.run(
+        [sys.executable, "-c", verify_script],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert verify.returncode == 0, verify.stderr

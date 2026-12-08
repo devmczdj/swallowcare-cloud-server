@@ -10,11 +10,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .config import RAW_STORAGE_DIR
@@ -43,9 +45,47 @@ from .simulator import generate_5s_four_channel_clip
 from .timeutil import cn_date_key, utc_now
 
 
-def assert_clinical_seed_allowed() -> None:
-    """Clinical sample seeding is limited to a non-production local SQLite demo DB."""
-    assert_local_sqlite_seed_allowed("临床演示数据")
+DEFAULT_LOCAL_ADMIN_PASSWORD = "Admin@2026"
+DEFAULT_LOCAL_STAFF_PASSWORD = "Swallow@2026"
+STAGING_DEMO_ENV_VAR = "ALLOW_CLOUD_DEMO_SEED"
+STAGING_DEMO_ENV_VALUE = "YES_STAGING_DEMO"
+_WEAK_CLOUD_PASSWORDS = {
+    "admin@2026",
+    "swallow@2026",
+    "changeme",
+    "changeme2026!",
+    "password",
+    "password123",
+    "12345678",
+    "admin123",
+}
+
+
+def assert_clinical_seed_allowed(*, allow_staging_demo: bool = False) -> None:
+    """Clinical sample seeding is limited to local SQLite unless explicitly double-confirmed."""
+    if not allow_staging_demo:
+        assert_local_sqlite_seed_allowed("临床演示数据")
+        return
+    if os.getenv(STAGING_DEMO_ENV_VAR, "").strip() != STAGING_DEMO_ENV_VALUE:
+        raise RuntimeError(f"云端演示模式必须同时设置 {STAGING_DEMO_ENV_VAR}={STAGING_DEMO_ENV_VALUE}")
+
+
+def _resolve_seed_passwords(
+    *,
+    allow_staging_demo: bool,
+    admin_password: Optional[str],
+    staff_password: Optional[str],
+) -> tuple[str, str]:
+    if not allow_staging_demo:
+        return (admin_password or DEFAULT_LOCAL_ADMIN_PASSWORD, staff_password or DEFAULT_LOCAL_STAFF_PASSWORD)
+    for value in (admin_password, staff_password):
+        raw = value or ""
+        if len(raw) < 8 or raw.strip().lower() in _WEAK_CLOUD_PASSWORDS:
+            raise ValueError(
+                "云端演示模式必须通过 SEED_ADMIN_PASSWORD 与 SEED_STAFF_PASSWORD "
+                "提供至少 8 位的独立强密码，禁止使用本地默认密码"
+            )
+    return admin_password, staff_password
 
 
 def _clean_4ch_channels(
@@ -96,9 +136,17 @@ def seed_realistic_clinical_data(
     *,
     raw_storage_dir: Path = RAW_STORAGE_DIR,
     now: Optional[datetime] = None,
+    allow_staging_demo: bool = False,
+    admin_password: Optional[str] = None,
+    staff_password: Optional[str] = None,
 ) -> bool:
     """Populate realistic 2-institution / 7-account / 8-patient clinical data. Returns True if seeded."""
-    assert_clinical_seed_allowed()
+    assert_clinical_seed_allowed(allow_staging_demo=allow_staging_demo)
+    resolved_admin_pw, resolved_staff_pw = _resolve_seed_passwords(
+        allow_staging_demo=allow_staging_demo,
+        admin_password=admin_password,
+        staff_password=staff_password,
+    )
     if db.query(Patient).filter(Patient.patient_code == "#1001").first() is not None:
         return False
 
@@ -123,8 +171,8 @@ def seed_realistic_clinical_data(
     db.flush()
 
     # 2. Seven real accounts with scrypt password hashes
-    staff_pw = hash_password("Swallow@2026")
-    admin_pw = hash_password("Admin@2026")
+    staff_pw = hash_password(resolved_staff_pw)
+    admin_pw = hash_password(resolved_admin_pw)
 
     u_dr_li = User(
         openid="wx_real_dr_li",
@@ -1011,24 +1059,48 @@ def seed_realistic_clinical_data(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Initialize realistic SwallowCare clinical dataset.")
     parser.add_argument("--reset", action="store_true", help="Drop existing tables and re-seed realistic clinical data.")
+    parser.add_argument(
+        "--allow-staging-demo",
+        action="store_true",
+        help="Explicitly allow seeding a cloud staging/demo DB when double-confirmed by environment variables.",
+    )
     args = parser.parse_args()
 
-    assert_clinical_seed_allowed()
+    assert_clinical_seed_allowed(allow_staging_demo=args.allow_staging_demo)
+    resolved_admin_pw, resolved_staff_pw = _resolve_seed_passwords(
+        allow_staging_demo=args.allow_staging_demo,
+        admin_password=os.getenv("SEED_ADMIN_PASSWORD"),
+        staff_password=os.getenv("SEED_STAFF_PASSWORD"),
+    )
+
     if args.reset:
-        Base.metadata.drop_all(bind=engine)
+        if engine.dialect.name == "mysql":
+            with engine.begin() as conn:
+                conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+                Base.metadata.drop_all(bind=conn)
+                conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+        else:
+            Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     from .phase2_migration import (
         ensure_clinical_scale_proxy_columns,
         ensure_patient_birth_year_nullable,
         ensure_patient_birth_year_updated_at,
+        ensure_user_credential_columns,
     )
 
+    ensure_user_credential_columns(engine)
     ensure_clinical_scale_proxy_columns(engine)
     ensure_patient_birth_year_nullable(engine)
     ensure_patient_birth_year_updated_at(engine)
 
     with SessionLocal() as db:
-        inserted = seed_realistic_clinical_data(db)
+        inserted = seed_realistic_clinical_data(
+            db,
+            allow_staging_demo=args.allow_staging_demo,
+            admin_password=resolved_admin_pw,
+            staff_password=resolved_staff_pw,
+        )
     print("Initialized realistic clinical dataset." if inserted else "Clinical dataset already present; skipped.")
 
 
