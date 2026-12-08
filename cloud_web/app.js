@@ -40,21 +40,21 @@
       key: "muscleResponseSec",
       label: "肌肉响应",
       unit: "秒",
-      normalMin: 0.25,
-      normalMax: 0.45,
-      scaleMin: 0.10,
+      normalMin: 0.00,
+      normalMax: 0.38,
+      scaleMin: 0.00,
       scaleMax: 0.75,
-      normalText: "正常 0.25–0.45 秒"
+      normalText: "暂定参考 <0.38 秒"
     },
     residueSound: {
       key: "residueSound",
       label: "最高咽后残留水声",
       unit: "",
       normalMin: 0.00,
-      normalMax: 0.80,
+      normalMax: 0.35,
       scaleMin: 0.00,
       scaleMax: 1.20,
-      normalText: "正常 0.00–0.80"
+      normalText: "暂定参考 <0.35（≥0.70 高危）"
     }
   };
 
@@ -259,9 +259,10 @@
     if (!btn) return;
     var open = Boolean(state[kind + "DetailOpen"]);
     var hasRecord = Boolean(detailSelectedId(kind));
+    var hasRows = Boolean(document.querySelector("[data-select-" + kind + "]"));
     btn.textContent = open ? "隐藏详情" : "显示详情";
     btn.setAttribute("aria-pressed", open ? "true" : "false");
-    btn.disabled = !hasRecord && !open;
+    btn.disabled = !hasRows && !hasRecord && !open;
   }
 
   function syncDetailPane(kind, hasRecord) {
@@ -286,21 +287,23 @@
     return true;
   }
 
-  function openDetail(kind) {
-    if (!detailSelectedId(kind)) return;
-    state[kind + "DetailOpen"] = true;
-    syncDetailPane(kind, true);
-  }
-
   function toggleDetail(kind) {
     if (state[kind + "DetailOpen"]) {
       closeDetail(kind);
       return;
     }
     var attr = "data-select-" + kind;
-    var row = document.querySelector("[" + attr + "]");
-    if (!row) return;
-    var id = row.getAttribute(attr) || "";
+    var rows = document.querySelectorAll("[" + attr + "]");
+    if (!rows.length) return;
+    var currentId = detailSelectedId(kind);
+    var targetRow = null;
+    rows.forEach(function (candidate) {
+      if (!targetRow && currentId && candidate.getAttribute(attr) === currentId) {
+        targetRow = candidate;
+      }
+    });
+    if (!targetRow) targetRow = rows[0];
+    var id = targetRow.getAttribute(attr) || "";
     if (kind === "device") state.selectedDeviceId = id;
     if (kind === "report") state.selectedReportId = id;
     if (kind === "raw") state.selectedRawId = id;
@@ -518,16 +521,6 @@
       .replace(/'/g, "&#39;");
   }
 
-  function nowTimestamp() {
-    var d = new Date();
-    var yyyy = d.getFullYear();
-    var mm = String(d.getMonth() + 1).padStart(2, "0");
-    var dd = String(d.getDate()).padStart(2, "0");
-    var hh = String(d.getHours()).padStart(2, "0");
-    var mi = String(d.getMinutes()).padStart(2, "0");
-    return yyyy + "-" + mm + "-" + dd + " " + hh + ":" + mi;
-  }
-
   var toastTimer = null;
 
   function showToast(msg, isError) {
@@ -582,7 +575,7 @@
     var fallbackDept = state.departments[0];
     state.operationLogs.unshift({
       id: "LOG-LOCAL-" + nextSeq,
-      time: nowTimestamp(),
+      time: formatBeijingTimestamp(new Date()),
       operator: actor,
       role: "平台系统管理员",
       deptId: deptId || (fallbackDept ? fallbackDept.id : ""),
@@ -825,6 +818,7 @@
       if (response.status === 404 || response.status === 409) {
         rawFile.rawFileAvailable = false;
         rawFile.status = "unavailable";
+        rawFile.receivedChecksum = null;
         state.reports.filter(function (rep) { return rep.rawId === rawFile.rawId; }).forEach(function (rep) {
           rep.rawFileAvailable = false;
         });
@@ -1846,10 +1840,10 @@
     var available = rawAvailable(rawFile);
     var downloading = inFlightRawDownloads.has(rawFile.rawId);
     var expLines = splitChecksumTwoLines(rawFile.expectedChecksum);
-    var recLines = rawFile.receivedChecksum
+    var verified = Boolean(available && rawFile.receivedChecksum && rawFile.expectedChecksum && rawFile.receivedChecksum === rawFile.expectedChecksum);
+    var recLines = verified
       ? splitChecksumTwoLines(rawFile.receivedChecksum)
       : { line1: available ? "下载时校验实际字节" : "暂无可核验原件", line2: "" };
-    var verified = Boolean(rawFile.receivedChecksum && rawFile.expectedChecksum && rawFile.receivedChecksum === rawFile.expectedChecksum);
     var verifyBadge = verified
       ? '<span class="status-badge is-normal"><span class="dot-qingdai"></span>一致</span>'
       : isPending
@@ -2370,7 +2364,7 @@
         rawFileAvailable: hasDiskBytes && Boolean(checksum),
         checksum: checksum,
         expectedChecksum: checksum,
-        receivedChecksum: rf.integrityVerified ? checksum : null,
+        receivedChecksum: (hasDiskBytes && rf.integrityVerified) ? checksum : null,
         checksumTail: rf.checksumTail || (checksum ? checksum.slice(-4) : "—"),
         downloadUrl: rf.downloadUrl || null,
         note: noteText
@@ -2866,11 +2860,11 @@
           apiJson("/api/v1/admin/devices/" + encodeURIComponent(rbDev.id) + "/lifecycle", {
             method: "PATCH",
             body: {
-              lifecycle_status: rbDev.unbound ? "registered" : (rbDev.lifecycleStatus || "bound"),
+              lifecycle_status: rbDev.lifecycleStatus || (rbDev.unbound ? "registered" : "bound"),
               organization_id: chosenDept.orgId,
               hospital_name: chosenDept.name,
               last_workstation_id: nextStation || rbDev.station,
-              online_status: rbDev.onlineStatus === "offline" && !rbDev.unbound ? "offline" : "online"
+              online_status: rbDev.lifecycleStatus === "retired" ? "offline" : (rbDev.onlineStatus || "offline")
             }
           }).then(function () {
             isDeviceDetailDirty = false;
@@ -3119,7 +3113,6 @@
       var nextNum = 1010 + state.devices.length;
       byId("new-device-id").value = "NS-" + nextNum;
       byId("new-device-station").value = "";
-      byId("new-device-custodian").value = "";
       openModal("modal-add-device");
     });
 

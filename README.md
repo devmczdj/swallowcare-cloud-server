@@ -62,7 +62,6 @@ swallowcare-cloud-server/
 ├── cloud_web/                             # 当前演示版「咽安护数据中心」（挂载于 /web/）
 │   ├── index.html
 │   ├── styles.css
-│   ├── data.js
 │   └── app.js
 ├── coss-ui/                               # 开发中预览版数据中心（React + Vite + Tailwind v4 + coss UI）
 │   ├── src/                               # 页面、组件与实时 API 适配
