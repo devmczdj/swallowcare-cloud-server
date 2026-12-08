@@ -46,7 +46,6 @@ def bind_device(
         full_name=body.patient_full_name.strip(),
         call_name=body.patient_call_name.strip(),
         gender=body.gender,
-        birth_year=body.birth_year,
         diagnosis=body.diagnosis,
         preferred_dialect=body.preferred_dialect,
         current_fois=5,
@@ -82,7 +81,6 @@ def bind_device(
             "id": patient.id,
             "patient_code": patient.patient_code,
             "call_name": patient.call_name,
-            "birth_year": patient.birth_year,
             "diagnosis": patient.diagnosis,
         },
     }

@@ -1995,10 +1995,10 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
     new_family = _phase1_user("family")
     bound = client.post("/api/v1/devices/bind", headers=new_family, json={
         "device_sn": device_sn, "patient_full_name": "测试新患者", "patient_call_name": "测试",
-        "gender": "男", "diagnosis": "测试",
+        "gender": "男", "birth_year": 1960, "diagnosis": "测试",
     })
     assert bound.status_code == 200, bound.text
-    assert bound.json()["patient"]["birth_year"] is None
+    assert "birth_year" not in bound.json()["patient"]
     patient_id = bound.json()["patient"]["id"]
     assert patient_id != original_patient
     with SessionLocal() as db:

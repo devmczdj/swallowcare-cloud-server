@@ -55,7 +55,7 @@
 | `POST` | `/api/v1/auth/wx-login` | 公开 | 微信 code 登录（开发环境支持 `demo_role` 快捷签发各角色测试 Token） |
 | `GET` | `/api/v1/auth/me` | 全登录角色 | 获取当前用户信息、绑定患者与隐私设置 |
 | `POST` | `/api/v1/auth/clinician-verify` | 登录用户 | 医护工牌与医院科室身份核验 |
-| `POST` | `/api/v1/devices/bind` | 登录用户 | 扫码机身 SN 绑定受试者并建立照护关系；`birth_year` 可选（1920–2020），留空时患者档案记为未登记，由患者本人账号后续补录 |
+| `POST` | `/api/v1/devices/bind` | 登录用户 | 扫码机身 SN 绑定受试者并建立照护关系；绑定不收集出生年份，旧客户端携带 `birth_year` 时会被忽略 |
 | `GET` | `/api/v1/devices/{device_sn}/self-check` | 登录用户 | 查询终端通道状态、佩戴贴合与最近同步心跳 |
 
 ### 5. 病患适老端、家属看护端与医护工作端（`patient.py`, `family.py`, `hospital.py`, `v1_portal.py`）
@@ -95,7 +95,7 @@
 | `GET /api/v1/family/{patient_id}/followup-and-chat` | `nurse_messages[].created_at`：`MM-DD HH:MM` | `created_at_iso` |
 | `GET /api/v1/family/{patient_id}/trends` | `eat10_history[].date`：`MM-DD` | `date_iso` |
 
-- `POST /api/v1/devices/bind` 的 `birth_year` 现在为可选字段，不再默认 `1958`；未提供时患者档案的出生年份为空，由患者本人账号通过 `PUT /api/v1/patient/{patient_id}/birth-year` 补录。
+- `POST /api/v1/devices/bind` 不再接收出生年份；患者档案默认记为“未登记”，由患者本人账号在个人资料中补录。
 
 ## 四、开发调试快捷获取测试 Token 示例
 
