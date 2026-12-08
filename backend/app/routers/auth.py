@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..config import APP_ENV, NON_DIAGNOSTIC_DISCLAIMER, WECHAT_APP_SECRET
 from ..database import get_db
-from ..models import CareBinding, Device, Patient, User
+from ..models import CareBinding, Device, Patient, PatientSelfInvite, User
+from ..patient_invite import hash_invite_code
 from ..patient_profile import apply_patient_birth_year, patient_profile_payload
 from ..schemas import (
+    AcceptSelfInviteRequest,
     ClinicianVerifyRequest,
     PasswordLoginRequest,
     PatientProfileUpdateRequest,
@@ -134,6 +138,78 @@ def wx_login(body: WechatLoginRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="未找到对应演示账号")
 
     return _issue_session_payload(user, db)
+
+
+@router.post("/accept-self-invite")
+def accept_self_invite(body: AcceptSelfInviteRequest, db: Session = Depends(get_db)):
+    """患者接受主照护人生成的一次性邀请，开通本人账号。"""
+    if not body.accept_consent:
+        raise HTTPException(status_code=400, detail="请先阅读并同意《临床数据访问与隐私保护规范》")
+    if APP_ENV == "production":
+        raise HTTPException(status_code=501, detail="生产环境需接入微信 jscode2session 后才能接受本人邀请")
+
+    invite = (
+        db.query(PatientSelfInvite)
+        .filter(PatientSelfInvite.code_hash == hash_invite_code(body.invite_code))
+        .with_for_update()
+        .first()
+    )
+    if invite is None:
+        raise HTTPException(status_code=404, detail="邀请码无效")
+    if invite.used_at is not None:
+        raise HTTPException(status_code=409, detail="邀请码已使用")
+    now = utc_now()
+    if invite.expires_at <= now:
+        raise HTTPException(status_code=410, detail="邀请码已过期")
+    patient = db.query(Patient).filter(Patient.id == invite.patient_id).first()
+    if patient is None:
+        raise HTTPException(status_code=404, detail="邀请对应的患者档案不存在")
+    existing_self = (
+        db.query(CareBinding.id)
+        .filter(CareBinding.patient_id == patient.id, CareBinding.relation_role == "patient")
+        .first()
+    )
+    if existing_self is not None:
+        raise HTTPException(status_code=409, detail="该患者已开通本人账号")
+
+    if body.wx_code:
+        openid = f"wx_self_{body.wx_code[:24]}"
+        if db.query(User.id).filter(User.openid == openid).first() is not None:
+            raise HTTPException(status_code=409, detail="该微信账号已绑定其他身份")
+    else:
+        openid = f"wx_self_{uuid.uuid4().hex}"
+
+    user = User(
+        openid=openid,
+        role="patient",
+        organization_id=patient.organization_id,
+        display_name=(body.display_name or patient.call_name).strip(),
+        consent_signed_at=now,
+    )
+    db.add(user)
+    db.flush()
+    device = db.query(Device).filter(Device.patient_id == patient.id).first()
+    db.add(
+        CareBinding(
+            user_id=user.id,
+            patient_id=patient.id,
+            device_sn=device.device_sn if device else "",
+            relation_role="patient",
+            relation_label="本人",
+            alert_priority=99,
+            can_view_medical=False,
+        )
+    )
+    invite.used_at = now
+    invite.used_by_user_id = user.id
+    db.commit()
+    db.refresh(user)
+
+    payload = _issue_session_payload(user, db)
+    payload["patient_id"] = patient.id
+    payload["profile"] = patient_profile_payload(patient)
+    payload["self_invite_accepted"] = True
+    return payload
 
 
 @router.get("/me")

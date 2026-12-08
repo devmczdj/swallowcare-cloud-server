@@ -2008,7 +2008,42 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
     assert client.get(self_check, headers=new_family).status_code == 200
     assert client.get(self_check, headers=scoped_family).status_code == 403
 
-    patient_user = _phase1_user("patient", patient_id=patient_id, device_sn=device_sn)
+    collab_family = _phase1_user("family", patient_id=patient_id, device_sn=device_sn)
+    self_invite_url = f"/api/v1/family/{patient_id}/self-invite"
+    assert client.post(self_invite_url, headers=collab_family).status_code == 403
+    assert client.post(self_invite_url, headers=admin).status_code == 403
+    invite = client.post(self_invite_url, headers=new_family)
+    assert invite.status_code == 200, invite.text
+    invite_code = invite.json()["invite_code"]
+    assert invite.json()["expires_at"].endswith("Z")
+    assert invite.json()["expires_in_hours"] == 24
+    with SessionLocal() as db:
+        from app.models import PatientSelfInvite
+
+        stored = (
+            db.query(PatientSelfInvite)
+            .filter(PatientSelfInvite.patient_id == patient_id)
+            .order_by(PatientSelfInvite.id.desc())
+            .first()
+        )
+        assert stored is not None
+        assert stored.code_hash != invite_code
+        assert len(stored.code_hash) == 64
+    assert client.post("/api/v1/auth/accept-self-invite", json={
+        "invite_code": invite_code, "accept_consent": False,
+    }).status_code == 400
+    accepted = client.post("/api/v1/auth/accept-self-invite", json={
+        "invite_code": invite_code, "display_name": "测试本人", "accept_consent": True,
+    })
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["user"]["role"] == "patient"
+    assert accepted.json()["patient_id"] == patient_id
+    assert accepted.json()["self_invite_accepted"] is True
+    patient_user = _headers(accepted.json()["access_token"])
+    assert client.post("/api/v1/auth/accept-self-invite", json={
+        "invite_code": invite_code, "accept_consent": True,
+    }).status_code == 409
+    assert client.post(self_invite_url, headers=new_family).status_code == 409
     home = client.get(f"/api/v1/patient/{patient_id}/home", headers=patient_user)
     assert home.status_code == 200
     assert home.json()["needs_birth_year"] is True
@@ -2064,6 +2099,39 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
         assert audit is not None
         assert "1961" not in audit.detail_json
         assert "1960" not in audit.detail_json
+
+    from datetime import timedelta
+
+    from app.models import CareBinding, PatientSelfInvite
+    from app.patient_invite import hash_invite_code
+    from app.timeutil import utc_now
+
+    with SessionLocal() as db:
+        primary = db.query(CareBinding).filter(
+            CareBinding.patient_id == patient_id,
+            CareBinding.relation_role == "primary_family",
+        ).one()
+        second_code = "second-self-account-invite-code"
+        expired_code = "expired-self-account-invite-code"
+        db.add(PatientSelfInvite(
+            patient_id=patient_id,
+            invited_by_user_id=primary.user_id,
+            code_hash=hash_invite_code(second_code),
+            expires_at=utc_now() + timedelta(hours=1),
+        ))
+        db.add(PatientSelfInvite(
+            patient_id=patient_id,
+            invited_by_user_id=primary.user_id,
+            code_hash=hash_invite_code(expired_code),
+            expires_at=utc_now() - timedelta(minutes=1),
+        ))
+        db.commit()
+    assert client.post("/api/v1/auth/accept-self-invite", json={
+        "invite_code": second_code, "accept_consent": True,
+    }).status_code == 409
+    assert client.post("/api/v1/auth/accept-self-invite", json={
+        "invite_code": expired_code, "accept_consent": True,
+    }).status_code == 410
 
     linked = client.get("/api/v1/auth/me", headers=scoped_family).json()["linked_patients"][0]
     assert linked["device_sn"] is None and linked["device_online"] == "offline"

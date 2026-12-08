@@ -23,6 +23,7 @@ from ..models import (
     SwallowSession,
     User,
 )
+from ..patient_invite import create_patient_self_invite
 from ..schemas import (
     AlertClaimOrResolveRequest,
     CareCircleMemberRequest,
@@ -514,6 +515,40 @@ def get_care_circle(
         "escalation_policy": "主照护人首响，3 分钟未认领自动升级呼叫协同家属；任一人认领后其余成员自动静默锁单防重复致电。",
         "invite_share_code": f"SC-INV-{patient.patient_code.replace('#', '')}",
         "members": members,
+    }
+
+
+@router.post("/{patient_id}/self-invite")
+def create_self_invite(
+    patient_id: int,
+    current_user: User = Depends(require_roles("family")),
+    db: Session = Depends(get_db),
+):
+    """主照护人生成 24 小时一次性邀请码，供患者开通本人账号。"""
+    patient = _get_patient_or_404(db, patient_id, current_user)
+    inviter = (
+        db.query(CareBinding)
+        .filter(CareBinding.user_id == current_user.id, CareBinding.patient_id == patient.id)
+        .first()
+    )
+    if inviter is None or inviter.relation_role != "primary_family":
+        raise HTTPException(status_code=403, detail="仅主照护人可生成患者本人账号邀请")
+    existing_self = (
+        db.query(CareBinding.id)
+        .filter(CareBinding.patient_id == patient.id, CareBinding.relation_role == "patient")
+        .first()
+    )
+    if existing_self is not None:
+        raise HTTPException(status_code=409, detail="该患者已开通本人账号")
+    invite, code = create_patient_self_invite(
+        db, patient_id=patient.id, invited_by_user_id=current_user.id,
+    )
+    return {
+        "created": True,
+        "patient_id": patient.id,
+        "invite_code": code,
+        "expires_at": utc_iso(invite.expires_at),
+        "expires_in_hours": 24,
     }
 
 

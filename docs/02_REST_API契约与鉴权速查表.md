@@ -55,6 +55,7 @@
 | `POST` | `/api/v1/auth/wx-login` | 公开 | 微信 code 登录（开发环境支持 `demo_role` 快捷签发各角色测试 Token） |
 | `GET` | `/api/v1/auth/me` | 全登录角色 | 获取当前用户信息、绑定患者与隐私设置；患者本人账号额外返回 `profile`（出生年份资料） |
 | `PATCH` | `/api/v1/auth/me/profile` | 仅患者本人绑定账号 | 在个人资料中补录或更正出生年份（1920–2020）；家属与医护返回 `403` |
+| `POST` | `/api/v1/auth/accept-self-invite` | 公开（一次性邀请码） | 接受主照护人生成的本人邀请，创建 `role=patient` 账号并建立本人绑定 |
 | `POST` | `/api/v1/auth/clinician-verify` | 登录用户 | 医护工牌与医院科室身份核验 |
 | `POST` | `/api/v1/devices/bind` | 登录用户 | 扫码机身 SN 绑定受试者并建立照护关系；绑定不收集出生年份，旧客户端携带 `birth_year` 时会被忽略 |
 | `GET` | `/api/v1/devices/{device_sn}/self-check` | 登录用户 | 查询终端通道状态、佩戴贴合与最近同步心跳 |
@@ -73,12 +74,15 @@
 | :--- | :--- | :--- | :--- |
 | `PATCH` | `/api/v1/auth/me/profile` | 仅患者本人绑定账号 | 个人资料写入口；请求体 `{"birth_year": 1958}`，返回 `profile` |
 | `PUT` | `/api/v1/patient/{patient_id}/birth-year` | 仅患者本人绑定账号 | 兼容别名，内部与个人资料入口共用同一校验与审计逻辑 |
+| `POST` | `/api/v1/family/{patient_id}/self-invite` | 仅主照护人 | 生成 24 小时一次性本人邀请码；患者已有本人账号时返回 `409` |
 | `POST` | `/api/v1/patient/{patient_id}/comfort-7pt` | 患者本人，或已绑定该患者的 `family` 账号 | 提交 7 区域佩戴舒适度；未绑定家属返回 `403` |
 | `POST` | `/api/v1/patient/{patient_id}/eat10` | 患者本人，或已绑定该患者的 `family` 账号 | 提交 EAT-10；未绑定家属返回 `403` |
 
 - 患者端首页 `GET /api/v1/patient/{patient_id}/home` 返回 `birth_year` 与 `needs_birth_year`；后者为 `true` 时应引导患者本人补录。
 - `GET /api/v1/auth/me` 的 `profile` 包含 `patient_id`、`birth_year`、`needs_birth_year`、`birth_year_updated_at`、`age`；家属与医护账号的 `profile` 为 `null`。
 - 每次实际修改都会更新 `patients.birth_year_updated_at` 并写入审计动作 `patient_birth_year_update`；审计只记录“患者本人更新了出生年份”，不保存具体年份。
+- 本人邀请码只保存 SHA-256 哈希，不保存明文；每位患者最多一个 `relation_role="patient"` 的本人绑定。
+- 接受邀请成功返回标准登录响应，并附带 `patient_id`、`profile`、`self_invite_accepted: true`。生产环境在接入微信 `jscode2session` 前返回 `501`，避免把任意临时 code 当已认证身份。
 - 患者本人提交时，记录 `recorded_by_role: "patient"`、`on_behalf: false`。
 - 家属代填时，记录 `recorded_by_role: "family"`、`on_behalf: true`，并保存 `recorded_by_user_id`、`recorded_by_name` 与照护关系。
 - 两个接口的响应新增 `on_behalf`、`filled_by`、`filled_by_relation`；原响应字段保持不变。
