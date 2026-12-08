@@ -2953,3 +2953,120 @@ def test_admin_member_device_binding_writes_persist_and_mask_phones(client, phas
     with SessionLocal() as db:
         assert db.query(Device).filter_by(device_sn=device_sn).one().organization_id == other_org_id
     assert client.get(f"/api/v1/devices/{device_sn}/self-check", headers=family).status_code == 403
+
+
+def test_self_invite_relogin_rotation_concurrency_and_production_guard(client, phase1_scope, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from uuid import uuid4
+
+    (_, patient_id, device_sn), _ = phase1_scope
+    primary = _phase1_user(
+        "family", patient_id=patient_id, device_sn=device_sn, relation_role="primary_family",
+        display_name="主照护人测试",
+    )
+    first_invite = client.post(f"/api/v1/family/{patient_id}/self-invite", headers=primary)
+    assert first_invite.status_code == 200, first_invite.text
+    second_invite = client.post(f"/api/v1/family/{patient_id}/self-invite", headers=primary)
+    assert second_invite.status_code == 200, second_invite.text
+    assert client.post("/api/v1/auth/accept-self-invite", json={
+        "invite_code": first_invite.json()["invite_code"],
+        "accept_consent": True,
+    }).status_code == 410
+
+    fresh_wx_code = f"patient-self-{uuid4().hex[:10]}"
+    gate = Barrier(2, timeout=5)
+
+    def _claim(wx_code):
+        gate.wait()
+        return client.post("/api/v1/auth/accept-self-invite", json={
+            "invite_code": second_invite.json()["invite_code"],
+            "wx_code": wx_code,
+            "accept_consent": True,
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        f1 = executor.submit(_claim, fresh_wx_code)
+        f2 = executor.submit(_claim, fresh_wx_code)
+        responses = [f1.result(), f2.result()]
+    assert sorted(r.status_code for r in responses) == [200, 409]
+
+    relogin = client.post("/api/v1/auth/wx-login", json={
+        "wx_code": fresh_wx_code,
+        "accept_consent": True,
+    })
+    assert relogin.status_code == 200, relogin.text
+    assert relogin.json()["user"]["role"] == "patient"
+    assert relogin.json()["user"]["default_patient_id"] == patient_id
+
+    monkeypatch.setattr("app.routers.family.APP_ENV", "production")
+    assert client.post(f"/api/v1/family/{patient_id}/self-invite", headers=primary).status_code == 501
+
+
+def test_mixed_case_member_login_and_localized_lifecycle_audit(client, phase1_scope):
+    from uuid import uuid4
+
+    (org_id, _, device_sn), _ = phase1_scope
+    admin = _headers(_login(client, "admin")["access_token"])
+    mixed_username = f"Dr_Mixed_{uuid4().hex[:6]}"
+    created = client.post("/api/v1/admin/members", headers=admin, json={
+        "username": mixed_username,
+        "password": "Password123",
+        "display_name": "混合大小写医师",
+        "role": "doctor",
+        "organization_id": org_id,
+        "badge_no": "MD-MIX-01",
+        "phone": "13900136677",
+    })
+    assert created.status_code == 200, created.text
+    assert created.json()["user"]["username"] == mixed_username.lower()
+    assert client.post("/api/v1/auth/login", json={
+        "username": mixed_username,
+        "password": "Password123",
+        "accept_consent": True,
+    }).status_code == 200
+
+    assert client.patch(f"/api/v1/admin/devices/{device_sn}/lifecycle", headers=admin, json={
+        "lifecycle_status": "retired",
+    }).status_code == 200
+    logs = client.get("/api/v1/cloud-hub/live", headers=admin).json()["operation_logs"]
+    lifecycle_log = next(row for row in logs if device_sn in row["detail"] and row["rawAction"] == "device_lifecycle")
+    assert "已报废" in lifecycle_log["detail"]
+    assert "retired" not in lifecycle_log["detail"]
+
+
+def test_self_scale_clears_proxy_role_and_home_hides_birth_year_from_non_self(client, phase1_scope):
+    (org_id, patient_id, device_sn), _ = phase1_scope
+    patient_user = _phase1_user("patient", patient_id=patient_id, device_sn=device_sn)
+    family_user = _phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=True)
+    doctor = _phase1_user("doctor", org_id=org_id, badge=True)
+
+    assert client.patch("/api/v1/auth/me/profile", headers=patient_user, json={"birth_year": 1958}).status_code == 200
+    assert client.get(f"/api/v1/patient/{patient_id}/home", headers=patient_user).json()["birth_year"] == 1958
+    family_home = client.get(f"/api/v1/patient/{patient_id}/home", headers=family_user).json()
+    assert family_home["birth_year"] is None
+    assert family_home["needs_birth_year"] is False
+
+    assert client.post(f"/api/v1/patient/{patient_id}/eat10", headers=patient_user, json={
+        "patient_id": patient_id,
+        "item_scores": [0] * 10,
+    }).status_code == 200
+    assert client.post("/api/v1/hospital/scales/wst", headers=doctor, json={
+        "patient_id": patient_id,
+        "elapsed_sec": 8.2,
+        "swallow_count": 1,
+        "choking_level": "none",
+    }).status_code == 200
+
+    profile = client.get(f"/api/v1/hospital/patients/{patient_id}/profile", headers=doctor).json()
+    self_eat = next(row for row in profile["five_scales"]["EAT_10"] if row["recorded_by"] == "patient")
+    assert self_eat["on_behalf"] is False
+    assert self_eat["proxy_role"] is None
+    assert self_eat["relation_label"] is None
+    doc_wst = profile["five_scales"]["WST"][0]
+    assert doc_wst["on_behalf"] is False
+    assert doc_wst["proxy_role"] is None
+
+    trends = client.get(f"/api/v1/family/{patient_id}/trends", headers=family_user).json()
+    assert trends["eat10_history"][0]["on_behalf"] is False
+    assert trends["eat10_history"][0]["proxy_role"] is None

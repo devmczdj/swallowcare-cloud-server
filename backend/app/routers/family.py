@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
+from ..config import APP_ENV
 from ..database import get_db
 from ..models import (
     Alert,
@@ -32,7 +33,7 @@ from ..schemas import (
     NurseMessageRequest,
 )
 from ..security import get_accessible_patient, require_roles
-from ..timeutil import cn_date_key, cn_datetime, cn_label, utc_iso, utc_now
+from ..timeutil import cn_date_key, cn_datetime, cn_label, utc_iso, utc_now, utc_timestamp
 from ..translation import IDDSI_LIQUID_MAP, compute_thickener_recipe
 
 router = APIRouter(prefix="/api/v1/family", tags=["06-08/15/25-28 照护家人远程看护端"])
@@ -342,8 +343,7 @@ def get_family_trends(
                 "label": r.grade_label,
                 "recorded_by_name": r.recorded_by_name,
                 "on_behalf": bool(r.on_behalf),
-                "relation_label": scale_submitter_meta(r.payload_json)["relation_label"],
-                "proxy_role": scale_submitter_meta(r.payload_json)["proxy_role"],
+                **scale_submitter_meta(r.payload_json, on_behalf=bool(r.on_behalf)),
             }
             for r in eat10_rows
         ],
@@ -528,7 +528,10 @@ def create_self_invite(
     db: Session = Depends(get_db),
 ):
     """主照护人生成 24 小时一次性邀请码，供患者开通本人账号。"""
+    if APP_ENV == "production":
+        raise HTTPException(status_code=501, detail="生产环境需接入微信 jscode2session 后才能生成本人账号邀请")
     patient = _get_patient_or_404(db, patient_id, current_user)
+    db.execute(update(Patient).where(Patient.id == patient.id).values(id=Patient.id))
     inviter = (
         db.query(CareBinding)
         .filter(CareBinding.user_id == current_user.id, CareBinding.patient_id == patient.id)
@@ -707,7 +710,7 @@ def send_nurse_message(
     db.add(msg)
 
     ticket = Alert(
-        alert_code=f"ALT-MSG-{int(utc_now().timestamp())}-{uuid.uuid4().hex[:4].upper()}",
+        alert_code=f"ALT-MSG-{utc_timestamp()}-{uuid.uuid4().hex[:4].upper()}",
         patient_id=patient.id,
         device_sn=device.device_sn if device else "NS-0108",
         alert_type="nurse_message",

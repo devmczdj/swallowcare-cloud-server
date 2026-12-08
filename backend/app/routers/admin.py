@@ -228,7 +228,7 @@ def create_admin_member(
     org = db.query(Organization).filter(Organization.id == body.organization_id).first()
     if org is None:
         raise HTTPException(status_code=404, detail="所属协作机构不存在")
-    username = body.username.strip()
+    username = body.username.strip().lower()
     if not username:
         raise HTTPException(status_code=422, detail="登录账号不能为空")
     existing = db.query(User).filter(User.username == username).first()

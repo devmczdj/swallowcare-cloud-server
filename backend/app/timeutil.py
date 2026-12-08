@@ -14,6 +14,11 @@ def utc_now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+def utc_timestamp(value: datetime | None = None) -> int:
+    """Return integer UTC epoch seconds without interpreting naive UTC in local TZ."""
+    return int(_as_utc(value or utc_now()).timestamp())
+
+
 def _as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 

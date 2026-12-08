@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from ..config import APP_ENV, NON_DIAGNOSTIC_DISCLAIMER, WECHAT_APP_SECRET
@@ -148,9 +149,19 @@ def accept_self_invite(body: AcceptSelfInviteRequest, db: Session = Depends(get_
     if APP_ENV == "production":
         raise HTTPException(status_code=501, detail="生产环境需接入微信 jscode2session 后才能接受本人邀请")
 
+    invite_ref = (
+        db.query(PatientSelfInvite.id, PatientSelfInvite.patient_id)
+        .filter(PatientSelfInvite.code_hash == hash_invite_code(body.invite_code))
+        .first()
+    )
+    if invite_ref is None:
+        raise HTTPException(status_code=404, detail="邀请码无效")
+
+    # Serialize concurrent self-invite claims per patient across SQLite and PostgreSQL/MySQL.
+    db.execute(update(Patient).where(Patient.id == invite_ref.patient_id).values(id=Patient.id))
     invite = (
         db.query(PatientSelfInvite)
-        .filter(PatientSelfInvite.code_hash == hash_invite_code(body.invite_code))
+        .filter(PatientSelfInvite.id == invite_ref.id)
         .with_for_update()
         .first()
     )
@@ -172,8 +183,10 @@ def accept_self_invite(body: AcceptSelfInviteRequest, db: Session = Depends(get_
     if existing_self is not None:
         raise HTTPException(status_code=409, detail="该患者已开通本人账号")
 
-    if body.wx_code:
-        openid = f"wx_self_{body.wx_code[:24]}"
+    wx_code = (body.wx_code or "").strip()
+    if wx_code:
+        # Match wx_login's openid mapping so returning patients can sign back in via wx_code.
+        openid = f"wx_dev_{wx_code[:24]}"
         if db.query(User.id).filter(User.openid == openid).first() is not None:
             raise HTTPException(status_code=409, detail="该微信账号已绑定其他身份")
     else:
@@ -201,8 +214,24 @@ def accept_self_invite(body: AcceptSelfInviteRequest, db: Session = Depends(get_
             can_view_medical=False,
         )
     )
-    invite.used_at = now
-    invite.used_by_user_id = user.id
+    claimed = (
+        db.query(PatientSelfInvite)
+        .filter(
+            PatientSelfInvite.id == invite.id,
+            PatientSelfInvite.used_at.is_(None),
+            PatientSelfInvite.expires_at > now,
+        )
+        .update(
+            {
+                PatientSelfInvite.used_at: now,
+                PatientSelfInvite.used_by_user_id: user.id,
+            },
+            synchronize_session=False,
+        )
+    )
+    if claimed != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="邀请码已使用或已过期")
     db.commit()
     db.refresh(user)
 

@@ -33,7 +33,7 @@ from ..schemas import (
 )
 from ..patient_profile import apply_patient_birth_year
 from ..security import get_accessible_patient, get_current_user
-from ..timeutil import age_from_birth_year, cn_date_key, cn_datetime, utc_iso, utc_now
+from ..timeutil import age_from_birth_year, cn_date_key, cn_datetime, utc_iso, utc_now, utc_timestamp
 from ..translation import score_eat10, translate_prescription_for_elderly
 
 router = APIRouter(prefix="/api/v1/patient", tags=["03/04/14/05/21-24 病患适老关怀大字端 (Track A)"])
@@ -161,10 +161,11 @@ def get_patient_home(
     hour = cn_datetime(utc_now()).hour
     greet_period = "早上好" if hour < 11 else ("中午好" if hour < 14 else ("下午好" if hour < 18 else "晚上好"))
     dialect_label = "粤语语音播报" if patient.preferred_dialect == "cantonese" else "普通话语音播报"
+    is_self = current_user.role == "patient" and _has_self_binding(db, current_user, patient.id)
 
     return {
         "patient_id": patient.id,
-        "birth_year": patient.birth_year,
+        "birth_year": patient.birth_year if is_self else None,
         "needs_birth_year": patient.birth_year is None,
         "greeting": f"{patient.call_name}，{greet_period}",
         "calm_status_headline": "今天吞咽很平稳，继续小口慢喝就好" if pending_gentle is None else "刚才喝水有点急，先歇两分钟慢慢喝",
@@ -371,7 +372,7 @@ def submit_comfort_7pt(
         proxy_label = "护工" if relation_role == "caregiver" else "家属"
         reporter_label = f"{proxy_label}代填" if on_behalf else "患者端"
         alt = Alert(
-            alert_code=f"ALT-TIGHT-{int(utc_now().timestamp())}-{uuid.uuid4().hex[:4].upper()}",
+            alert_code=f"ALT-TIGHT-{utc_timestamp()}-{uuid.uuid4().hex[:4].upper()}",
             patient_id=patient.id,
             device_sn=device.device_sn if device else "NS-0108",
             alert_type="over_pressure_65kpa",

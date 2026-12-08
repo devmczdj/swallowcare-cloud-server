@@ -20,8 +20,10 @@ def patient_profile_payload(patient: Patient) -> dict:
     }
 
 
-def scale_submitter_meta(payload_json: str) -> dict:
+def scale_submitter_meta(payload_json: str, *, on_behalf: bool = True) -> dict:
     """Read proxy attribution from a clinical-scale payload, tolerating older rows."""
+    if not on_behalf:
+        return {"relation_label": None, "proxy_role": None}
     try:
         payload = json.loads(payload_json or "{}")
     except json.JSONDecodeError:

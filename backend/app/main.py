@@ -119,8 +119,14 @@ def _format_audit_log_for_cloud_web(
         hosp = detail_obj.get("hospital_name") or "当前协作机构"
         ws_label = detail_obj.get("workstation")
         ws_part = f"，工位：{ws_label}" if ws_label else ""
+        lifecycle_cn = {
+            "registered": "已登记",
+            "bound": "已绑定",
+            "fault": "故障停用",
+            "retired": "已报废",
+        }.get(detail_obj.get("lifecycle_status", ""), detail_obj.get("lifecycle_status", ""))
         detail_text = (
-            f"{operator_name} 调整设备 {row.resource_code} 状态为「{detail_obj.get('lifecycle_status', '')}」"
+            f"{operator_name} 调整设备 {row.resource_code} 状态为「{lifecycle_cn}」"
             f"（归属：{hosp}{ws_part}）。"
         )
     elif row.action == "device_unbind":
@@ -263,9 +269,11 @@ def _build_cloud_hub_live_data(db: Session) -> dict:
     audit_rows = db.query(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(100).all()
 
     raw_by_session: dict[int, RawDataFile] = {}
+    raw_disk_ok: dict[int, bool] = {}
     for rf in raw_rows:
         if rf.session_id and rf.session_id not in raw_by_session:
             raw_by_session[rf.session_id] = rf
+        raw_disk_ok[rf.id] = bool(rf.integrity_verified and workstation.raw_archive_path(rf).is_file())
 
     def _org_ref(org_id: int | None, fallback_name: str = "") -> tuple[str, str]:
         org = org_map.get(org_id) if org_id else None
@@ -293,7 +301,7 @@ def _build_cloud_hub_live_data(db: Session) -> dict:
         max_duration = report.get("max_duration_s", report.get("maxDurationSec"))
         if type(max_duration) not in (float, int) or not 0 <= max_duration < math.inf:
             max_duration = None
-        disk_ok = bool(rf and checksum and rf.integrity_verified and workstation.raw_archive_path(rf).is_file())
+        disk_ok = bool(rf and checksum and raw_disk_ok.get(rf.id))
 
         reports.append({
             "reportId": sess.session_code,
@@ -333,6 +341,19 @@ def _build_cloud_hub_live_data(db: Session) -> dict:
             "summaryNote": report.get("summary") if isinstance(report.get("summary"), str) else None,
         })
 
+    bindings_by_dev_patient: dict[tuple[str, int], list[dict]] = {}
+    for b in bindings_rows:
+        bu = user_map.get(b.user_id)
+        bindings_by_dev_patient.setdefault((b.device_sn, b.patient_id), []).append({
+            "bindingId": b.id,
+            "userName": bu.display_name if bu else "授权用户",
+            "userRole": bu.role if bu else "family",
+            "relationRole": b.relation_role,
+            "relationLabel": b.relation_label,
+            "canViewMedical": bool(b.can_view_medical),
+            "phoneMasked": mask_phone(bu.phone_masked if bu else None),
+        })
+
     devices = []
     for d in devices_rows:
         pat = patient_map.get(d.patient_id) if d.patient_id else None
@@ -344,20 +365,10 @@ def _build_cloud_hub_live_data(db: Session) -> dict:
         else:
             dev_status = "idle"
         impedances = [v for v in (d.z_ref_kohm, d.z_emg1_kohm, d.z_emg2_kohm, d.z_mic_kohm, d.z_pdt_kohm) if v is not None]
-        active_bindings = []
-        if d.patient_id is not None:
-            for b in bindings_rows:
-                if b.device_sn == d.device_sn and b.patient_id == d.patient_id:
-                    bu = user_map.get(b.user_id)
-                    active_bindings.append({
-                        "bindingId": b.id,
-                        "userName": bu.display_name if bu else "授权用户",
-                        "userRole": bu.role if bu else "family",
-                        "relationRole": b.relation_role,
-                        "relationLabel": b.relation_label,
-                        "canViewMedical": bool(b.can_view_medical),
-                        "phoneMasked": mask_phone(bu.phone_masked if bu else None),
-                    })
+        active_bindings = (
+            list(bindings_by_dev_patient.get((d.device_sn, d.patient_id), []))
+            if d.patient_id is not None else []
+        )
         devices.append({
             "id": d.device_sn,
             "deviceSn": d.device_sn,
@@ -409,7 +420,7 @@ def _build_cloud_hub_live_data(db: Session) -> dict:
             "abnormalShutdown": bool(rf.abnormal_shutdown),
             "uploadedAt": utc_iso(rf.uploaded_at),
             "downloadUrl": f"/api/v1/workstation/raw-files/{rf.file_code}/download",
-            "hasDiskBytes": bool(rf.integrity_verified and workstation.raw_archive_path(rf).is_file()),
+            "hasDiskBytes": raw_disk_ok.get(rf.id, False),
         })
 
     members = []
@@ -428,13 +439,30 @@ def _build_cloud_hub_live_data(db: Session) -> dict:
             "badgeVerified": bool(u.badge_verified),
         })
 
+    devices_by_dept: dict[str, list[dict]] = {}
+    for d in devices:
+        devices_by_dept.setdefault(d["deptId"], []).append(d)
+    reports_by_dept: dict[str, list[dict]] = {}
+    for r in reports:
+        reports_by_dept.setdefault(r["deptId"], []).append(r)
+    raw_by_dept: dict[str, list[dict]] = {}
+    for f in raw_files:
+        raw_by_dept.setdefault(f["deptId"], []).append(f)
+    staff_by_dept: dict[str, int] = {}
+    for m in members:
+        if m["role"] in staff_roles:
+            staff_by_dept[m["deptId"]] = staff_by_dept.get(m["deptId"], 0) + 1
+    patients_by_org: dict[int, int] = {}
+    for p in patients:
+        if p.organization_id is not None:
+            patients_by_org[p.organization_id] = patients_by_org.get(p.organization_id, 0) + 1
+
     departments = []
     for org in orgs:
-        org_devs = [d for d in devices if d["deptId"] == org.org_code]
-        org_reps = [r for r in reports if r["deptId"] == org.org_code]
-        org_raw = [f for f in raw_files if f["deptId"] == org.org_code]
-        org_members = [m for m in members if m["deptId"] == org.org_code and m["role"] in staff_roles]
-        org_patients = [p for p in patients if p.organization_id == org.id]
+        org_devs = devices_by_dept.get(org.org_code, [])
+        org_reps = reports_by_dept.get(org.org_code, [])
+        org_raw = raw_by_dept.get(org.org_code, [])
+        org_raw_bytes = sum(f["sizeBytes"] or 0 for f in org_raw)
         departments.append({
             "id": org.org_code,
             "orgId": org.id,
@@ -451,12 +479,12 @@ def _build_cloud_hub_live_data(db: Session) -> dict:
             "reportCount": len(org_reps),
             "normalCount": sum(1 for r in org_reps if r["status"] == "normal"),
             "attentionCount": sum(1 for r in org_reps if r["status"] == "attention"),
-            "rawStorageGB": round(sum(f["sizeBytes"] or 0 for f in org_raw) / (1024 * 1024 * 1024), 4),
-            "rawStorageMB": round(sum(f["sizeBytes"] or 0 for f in org_raw) / (1024 * 1024), 2),
+            "rawStorageGB": round(org_raw_bytes / (1024 * 1024 * 1024), 4),
+            "rawStorageMB": round(org_raw_bytes / (1024 * 1024), 2),
             "pendingReuploadCount": sum(1 for r in org_reps if r["syncStatus"] != "synced"),
             "powerCutMarkCount": sum(1 for r in org_reps if r["hasPowerCutMark"]),
-            "memberCount": len(org_members),
-            "patientCount": len(org_patients),
+            "memberCount": staff_by_dept.get(org.org_code, 0),
+            "patientCount": patients_by_org.get(org.id, 0),
         })
 
     operation_logs = [
