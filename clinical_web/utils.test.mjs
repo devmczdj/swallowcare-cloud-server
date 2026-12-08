@@ -77,3 +77,10 @@ test("dateLabel and timeText render UTC instants in Asia/Shanghai", () => {
   assert.equal(dateLabel("2026-12-06T23:30:00Z"), "2026-12-07 07:30");
   assert.equal(timeText("2026-12-06T23:30:00Z"), "2026-12-07 07:30");
 });
+
+test("dateLabel and timeText return fallback for nullish, empty, or invalid timestamps", () => {
+  for (const blank of [null, undefined, "", "   ", "—", "not-a-date"]) {
+    assert.equal(dateLabel(blank), "—");
+    assert.equal(timeText(blank), "—");
+  }
+});

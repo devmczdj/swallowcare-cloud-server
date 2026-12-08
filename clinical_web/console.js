@@ -166,14 +166,6 @@ function element(tag, text, className) {
   return node;
 }
 
-function button(label, run) {
-  const node = element("button");
-  node.innerHTML = label;
-  node.type = "button";
-  node.addEventListener("click", run);
-  return node;
-}
-
 function notice(message = "") {
   byId("notice").textContent = message;
   byId("notice").hidden = !message;
@@ -324,10 +316,11 @@ function verifyBadge() {
     field.append(input);
     form.append(field);
   }
-  form.append(element("button", "核验工牌", "primary"));
+  const submitBtn = element("button", "核验工牌", "primary");
+  submitBtn.type = "submit";
+  form.append(submitBtn);
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    const submitBtn = form.querySelector('button[type="submit"]');
     if (submitBtn.disabled) return;
     const request = generation;
     submitBtn.disabled = true;

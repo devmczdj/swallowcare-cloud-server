@@ -12,15 +12,16 @@ export const measurement = (value, digits = 0, unit = "") =>
 const CLINICAL_TIME_ZONE = "Asia/Shanghai";
 
 function parseClinicalDateTime(value) {
-  if (!value) return "—";
+  if (!value) return null;
   const text = String(value).trim();
+  if (!text || text === "—") return null;
   const normalized = /(Z|[+-]\d\d:\d\d)$/i.test(text) ? text : `${text}Z`;
   return new Date(normalized);
 }
 
 function clinicalDateTimeLabel(value) {
   const date = parseClinicalDateTime(value);
-  if (Number.isNaN(date.getTime())) return "—";
+  if (!date || Number.isNaN(date.getTime())) return "—";
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: CLINICAL_TIME_ZONE,
     year: "numeric",

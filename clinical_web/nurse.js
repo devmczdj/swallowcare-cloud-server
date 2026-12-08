@@ -175,7 +175,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
     <p data-message role="status" hidden></p><dialog data-flow class="nurse-flow" aria-labelledby="nurse-flow-title"></dialog>
     <section class="nurse-panel"><h2 class="icon-heading">${icon("users-round")}每日患者监测</h2><div data-patients></div></section>
     <dialog class="nurse-panel ticket-dialog" data-queue aria-labelledby="ticket-dialog-title"><header class="queue-heading"><h1 class="icon-heading dialog-title" id="ticket-dialog-title" tabindex="-1">${icon("clipboard-list")}MDT 工单与回访</h1><div class="queue-heading-actions"><button type="button" data-action="tickets" data-all-tickets>${icon("clipboard-list", "icon-sm")}全部工单</button><button type="button" data-action="close-tickets">关闭</button></div></header>
-    <p class="subtle" data-ticket-scope></p><div data-tickets></div></dialog></section>`;
+    <p data-ticket-message role="status" hidden></p><p class="subtle" data-ticket-scope></p><div data-tickets></div></dialog></section>`;
   const root = view.firstElementChild;
   const get = key => root.querySelector(`[data-${key}]`);
   const panel = get("flow");
@@ -343,12 +343,14 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
 
   function openTickets(patientId) {
     ticketPatient = patientId ? Number(patientId) : null;
+    talk("", get("ticket-message"));
     drawTickets();
     if (!queue.open) queue.showModal();
     queue.querySelector("h1")?.focus({ preventScroll: true });
   }
 
   function closeTickets() {
+    talk("", get("ticket-message"));
     if (queue.open) queue.close();
     ticketPatient = null;
   }
@@ -480,7 +482,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
         replyDrafts.delete(form.dataset.id);
         const replyInput = get("tickets").querySelector(`form[data-id="${form.dataset.id}"] textarea`);
         if (replyInput) replyInput.value = "";
-        talk(fields.close_ticket ? "回访已提交并结单，已同步至家属端。" : "回访已提交并同步至家属端。");
+        talk(fields.close_ticket ? "回访已提交并结单，已同步至家属端。" : "回访已提交并同步至家属端。", get("ticket-message"));
         await refresh();
         return;
       }
@@ -516,7 +518,7 @@ export function renderNurse({ view, api, active, user, showStatus, context, reme
         }
       }
     } catch (error) {
-      if (active() && (kind === "reply" || form.isConnected)) talk(error.message, kind === "reply" ? get("message") : get("flow-message"));
+      if (active() && (kind === "reply" || form.isConnected)) talk(error.message, kind === "reply" ? get("ticket-message") : get("flow-message"));
     } finally {
       if (kind === "prescription") f.saving = false;
       if (kind === "reply") {

@@ -196,6 +196,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
     const draft = clip ? draftForClip() : null;
     const frozen = Boolean(session.final) || session.saving;
     get("current").textContent = clip?.clip_code ?? "暂无切片";
+    get("patients").disabled = Boolean(session.saving);
     get("next").disabled =
       !clips().some(clip => pending(clip) && abnormal(clip)) || session.saving;
     const hasAbnormal = clips().some(abnormal);
@@ -462,6 +463,7 @@ export function renderProfessional({ view, api, active, user, showStatus, contex
       paintNavigation();
       nextClip = nextPendingAfter(clip.clip_id);
       await refreshAudit(f);
+      if (!active() || session !== f) return;
       message(nextClip
         ? `定级和边界校准已写入；已切换到 ${nextClip.clip_code}。`
         : "定级和边界校准已写入复核记录，本会话已无待复核切片。");
