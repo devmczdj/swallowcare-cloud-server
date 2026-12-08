@@ -289,6 +289,8 @@ def test_loop4_comfort_over_tight_and_eat10_hidden_score(client: TestClient):
     eat_body = json.dumps(eat_resp.json(), ensure_ascii=False)
     assert "10" not in eat_body  # Elderly side must NOT expose raw anxiety score!
     assert "EAT-10" not in eat_body
+    assert "女儿和李主任" not in eat_body
+    assert "家人和医护团队" in eat_resp.json()["calm_receipt"]
 
     profile = client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=_headers(doc["access_token"])).json()
     assert any(item["score"] == 10.0 for item in profile["five_scales"]["EAT_10"])
@@ -340,6 +342,13 @@ def test_family_legacy_time_contract_and_iso_fields(client: TestClient):
     for row in trends["eat10_history"]:
         assert len(row["date"]) == 5 and row["date"][2] == "-"
         assert row["date_iso"].endswith("Z")
+
+    dashboard = client.get(f"/api/v1/family/{pid}/dashboard", headers=fam_headers).json()
+    assert dashboard["meal_timeline"]
+    session_id = dashboard["meal_timeline"][-1]["session_id"]
+    detail = client.get(f"/api/v1/family/{pid}/sessions/{session_id}", headers=fam_headers).json()
+    assert len(detail["started_at"]) == 16 and "T" not in detail["started_at"] and "Z" not in detail["started_at"]
+    assert detail["started_at_iso"].endswith("Z")
 
 
 def test_hardware_safety_redlines_65kpa_and_50kohm(client: TestClient):

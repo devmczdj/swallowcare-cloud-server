@@ -552,9 +552,9 @@ def submit_patient_eat10(
         "filled_by": current_user.display_name if on_behalf else None,
         "filled_by_relation": relation_label if on_behalf else None,
         "calm_receipt": (
-            "已完成本次进食自评（家属代填），结果已同步给医护团队。"
+            "已完成本次进食自评（家属代填），结果已同步给家人和医护团队。"
             if on_behalf else
-            "已完成本周进食自评，结果已经稳妥发给女儿和李主任啦，您放心休息！"
+            "已完成本周进食自评，结果已经同步给家人和医护团队，您放心休息！"
         ),
     }
 
