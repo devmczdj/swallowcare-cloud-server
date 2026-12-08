@@ -114,7 +114,7 @@ export const EMPTY_DASHBOARD: DashboardData = {
 }
 
 export function formatAge(age: number | null): string {
-  return age == null ? "—" : `约 ${Math.round(age)} 岁`
+  return age == null ? "未登记（待本人补录）" : `约 ${Math.round(age)} 岁`
 }
 
 export const DEFAULT_ROLE_BOUNDARIES: RoleBoundary[] = [

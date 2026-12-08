@@ -351,6 +351,17 @@ def test_family_legacy_time_contract_and_iso_fields(client: TestClient):
     assert detail["started_at_iso"].endswith("Z")
 
 
+def test_demo_seed_birth_year_matches_self_account_presence(client: TestClient):
+    from app.database import SessionLocal
+    from app.models import Patient
+
+    with SessionLocal() as db:
+        zhang = db.query(Patient).filter_by(patient_code="#0108").one()
+        assert zhang.birth_year == 1958
+        for code in ("#0112", "#0119"):
+            assert db.query(Patient).filter_by(patient_code=code).one().birth_year is None
+
+
 def test_hardware_safety_redlines_65kpa_and_50kohm(client: TestClient):
     """硬件安全红线：>65 kPa 痛觉熔断阻断；≥50 kΩ 电极脱落阻断；复位重检放行。"""
     fam = _login(client, "family")
@@ -2453,6 +2464,11 @@ def test_clinical_seed_builds_isolated_multi_institution_dataset_and_verifiable_
         assert db.query(User).count() == 7
         assert db.query(Patient).count() == 8
         patient_1001 = db.query(Patient).filter_by(patient_code="#1001").one()
+        assert patient_1001.birth_year == 1958
+        assert all(
+            patient.birth_year is None
+            for patient in db.query(Patient).filter(Patient.patient_code != "#1001").all()
+        )
         assert db.query(DailyCheckin).filter_by(
             patient_id=patient_1001.id, checkin_date="2026-12-07",
         ).count() == 1

@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { proxyBadge } from "./professional.js";
+import { ageLabel, proxyBadge } from "./professional.js";
+
+test("ageLabel labels unregistered birth years", () => {
+  assert.equal(ageLabel(null), "未登记（待本人补录）");
+  assert.equal(ageLabel(70), "约 70 岁");
+});
 
 test("proxyBadge only marks family-submitted scale records", () => {
   assert.equal(proxyBadge({ on_behalf: false, recorded_by_name: "王阿姨" }), "");

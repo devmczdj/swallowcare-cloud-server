@@ -31,6 +31,10 @@ const roundMillis = value => Math.round(value * 1000) / 1000;
 const lastSecond = clip => Math.max(0.001, Math.min(5, roundMillis(clip.window_sec || 5)));
 const errorHTML = message => `<p class="attention-text">${escape(message)}</p>`;
 
+export function ageLabel(value) {
+  return Number.isFinite(value) ? `约 ${Math.round(value)} 岁` : "未登记（待本人补录）";
+}
+
 export function proxyBadge(row) {
   if (!row?.on_behalf) return "";
   const name = row.recorded_by_name ? ` · ${row.recorded_by_name}` : "";
@@ -114,7 +118,7 @@ function waveformPanel(clip) {
 
 function profileHTML(profile) {
   const home = profile.home_adherence;
-  return `<p class="subtle">居家记录 ${fmt(home.days_tracked)} 天 · CTAR 依从性 ${fmt(home.ctar_adherence_pct)}% · 口腔卫生 ${fmt(home.oral_hygiene_rate_pct)}%</p>
+  return `<p class="subtle">${escape(profile.patient.gender)} · ${escape(ageLabel(profile.patient.age))} · 居家记录 ${fmt(home.days_tracked)} 天 · CTAR 依从性 ${fmt(home.ctar_adherence_pct)}% · 口腔卫生 ${fmt(home.oral_hygiene_rate_pct)}%</p>
     <ul class="profile-scales">${Object.entries(profile.five_scales).map(([key, rows]) => `<li><strong>${escape(scaleLabels[key] ?? key)}</strong>
       ${rows.length ? `<ul>${rows.map(row => `<li>${escape(row.date)} · ${escape(row.label)}${proxyBadge(row)}</li>`).join("")}</ul>` : " · 暂无记录"}</li>`).join("")}</ul>
     <h3>历次处方</h3>${profile.prescription_history.length ? `<ul class="profile-scales">${profile.prescription_history.map(rx =>

@@ -372,7 +372,7 @@
   }
 
   function ageLabel(value) {
-    return Number.isFinite(value) ? "约 " + Math.round(value) + " 岁" : "—";
+    return Number.isFinite(value) ? "约 " + Math.round(value) + " 岁" : "未登记（待本人补录）";
   }
 
   function formatBytes(bytes) {

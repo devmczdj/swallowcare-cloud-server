@@ -2,11 +2,17 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  formatAge,
   latestTrendValue,
   trendFromReports,
   type Report,
 } from "./dashboard-data.ts"
 import { normalizeLiveDashboard } from "./live-data.ts"
+
+test("formatAge distinguishes unregistered birth years", () => {
+  assert.equal(formatAge(null), "未登记（待本人补录）")
+  assert.equal(formatAge(70), "约 70 岁")
+})
 
 const dashboard = normalizeLiveDashboard({
   departments: [],
