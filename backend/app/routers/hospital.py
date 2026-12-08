@@ -1123,7 +1123,7 @@ def export_desensitized_research_data(
         records.append({
             "patient_uuid": p.patient_uuid if p else "",
             "gender": p.gender if p else "",
-            "birth_decade": f"{(p.birth_year // 10) * 10}s" if p else "",
+            "birth_decade": f"{(p.birth_year // 10) * 10}s" if p and p.birth_year else "",
             "diagnosis": p.diagnosis if p else "",
             "session_code": s.session_code,
             "meal_slot": s.meal_slot,

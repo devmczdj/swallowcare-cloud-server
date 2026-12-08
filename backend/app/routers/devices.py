@@ -82,6 +82,7 @@ def bind_device(
             "id": patient.id,
             "patient_code": patient.patient_code,
             "call_name": patient.call_name,
+            "birth_year": patient.birth_year,
             "diagnosis": patient.diagnosis,
         },
     }

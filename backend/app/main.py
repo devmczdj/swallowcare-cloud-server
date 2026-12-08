@@ -23,7 +23,11 @@ from .config import (
 )
 from .database import Base, SessionLocal, engine, get_db
 from .models import AuditLog, CareBinding, Device, Organization, Patient, RawDataFile, SwallowSession, User
-from .phase2_migration import ensure_clinical_scale_proxy_columns, ensure_user_credential_columns
+from .phase2_migration import (
+    ensure_clinical_scale_proxy_columns,
+    ensure_patient_birth_year_nullable,
+    ensure_user_credential_columns,
+)
 from .routers import admin, auth, devices, family, hospital, patient, streams, v1_portal, workstation
 from .security import mask_patient_name, mask_phone, require_roles
 from .simulator import seed_demo_data_if_empty
@@ -162,6 +166,7 @@ async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
     ensure_user_credential_columns(engine)
     ensure_clinical_scale_proxy_columns(engine)
+    ensure_patient_birth_year_nullable(engine)
     if APP_ENV != "production":
         with SessionLocal() as db:
             seed_demo_data_if_empty(db)

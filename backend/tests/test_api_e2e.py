@@ -1984,22 +1984,49 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
     assert client.post(f"/api/v1/devices/{device_sn}/unbind", headers=admin).status_code == 200
     assert client.get(self_check, headers=scoped_family).status_code == 403
     new_family = _phase1_user("family")
-    missing_birth_year = client.post("/api/v1/devices/bind", headers=new_family, json={
+    bound = client.post("/api/v1/devices/bind", headers=new_family, json={
         "device_sn": device_sn, "patient_full_name": "测试新患者", "patient_call_name": "测试",
         "gender": "男", "diagnosis": "测试",
     })
-    assert missing_birth_year.status_code == 422
-    bound = client.post("/api/v1/devices/bind", headers=new_family, json={
-        "device_sn": device_sn, "patient_full_name": "测试新患者", "patient_call_name": "测试",
-        "gender": "男", "birth_year": 1960, "diagnosis": "测试",
-    })
     assert bound.status_code == 200, bound.text
+    assert bound.json()["patient"]["birth_year"] is None
     patient_id = bound.json()["patient"]["id"]
     assert patient_id != original_patient
     with SessionLocal() as db:
         assert db.get(Patient, patient_id).organization_id == org_id
+        assert db.get(Patient, patient_id).birth_year is None
+
     assert client.get(self_check, headers=new_family).status_code == 200
     assert client.get(self_check, headers=scoped_family).status_code == 403
+
+    patient_user = _phase1_user("patient", patient_id=patient_id, device_sn=device_sn)
+    home = client.get(f"/api/v1/patient/{patient_id}/home", headers=patient_user)
+    assert home.status_code == 200
+    assert home.json()["needs_birth_year"] is True
+    assert client.put(f"/api/v1/patient/{patient_id}/birth-year", headers=new_family, json={
+        "birth_year": 1960,
+    }).status_code == 403
+    assert client.put(f"/api/v1/patient/{patient_id}/birth-year", headers=patient_user, json={
+        "birth_year": 1800,
+    }).status_code == 422
+
+    with SessionLocal() as db:
+        patient_uuid = db.get(Patient, patient_id).patient_uuid
+        _phase1_session(db, patient_id, device_sn, "no-birth-year")
+        db.commit()
+    doctor = _phase1_user("doctor", org_id=org_id, badge=True)
+    exported = client.get("/api/v1/hospital/research/export", headers=doctor).json()
+    exported_row = next(row for row in exported["records"] if row["patient_uuid"] == patient_uuid)
+    assert exported_row["birth_decade"] == ""
+
+    updated = client.put(f"/api/v1/patient/{patient_id}/birth-year", headers=patient_user, json={
+        "birth_year": 1960,
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["birth_year"] == 1960
+    assert updated.json()["needs_birth_year"] is False
+    assert client.get(f"/api/v1/patient/{patient_id}/home", headers=patient_user).json()["needs_birth_year"] is False
+
     linked = client.get("/api/v1/auth/me", headers=scoped_family).json()["linked_patients"][0]
     assert linked["device_sn"] is None and linked["device_online"] == "offline"
     assert client.patch(f"/api/v1/admin/devices/{device_sn}/lifecycle", headers=admin,
@@ -2194,6 +2221,40 @@ def test_phase2_sqlite_migration_adds_clinical_scale_proxy_columns(tmp_path):
                 "SELECT recorded_by_user_id, recorded_by_name, on_behalf FROM clinical_scales"
             ).one()
             assert row == (None, None, 0)
+    finally:
+        engine.dispose()
+
+
+def test_phase2_sqlite_migration_makes_patient_birth_year_nullable(tmp_path):
+    from sqlalchemy import create_engine, inspect
+
+    from app.phase2_migration import upgrade
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy-patients.db'}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE patients (\n"
+            " id INTEGER PRIMARY KEY,\n"
+            " birth_year INTEGER NOT NULL DEFAULT 1958,\n"
+            " full_name VARCHAR(64) NOT NULL\n"
+            ")"
+        )
+        connection.exec_driver_sql("INSERT INTO patients VALUES (1, 1958, '既有患者')")
+    try:
+        upgrade(engine)
+        upgrade(engine)
+        with engine.begin() as connection:
+            column = next(
+                item for item in inspect(connection).get_columns("patients")
+                if item["name"] == "birth_year"
+            )
+            assert column["nullable"] is True
+            assert column["default"] in (None, "NULL")
+            connection.exec_driver_sql("INSERT INTO patients VALUES (2, NULL, '待补录患者')")
+            rows = connection.exec_driver_sql(
+                "SELECT id, birth_year, full_name FROM patients ORDER BY id"
+            ).all()
+            assert rows == [(1, 1958, "既有患者"), (2, None, "待补录患者")]
     finally:
         engine.dispose()
 

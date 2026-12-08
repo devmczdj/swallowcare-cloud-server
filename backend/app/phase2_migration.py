@@ -126,10 +126,59 @@ def ensure_clinical_scale_proxy_columns(database_engine) -> None:
             )
 
 
+def _sqlite_rebuild_table(database_engine, table: str, nullable: tuple[str, ...]) -> None:
+    with database_engine.connect() as connection:
+        db = connection.connection.driver_connection
+        fk_state = db.execute("PRAGMA foreign_keys").fetchone()[0]
+        db.execute("PRAGMA foreign_keys=OFF")
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            previous_violations = set(db.execute("PRAGMA foreign_key_check"))
+            _sqlite_rebuild(db, table, nullable, ())
+            if set(db.execute("PRAGMA foreign_key_check")) - previous_violations:
+                raise RuntimeError(f"{table} 迁移产生外键错误")
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.execute(f"PRAGMA foreign_keys={fk_state}")
+
+
+def ensure_patient_birth_year_nullable(database_engine) -> None:
+    """Let device binding create a patient before the patient's own account fills birth year."""
+    dialect = database_engine.dialect.name
+    with database_engine.connect() as connection:
+        inspector = inspect(connection)
+        if not inspector.has_table("patients"):
+            return
+        column = next(
+            (item for item in inspector.get_columns("patients") if item["name"] == "birth_year"),
+            None,
+        )
+        if column is None or (column["nullable"] and column["default"] in (None, "NULL")):
+            return
+
+    if dialect == "sqlite":
+        _sqlite_rebuild_table(database_engine, "patients", ("birth_year",))
+        return
+    if dialect == "mysql":
+        with database_engine.begin() as connection:
+            connection.execute(text("ALTER TABLE patients MODIFY COLUMN birth_year INTEGER NULL DEFAULT NULL"))
+        return
+    if dialect == "postgresql":
+        with database_engine.begin() as connection:
+            connection.execute(text("ALTER TABLE patients ALTER COLUMN birth_year DROP NOT NULL"))
+            connection.execute(text("ALTER TABLE patients ALTER COLUMN birth_year DROP DEFAULT"))
+        return
+    raise RuntimeError(f"不支持的数据库方言 {dialect}")
+
+
 def upgrade(database_engine) -> None:
     dialect = database_engine.dialect.name
     if dialect == "sqlite":
         _upgrade_sqlite(database_engine)
+        ensure_patient_birth_year_nullable(database_engine)
         ensure_user_credential_columns(database_engine)
         ensure_clinical_scale_proxy_columns(database_engine)
         return
@@ -156,6 +205,7 @@ def upgrade(database_engine) -> None:
             if inspector.has_table(table):
                 for name in names:
                     connection.execute(text(f"ALTER TABLE {table} ALTER COLUMN {name} SET DEFAULT ''"))
+    ensure_patient_birth_year_nullable(database_engine)
     ensure_user_credential_columns(database_engine)
     ensure_clinical_scale_proxy_columns(database_engine)
 

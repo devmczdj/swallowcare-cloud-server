@@ -49,11 +49,18 @@ class DeviceBindRequest(BaseModel):
     device_sn: str = Field(..., description="扫码识别的颈环机身 SN，如 NS-0125")
     patient_call_name: str = Field(..., description="长辈称谓，如 李阿姨")
     patient_full_name: str = Field(..., description="受试者姓名")
-    birth_year: int = Field(..., ge=1920, le=2020)
+    birth_year: Optional[int] = Field(
+        default=None, ge=1920, le=2020,
+        description="出生年份。绑定时可留空，由患者本人账号后续补录",
+    )
     gender: str = Field(default="男")
     diagnosis: str = Field(default="脑卒中恢复期")
     preferred_dialect: str = Field(default="cantonese", description="cantonese | mandarin")
     relation_label: str = Field(default="子女（主照护人）")
+
+
+class PatientBirthYearUpdateRequest(BaseModel):
+    birth_year: int = Field(..., ge=1920, le=2020, description="患者本人补录或更正出生年份")
 
 
 class DeviceTelemetryIngestRequest(BaseModel):

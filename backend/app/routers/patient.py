@@ -29,9 +29,10 @@ from ..schemas import (
     DailyCheckinUpdateRequest,
     Eat10SubmitRequest,
     GentleSelfHelpAckRequest,
+    PatientBirthYearUpdateRequest,
 )
 from ..security import get_accessible_patient, get_current_user
-from ..timeutil import cn_date_key, cn_datetime, utc_iso, utc_now
+from ..timeutil import age_from_birth_year, cn_date_key, cn_datetime, utc_iso, utc_now
 from ..translation import score_eat10, translate_prescription_for_elderly
 
 router = APIRouter(prefix="/api/v1/patient", tags=["03/04/14/05/21-24 病患适老关怀大字端 (Track A)"])
@@ -157,6 +158,8 @@ def get_patient_home(
 
     return {
         "patient_id": patient.id,
+        "birth_year": patient.birth_year,
+        "needs_birth_year": patient.birth_year is None,
         "greeting": f"{patient.call_name}，{greet_period}",
         "calm_status_headline": "今天吞咽很平稳，继续小口慢喝就好" if pending_gentle is None else "刚才喝水有点急，先歇两分钟慢慢喝",
         "show_gentle_banner": pending_gentle is not None,
@@ -184,6 +187,28 @@ def get_patient_home(
             "subtitle": "大字语音听着选，1 分钟就好",
             "target_screen": "24",
         },
+    }
+
+
+@router.put("/{patient_id}/birth-year")
+def update_patient_birth_year(
+    patient_id: int,
+    body: PatientBirthYearUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """患者本人在自己的账号中补录或更正出生年份。"""
+    patient = _get_patient_or_404(db, patient_id, current_user)
+    if current_user.role != "patient" or not _has_self_binding(db, current_user, patient.id):
+        raise HTTPException(status_code=403, detail="出生年份仅允许患者本人设置")
+    patient.birth_year = body.birth_year
+    db.commit()
+    return {
+        "updated": True,
+        "patient_id": patient.id,
+        "birth_year": patient.birth_year,
+        "age": age_from_birth_year(patient.birth_year),
+        "needs_birth_year": False,
     }
 
 

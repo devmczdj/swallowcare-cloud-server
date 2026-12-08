@@ -55,7 +55,7 @@
 | `POST` | `/api/v1/auth/wx-login` | 公开 | 微信 code 登录（开发环境支持 `demo_role` 快捷签发各角色测试 Token） |
 | `GET` | `/api/v1/auth/me` | 全登录角色 | 获取当前用户信息、绑定患者与隐私设置 |
 | `POST` | `/api/v1/auth/clinician-verify` | 登录用户 | 医护工牌与医院科室身份核验 |
-| `POST` | `/api/v1/devices/bind` | 登录用户 | 扫码机身 SN 绑定受试者并建立照护关系；`birth_year` 为必填（1920–2020），缺失返回 `422` |
+| `POST` | `/api/v1/devices/bind` | 登录用户 | 扫码机身 SN 绑定受试者并建立照护关系；`birth_year` 可选（1920–2020），留空时患者档案记为未登记，由患者本人账号后续补录 |
 | `GET` | `/api/v1/devices/{device_sn}/self-check` | 登录用户 | 查询终端通道状态、佩戴贴合与最近同步心跳 |
 
 ### 5. 病患适老端、家属看护端与医护工作端（`patient.py`, `family.py`, `hospital.py`, `v1_portal.py`）
@@ -66,13 +66,15 @@
 | **家属看护端（域 2）** | `/api/v1/family/*` | 远程看护看板、恢复趋势、异常告警多亲属防重拨抢单回执（并发冲突 `409`）、增稠粉动态算勺器、粤语/普通话亲情语音叮嘱 |
 | **临床医护端（域 3）** | `/api/v1/hospital/*` | 姓名强制脱敏分诊台（如 `张*国`）、客观评估总览、5s 降采样四通道波形切片复核双签、在线签发 IDDSI + CTAR 处方（实时联动患者与家属端）、床旁 WST/V-VST/FOIS 量表与 MDT 工单 |
 
-### 6. 患者自评与家属代填
+### 6. 患者资料补录、自评与家属代填
 
 | Method | Path | 鉴权 | 说明 |
 | :--- | :--- | :--- | :--- |
+| `PUT` | `/api/v1/patient/{patient_id}/birth-year` | 仅患者本人绑定账号 | 补录或更正出生年份（1920–2020）；家属和医护账号返回 `403` |
 | `POST` | `/api/v1/patient/{patient_id}/comfort-7pt` | 患者本人，或已绑定该患者的 `family` 账号 | 提交 7 区域佩戴舒适度；未绑定家属返回 `403` |
 | `POST` | `/api/v1/patient/{patient_id}/eat10` | 患者本人，或已绑定该患者的 `family` 账号 | 提交 EAT-10；未绑定家属返回 `403` |
 
+- 患者端首页 `GET /api/v1/patient/{patient_id}/home` 返回 `birth_year` 与 `needs_birth_year`；后者为 `true` 时应引导患者本人补录。
 - 患者本人提交时，记录 `recorded_by_role: "patient"`、`on_behalf: false`。
 - 家属代填时，记录 `recorded_by_role: "family"`、`on_behalf: true`，并保存 `recorded_by_user_id`、`recorded_by_name` 与照护关系。
 - 两个接口的响应新增 `on_behalf`、`filled_by`、`filled_by_relation`；原响应字段保持不变。
@@ -93,7 +95,7 @@
 | `GET /api/v1/family/{patient_id}/followup-and-chat` | `nurse_messages[].created_at`：`MM-DD HH:MM` | `created_at_iso` |
 | `GET /api/v1/family/{patient_id}/trends` | `eat10_history[].date`：`MM-DD` | `date_iso` |
 
-- `POST /api/v1/devices/bind` 的 `birth_year` 现在为必填字段，避免缺失时伪造年龄；小程序需显式提交出生年份。
+- `POST /api/v1/devices/bind` 的 `birth_year` 现在为可选字段，不再默认 `1958`；未提供时患者档案的出生年份为空，由患者本人账号通过 `PUT /api/v1/patient/{patient_id}/birth-year` 补录。
 
 ## 四、开发调试快捷获取测试 Token 示例
 
