@@ -174,11 +174,31 @@ def ensure_patient_birth_year_nullable(database_engine) -> None:
     raise RuntimeError(f"不支持的数据库方言 {dialect}")
 
 
+def ensure_patient_birth_year_updated_at(database_engine) -> None:
+    """Add the self-service birth-year audit timestamp to existing patient tables."""
+    dialect = database_engine.dialect.name
+    with database_engine.begin() as connection:
+        inspector = inspect(connection)
+        if not inspector.has_table("patients"):
+            return
+        if "birth_year_updated_at" in {item["name"] for item in inspector.get_columns("patients")}:
+            return
+        column_type = {
+            "sqlite": "DATETIME",
+            "mysql": "DATETIME",
+            "postgresql": "TIMESTAMP",
+        }.get(dialect)
+        if column_type is None:
+            raise RuntimeError(f"不支持的数据库方言 {dialect}")
+        connection.execute(text(f"ALTER TABLE patients ADD COLUMN birth_year_updated_at {column_type} NULL"))
+
+
 def upgrade(database_engine) -> None:
     dialect = database_engine.dialect.name
     if dialect == "sqlite":
         _upgrade_sqlite(database_engine)
         ensure_patient_birth_year_nullable(database_engine)
+        ensure_patient_birth_year_updated_at(database_engine)
         ensure_user_credential_columns(database_engine)
         ensure_clinical_scale_proxy_columns(database_engine)
         return
@@ -206,6 +226,7 @@ def upgrade(database_engine) -> None:
                 for name in names:
                     connection.execute(text(f"ALTER TABLE {table} ALTER COLUMN {name} SET DEFAULT ''"))
     ensure_patient_birth_year_nullable(database_engine)
+    ensure_patient_birth_year_updated_at(database_engine)
     ensure_user_credential_columns(database_engine)
     ensure_clinical_scale_proxy_columns(database_engine)
 

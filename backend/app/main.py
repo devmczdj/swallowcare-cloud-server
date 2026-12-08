@@ -26,6 +26,7 @@ from .models import AuditLog, CareBinding, Device, Organization, Patient, RawDat
 from .phase2_migration import (
     ensure_clinical_scale_proxy_columns,
     ensure_patient_birth_year_nullable,
+    ensure_patient_birth_year_updated_at,
     ensure_user_credential_columns,
 )
 from .routers import admin, auth, devices, family, hospital, patient, streams, v1_portal, workstation
@@ -67,6 +68,7 @@ def _format_audit_log_for_cloud_web(
         "waveform_review": "复核",
         "session_final_signoff": "定稿",
         "prescription_issue": "处方",
+        "patient_birth_year_update": "资料",
     }
     action_label = action_map.get(
         row.action,
@@ -107,6 +109,8 @@ def _format_audit_log_for_cloud_web(
         detail_text = f"{operator_name} 完成了会话 {row.resource_code} 的临床复核定稿并锁定审计。"
     elif row.action == "prescription_issue":
         detail_text = f"{operator_name} 签发并更新了患者处方 {row.resource_code}。"
+    elif row.action == "patient_birth_year_update":
+        detail_text = f"{operator_name} 更新了患者 {row.resource_code} 的出生年份资料。"
     elif row.action == "device_register":
         ws_label = detail_obj.get("workstation")
         ws_part = f"（工位 {ws_label}）" if ws_label else ""
@@ -167,6 +171,7 @@ async def lifespan(_app: FastAPI):
     ensure_user_credential_columns(engine)
     ensure_clinical_scale_proxy_columns(engine)
     ensure_patient_birth_year_nullable(engine)
+    ensure_patient_birth_year_updated_at(engine)
     if APP_ENV != "production":
         with SessionLocal() as db:
             seed_demo_data_if_empty(db)

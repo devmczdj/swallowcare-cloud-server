@@ -59,6 +59,10 @@ class PatientBirthYearUpdateRequest(BaseModel):
     birth_year: int = Field(..., ge=1920, le=2020, description="患者本人补录或更正出生年份")
 
 
+class PatientProfileUpdateRequest(BaseModel):
+    birth_year: int = Field(..., ge=1920, le=2020, description="患者本人在个人资料中补录或更正出生年份")
+
+
 class DeviceTelemetryIngestRequest(BaseModel):
     """4G Cat.1 颈环直连云端上报载荷（全程零手机蓝牙中转，支持幂等去重、离线补传与模拟水印）。"""
     device_sn: str

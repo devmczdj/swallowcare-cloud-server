@@ -31,6 +31,7 @@ from ..schemas import (
     GentleSelfHelpAckRequest,
     PatientBirthYearUpdateRequest,
 )
+from ..patient_profile import apply_patient_birth_year
 from ..security import get_accessible_patient, get_current_user
 from ..timeutil import age_from_birth_year, cn_date_key, cn_datetime, utc_iso, utc_now
 from ..translation import score_eat10, translate_prescription_for_elderly
@@ -201,8 +202,7 @@ def update_patient_birth_year(
     patient = _get_patient_or_404(db, patient_id, current_user)
     if current_user.role != "patient" or not _has_self_binding(db, current_user, patient.id):
         raise HTTPException(status_code=403, detail="出生年份仅允许患者本人设置")
-    patient.birth_year = body.birth_year
-    db.commit()
+    apply_patient_birth_year(db, patient, current_user, body.birth_year, source="patient.birth-year")
     return {
         "updated": True,
         "patient_id": patient.id,

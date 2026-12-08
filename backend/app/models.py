@@ -63,6 +63,7 @@ class Patient(Base):
     call_name: Mapped[str] = mapped_column(String(32))
     gender: Mapped[str] = mapped_column(String(8), default="男")
     birth_year: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    birth_year_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     diagnosis: Mapped[str] = mapped_column(String(128))
     preferred_dialect: Mapped[str] = mapped_column(String(16), default="cantonese")
     hospital_name: Mapped[str] = mapped_column(String(128), default="华南康复随访中心")

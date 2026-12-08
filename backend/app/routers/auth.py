@@ -8,9 +8,11 @@ from sqlalchemy.orm import Session
 from ..config import APP_ENV, NON_DIAGNOSTIC_DISCLAIMER, WECHAT_APP_SECRET
 from ..database import get_db
 from ..models import CareBinding, Device, Patient, User
+from ..patient_profile import apply_patient_birth_year, patient_profile_payload
 from ..schemas import (
     ClinicianVerifyRequest,
     PasswordLoginRequest,
+    PatientProfileUpdateRequest,
     PrivacySettingsRequest,
     SwitchModeRequest,
     WechatLoginRequest,
@@ -153,6 +155,11 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
             "relation_role": b.relation_role,
             "relation_label": b.relation_label,
         })
+    self_binding = next((b for b in bindings if b.relation_role == "patient"), None)
+    profile_patient = (
+        db.query(Patient).filter(Patient.id == self_binding.patient_id).first()
+        if current_user.role == "patient" and self_binding is not None else None
+    )
 
     return {
         "user": {
@@ -182,7 +189,31 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
                 "requires_badge": not current_user.badge_verified,
             },
         ],
+        "profile": patient_profile_payload(profile_patient) if profile_patient else None,
     }
+
+
+@router.patch("/me/profile")
+def update_my_profile(
+    body: PatientProfileUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """患者本人在个人资料中补录或更正出生年份。"""
+    if current_user.role != "patient":
+        raise HTTPException(status_code=403, detail="仅患者本人可修改个人资料中的出生年份")
+    binding = (
+        db.query(CareBinding)
+        .filter(CareBinding.user_id == current_user.id, CareBinding.relation_role == "patient")
+        .first()
+    )
+    if binding is None:
+        raise HTTPException(status_code=403, detail="当前账号未绑定患者本人档案")
+    patient = db.query(Patient).filter(Patient.id == binding.patient_id).first()
+    if patient is None:
+        raise HTTPException(status_code=404, detail="未找到对应的患者档案")
+    apply_patient_birth_year(db, patient, current_user, body.birth_year, source="auth.me.profile")
+    return {"updated": True, "profile": patient_profile_payload(patient)}
 
 
 @router.post("/switch-mode")

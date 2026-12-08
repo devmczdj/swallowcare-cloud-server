@@ -2012,7 +2012,15 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
     home = client.get(f"/api/v1/patient/{patient_id}/home", headers=patient_user)
     assert home.status_code == 200
     assert home.json()["needs_birth_year"] is True
+    me = client.get("/api/v1/auth/me", headers=patient_user)
+    assert me.status_code == 200
+    assert me.json()["profile"]["birth_year"] is None
+    assert me.json()["profile"]["needs_birth_year"] is True
+    assert me.json()["profile"]["birth_year_updated_at"] is None
     assert client.put(f"/api/v1/patient/{patient_id}/birth-year", headers=new_family, json={
+        "birth_year": 1960,
+    }).status_code == 403
+    assert client.patch("/api/v1/auth/me/profile", headers=new_family, json={
         "birth_year": 1960,
     }).status_code == 403
     assert client.put(f"/api/v1/patient/{patient_id}/birth-year", headers=patient_user, json={
@@ -2028,13 +2036,34 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
     exported_row = next(row for row in exported["records"] if row["patient_uuid"] == patient_uuid)
     assert exported_row["birth_decade"] == ""
 
-    updated = client.put(f"/api/v1/patient/{patient_id}/birth-year", headers=patient_user, json={
+    updated = client.patch("/api/v1/auth/me/profile", headers=patient_user, json={
         "birth_year": 1960,
     })
     assert updated.status_code == 200, updated.text
-    assert updated.json()["birth_year"] == 1960
-    assert updated.json()["needs_birth_year"] is False
+    assert updated.json()["profile"]["birth_year"] == 1960
+    assert updated.json()["profile"]["needs_birth_year"] is False
+    assert updated.json()["profile"]["birth_year_updated_at"].endswith("Z")
+    assert client.get("/api/v1/auth/me", headers=patient_user).json()["profile"]["birth_year"] == 1960
     assert client.get(f"/api/v1/patient/{patient_id}/home", headers=patient_user).json()["needs_birth_year"] is False
+    legacy = client.put(f"/api/v1/patient/{patient_id}/birth-year", headers=patient_user, json={
+        "birth_year": 1961,
+    })
+    assert legacy.status_code == 200, legacy.text
+    assert legacy.json()["birth_year"] == 1961
+    assert client.get("/api/v1/auth/me", headers=patient_user).json()["profile"]["birth_year"] == 1961
+
+    from app.models import AuditLog
+
+    with SessionLocal() as db:
+        audit = (
+            db.query(AuditLog)
+            .filter(AuditLog.action == "patient_birth_year_update", AuditLog.resource_code == bound.json()["patient"]["patient_code"])
+            .order_by(AuditLog.id.desc())
+            .first()
+        )
+        assert audit is not None
+        assert "1961" not in audit.detail_json
+        assert "1960" not in audit.detail_json
 
     linked = client.get("/api/v1/auth/me", headers=scoped_family).json()["linked_patients"][0]
     assert linked["device_sn"] is None and linked["device_online"] == "offline"
@@ -2259,7 +2288,12 @@ def test_phase2_sqlite_migration_makes_patient_birth_year_nullable(tmp_path):
             )
             assert column["nullable"] is True
             assert column["default"] in (None, "NULL")
-            connection.exec_driver_sql("INSERT INTO patients VALUES (2, NULL, '待补录患者')")
+            columns = {item["name"]: item for item in inspect(connection).get_columns("patients")}
+            assert "birth_year_updated_at" in columns
+            assert columns["birth_year_updated_at"]["nullable"] is True
+            connection.exec_driver_sql(
+                "INSERT INTO patients (id, birth_year, full_name) VALUES (2, NULL, '待补录患者')"
+            )
             rows = connection.exec_driver_sql(
                 "SELECT id, birth_year, full_name FROM patients ORDER BY id"
             ).all()
