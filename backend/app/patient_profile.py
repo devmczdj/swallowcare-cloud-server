@@ -20,6 +20,23 @@ def patient_profile_payload(patient: Patient) -> dict:
     }
 
 
+def scale_submitter_meta(payload_json: str) -> dict:
+    """Read proxy attribution from a clinical-scale payload, tolerating older rows."""
+    try:
+        payload = json.loads(payload_json or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    submitted = payload.get("submitted_by") if isinstance(payload, dict) else None
+    submitted = submitted if isinstance(submitted, dict) else {}
+    relation_label = submitted.get("relation_label")
+    relation_role = submitted.get("relation_role")
+    if relation_role not in {"primary_family", "collab_family", "caregiver", "family"}:
+        relation_role = "caregiver" if any(
+            token in str(relation_label or "") for token in ("护工", "护理员", "照护员")
+        ) else "family"
+    return {"relation_label": relation_label, "proxy_role": relation_role}
+
+
 def apply_patient_birth_year(
     db: Session,
     patient: Patient,

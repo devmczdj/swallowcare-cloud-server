@@ -38,7 +38,8 @@ export function ageLabel(value) {
 export function proxyBadge(row) {
   if (!row?.on_behalf) return "";
   const name = row.recorded_by_name ? ` · ${row.recorded_by_name}` : "";
-  return `<span class="proxy-tag">家属代填${escape(name)}</span>`;
+  const label = row.proxy_role === "caregiver" ? "护工代填" : "家属代填";
+  return `<span class="proxy-tag">${label}${escape(name)}</span>`;
 }
 
 function chronology(clip) {

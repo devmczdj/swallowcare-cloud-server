@@ -24,6 +24,7 @@ from ..models import (
     User,
 )
 from ..patient_invite import create_patient_self_invite
+from ..patient_profile import scale_submitter_meta
 from ..schemas import (
     AlertClaimOrResolveRequest,
     CareCircleMemberRequest,
@@ -341,6 +342,8 @@ def get_family_trends(
                 "label": r.grade_label,
                 "recorded_by_name": r.recorded_by_name,
                 "on_behalf": bool(r.on_behalf),
+                "relation_label": scale_submitter_meta(r.payload_json)["relation_label"],
+                "proxy_role": scale_submitter_meta(r.payload_json)["proxy_role"],
             }
             for r in eat10_rows
         ],

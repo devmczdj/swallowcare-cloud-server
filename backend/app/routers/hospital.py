@@ -40,6 +40,7 @@ from ..models import (
     User,
     WaveformClip,
 )
+from ..patient_profile import scale_submitter_meta
 from ..schemas import (
     NurseTicketReplyRequest,
     PrescriptionIssueRequest,
@@ -859,6 +860,7 @@ def get_patient_clinical_profile(
     scales_grouped = {"WST": [], "V_VST": [], "FOIS": [], "EAT_10": [], "COMFORT_7PT": []}
     for s in scales:
         if s.scale_type in scales_grouped:
+            submitter = scale_submitter_meta(s.payload_json)
             scales_grouped[s.scale_type].append({
                 "id": s.id,
                 "score": s.score_value,
@@ -868,6 +870,8 @@ def get_patient_clinical_profile(
                 "recorded_by_user_id": s.recorded_by_user_id,
                 "recorded_by_name": s.recorded_by_name,
                 "on_behalf": bool(s.on_behalf),
+                "relation_label": submitter["relation_label"],
+                "proxy_role": submitter["proxy_role"],
                 "date": cn_date_key(s.created_at),
             })
 

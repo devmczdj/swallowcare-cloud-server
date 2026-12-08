@@ -1480,7 +1480,10 @@ def phase1_scope(client):
         return tuple((org.id, patient.id, device.device_sn) for org, patient, device in zip(orgs, patients, devices))
 
 
-def _phase1_user(role, *, org_id=None, badge=False, patient_id=None, device_sn=None, medical=False, display_name=None):
+def _phase1_user(
+    role, *, org_id=None, badge=False, patient_id=None, device_sn=None, medical=False,
+    display_name=None, relation_role=None, relation_label=None,
+):
     from uuid import uuid4
 
     from app.database import SessionLocal
@@ -1493,8 +1496,12 @@ def _phase1_user(role, *, org_id=None, badge=False, patient_id=None, device_sn=N
         db.add(user)
         db.flush()
         if patient_id is not None:
-            db.add(CareBinding(user_id=user.id, patient_id=patient_id, device_sn=device_sn, relation_role=role,
-                               relation_label="测试绑定", can_view_medical=medical))
+            db.add(CareBinding(
+                user_id=user.id, patient_id=patient_id, device_sn=device_sn,
+                relation_role=relation_role or role,
+                relation_label=relation_label or "测试绑定",
+                can_view_medical=medical,
+            ))
         db.commit()
         return _headers(create_access_token(user.id, user.role, user.openid))
 
@@ -2735,6 +2742,7 @@ def test_family_proxy_submissions_are_attributed_and_visible_to_doctor(client, p
         payload = json.loads(eat_row.payload_json)
         assert payload["on_behalf"] is True
         assert payload["submitted_by"]["name"] == "王阿姨（主照护人）"
+        assert payload["submitted_by"]["relation_role"] == "family"
 
     doctor = _phase1_user("doctor", org_id=org_id, badge=True)
     profile = client.get(f"/api/v1/hospital/patients/{patient_id}/profile", headers=doctor)
@@ -2742,6 +2750,30 @@ def test_family_proxy_submissions_are_attributed_and_visible_to_doctor(client, p
     rows = profile.json()["five_scales"]["EAT_10"]
     proxy_row = next(row for row in rows if row["recorded_by_name"] == "王阿姨（主照护人）")
     assert proxy_row["on_behalf"] is True
+    assert proxy_row["proxy_role"] == "family"
+
+    caregiver = _phase1_user(
+        "family", patient_id=patient_id, device_sn=device_sn, medical=False,
+        display_name="周护工", relation_role="caregiver", relation_label="护工（白班）",
+    )
+    caregiver_eat = client.post(f"{base}/eat10", headers=caregiver, json={
+        "patient_id": patient_id,
+        "item_scores": [1] * 10,
+    })
+    assert caregiver_eat.status_code == 200, caregiver_eat.text
+    assert caregiver_eat.json()["on_behalf"] is True
+    assert caregiver_eat.json()["filled_by_relation"] == "护工（白班）"
+    assert "护工代填" in caregiver_eat.json()["calm_receipt"]
+    caregiver_profile = client.get(
+        f"/api/v1/hospital/patients/{patient_id}/profile", headers=doctor,
+    ).json()
+    caregiver_row = next(
+        row for row in caregiver_profile["five_scales"]["EAT_10"]
+        if row["recorded_by_name"] == "周护工"
+    )
+    assert caregiver_row["on_behalf"] is True
+    assert caregiver_row["proxy_role"] == "caregiver"
+    assert caregiver_row["relation_label"] == "护工（白班）"
 
     family_viewer = _phase1_user(
         "family", patient_id=patient_id, device_sn=device_sn, medical=True,
