@@ -337,6 +337,8 @@ def get_family_trends(
                 "date_iso": utc_iso(r.created_at),
                 "score": int(r.score_value),
                 "label": r.grade_label,
+                "recorded_by_name": r.recorded_by_name,
+                "on_behalf": bool(r.on_behalf),
             }
             for r in eat10_rows
         ],

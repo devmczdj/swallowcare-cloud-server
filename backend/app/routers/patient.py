@@ -67,11 +67,41 @@ def _get_medical_patient_or_404(db: Session, patient_id: int, user: User) -> Pat
     return patient
 
 
-def _require_self_reporter(db: Session, user: User, patient_id: int) -> None:
-    if user.role != "patient":
-        raise HTTPException(status_code=403, detail="该自评仅允许患者本人提交")
-    if not _has_self_binding(db, user, patient_id):
-        raise HTTPException(status_code=403, detail="该自评仅允许患者本人绑定账号提交")
+SELF_REPORT_FAMILY_ROLES = ("primary_family", "collab_family", "caregiver", "family")
+
+
+def _require_self_or_family_reporter(db: Session, user: User, patient_id: int) -> tuple[bool, str | None]:
+    """Return (on_behalf, relation_label) for a patient or a bound family reporter."""
+    if user.role == "patient":
+        if not _has_self_binding(db, user, patient_id):
+            raise HTTPException(status_code=403, detail="该自评仅允许患者本人绑定账号提交")
+        return False, None
+    if user.role == "family":
+        binding = (
+            db.query(CareBinding)
+            .filter(
+                CareBinding.user_id == user.id,
+                CareBinding.patient_id == patient_id,
+                CareBinding.relation_role.in_(SELF_REPORT_FAMILY_ROLES),
+            )
+            .first()
+        )
+        if binding is None:
+            raise HTTPException(status_code=403, detail="该自评仅允许患者本人或已绑定家属提交")
+        return True, binding.relation_label
+    raise HTTPException(status_code=403, detail="该自评仅允许患者本人或绑定家属提交")
+
+
+def _submitted_by_payload(user: User, on_behalf: bool, relation_label: str | None) -> dict:
+    return {
+        "on_behalf": on_behalf,
+        "submitted_by": {
+            "user_id": user.id,
+            "name": user.display_name,
+            "role": user.role,
+            "relation_label": relation_label,
+        },
+    }
 
 
 def _require_matching_patient_id(body_patient_id: int, path_patient_id: int) -> None:
@@ -275,7 +305,7 @@ def submit_comfort_7pt(
     """05 佩戴松紧 7 区域反馈（闭环 4：同步 08/29；若任一部位 <=2 分勒紧，联动推送家属 18 调松指引）。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
     _require_matching_patient_id(body.patient_id, patient_id)
-    _require_self_reporter(db, current_user, patient.id)
+    on_behalf, relation_label = _require_self_or_family_reporter(db, current_user, patient.id)
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
     scores = [max(1, min(7, int(v))) for v in body.region_scores.values()]
     if not scores:
@@ -290,10 +320,17 @@ def submit_comfort_7pt(
         scale_type="COMFORT_7PT",
         score_value=avg_score,
         grade_label=f"{avg_score}/7.0（{body.overall_feeling}）",
-        recorded_by_role="patient",
+        recorded_by_role="family" if on_behalf else "patient",
+        recorded_by_user_id=current_user.id,
+        recorded_by_name=current_user.display_name,
+        on_behalf=on_behalf,
         pdt_kpa_at_record=pdt_kpa,
         payload_json=json.dumps(
-            {"overall_feeling": body.overall_feeling, "region_scores": body.region_scores},
+            {
+                "overall_feeling": body.overall_feeling,
+                "region_scores": body.region_scores,
+                **_submitted_by_payload(current_user, on_behalf, relation_label),
+            },
             ensure_ascii=False,
         ),
     )
@@ -301,15 +338,23 @@ def submit_comfort_7pt(
 
     tight_alert_code = None
     if min_score <= 2 or body.overall_feeling == "有点勒紧":
+        reporter_label = "家属代填" if on_behalf else "患者端"
         alt = Alert(
             alert_code=f"ALT-TIGHT-{int(utc_now().timestamp())}-{uuid.uuid4().hex[:4].upper()}",
             patient_id=patient.id,
             device_sn=device.device_sn if device else "NS-0108",
             alert_type="over_pressure_65kpa",
             severity="medium",
-            title_family=f"{patient.call_name}反馈颈环有点勒紧（最低 {min_score}/7 分）· 请协助将后颈磁吸扣外调一格",
-            title_doctor=f"佩戴过紧人因反馈（{patient.patient_code} · 最低 {min_score}/7 分）",
-            detail_text="患者端 05 屏反馈部分区域偏紧，已同步引导家属查看 18 屏磁吸扣外调指引。",
+            title_family=(
+                f"{patient.call_name}反馈颈环有点勒紧（最低 {min_score}/7 分）· 请协助将后颈磁吸扣外调一格"
+                if not on_behalf else
+                f"{patient.call_name}的家属代填反馈：颈环有点勒紧（最低 {min_score}/7 分）· 请协助将后颈磁吸扣外调一格"
+            ),
+            title_doctor=(
+                f"佩戴过紧人因反馈（{patient.patient_code} · 最低 {min_score}/7 分"
+                f"{' · 家属代填' if on_behalf else ''}）"
+            ),
+            detail_text=f"{reporter_label} 05 屏反馈部分区域偏紧，已同步引导家属查看 18 屏磁吸扣外调指引。",
             status="PENDING",
             workflow_stage="WAIT_NURSE",
         )
@@ -317,10 +362,25 @@ def submit_comfort_7pt(
         tight_alert_code = alt.alert_code
 
     db.commit()
+    if on_behalf:
+        calm_receipt = (
+            "已记录本次佩戴舒适度反馈，偏紧提醒已同步给照护圈。"
+            if tight_alert_code else
+            "已记录本次佩戴舒适度反馈，感谢您的协助。"
+        )
+    else:
+        calm_receipt = (
+            "已收到您的反馈，也已经同步告诉家人，马上帮您调到最舒服的松紧！"
+            if tight_alert_code else
+            "太好了，戴着舒服最重要，祝您今天胃口好！"
+        )
     return {
         "submitted": True,
         "next_screen": "03",
-        "calm_receipt": "已收到您的反馈，也已经同步告诉家人，马上帮您调到最舒服的松紧！" if tight_alert_code else "太好了，戴着舒服最重要，祝您今天胃口好！",
+        "on_behalf": on_behalf,
+        "filled_by": current_user.display_name if on_behalf else None,
+        "filled_by_relation": relation_label if on_behalf else None,
+        "calm_receipt": calm_receipt,
         "family_adjust_notified": tight_alert_code is not None,
     }
 
@@ -438,7 +498,7 @@ def submit_patient_eat10(
     """24 大字语音进食自评提交（闭环 4：对长辈隐藏临床焦虑总分，后台自动写入 08 与 29）。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
     _require_matching_patient_id(body.patient_id, patient_id)
-    _require_self_reporter(db, current_user, patient.id)
+    on_behalf, relation_label = _require_self_or_family_reporter(db, current_user, patient.id)
     total, clinical_flag, label = score_eat10(body.item_scores)
 
     scale = ClinicalScale(
@@ -446,8 +506,15 @@ def submit_patient_eat10(
         scale_type="EAT_10",
         score_value=float(total),
         grade_label=label,
-        recorded_by_role="patient",
-        payload_json=json.dumps({"item_scores": body.item_scores, "clinical_flag": clinical_flag}),
+        recorded_by_role="family" if on_behalf else "patient",
+        recorded_by_user_id=current_user.id,
+        recorded_by_name=current_user.display_name,
+        on_behalf=on_behalf,
+        payload_json=json.dumps({
+            "item_scores": body.item_scores,
+            "clinical_flag": clinical_flag,
+            **_submitted_by_payload(current_user, on_behalf, relation_label),
+        }, ensure_ascii=False),
     )
     db.add(scale)
     db.commit()
@@ -456,7 +523,14 @@ def submit_patient_eat10(
     return {
         "submitted": True,
         "next_screen": "03",
-        "calm_receipt": "已完成本周进食自评，结果已经稳妥发给女儿和李主任啦，您放心休息！",
+        "on_behalf": on_behalf,
+        "filled_by": current_user.display_name if on_behalf else None,
+        "filled_by_relation": relation_label if on_behalf else None,
+        "calm_receipt": (
+            "已完成本次进食自评（家属代填），结果已同步给医护团队。"
+            if on_behalf else
+            "已完成本周进食自评，结果已经稳妥发给女儿和李主任啦，您放心休息！"
+        ),
     }
 
 

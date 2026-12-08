@@ -108,11 +108,30 @@ def ensure_user_credential_columns(database_engine) -> None:
                 connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"))
 
 
+def ensure_clinical_scale_proxy_columns(database_engine) -> None:
+    """Idempotently add family-proxy attribution columns to existing clinical scales."""
+    with database_engine.begin() as connection:
+        inspector = inspect(connection)
+        if not inspector.has_table("clinical_scales"):
+            return
+        existing = {col["name"] for col in inspector.get_columns("clinical_scales")}
+        if "recorded_by_user_id" not in existing:
+            connection.execute(text("ALTER TABLE clinical_scales ADD COLUMN recorded_by_user_id INTEGER NULL"))
+        if "recorded_by_name" not in existing:
+            connection.execute(text("ALTER TABLE clinical_scales ADD COLUMN recorded_by_name VARCHAR(64) NULL"))
+        if "on_behalf" not in existing:
+            default = "FALSE" if database_engine.dialect.name == "postgresql" else "0"
+            connection.execute(
+                text(f"ALTER TABLE clinical_scales ADD COLUMN on_behalf BOOLEAN NOT NULL DEFAULT {default}")
+            )
+
+
 def upgrade(database_engine) -> None:
     dialect = database_engine.dialect.name
     if dialect == "sqlite":
         _upgrade_sqlite(database_engine)
         ensure_user_credential_columns(database_engine)
+        ensure_clinical_scale_proxy_columns(database_engine)
         return
     if dialect not in {"mysql", "postgresql"}:
         raise RuntimeError(f"不支持的数据库方言 {dialect}")
@@ -138,6 +157,7 @@ def upgrade(database_engine) -> None:
                 for name in names:
                     connection.execute(text(f"ALTER TABLE {table} ALTER COLUMN {name} SET DEFAULT ''"))
     ensure_user_credential_columns(database_engine)
+    ensure_clinical_scale_proxy_columns(database_engine)
 
 
 if __name__ == "__main__":

@@ -80,6 +80,7 @@
 .grade-buttons button, .pro-final-actions button { padding: 4px 7px; font-size: 12px; }
 .professional kbd { font: 11px ui-monospace, monospace; color: inherit; border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; }
 .rule-list, .profile-scales { padding: 0; list-style: none; margin: 6px 0; }
+.proxy-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--surface-subtle); color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .rule-list > li { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; align-items: center; border-top: 1px solid var(--rule); padding: 5px 0; }
 .rule-list > li p { margin: 2px 0; }
 .rule-buttons { display: flex; gap: 4px; }

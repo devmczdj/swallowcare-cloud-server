@@ -1017,6 +1017,9 @@ def main() -> None:
     if args.reset:
         Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+    from .phase2_migration import ensure_clinical_scale_proxy_columns
+
+    ensure_clinical_scale_proxy_columns(engine)
 
     with SessionLocal() as db:
         inserted = seed_realistic_clinical_data(db)

@@ -31,6 +31,12 @@ const roundMillis = value => Math.round(value * 1000) / 1000;
 const lastSecond = clip => Math.max(0.001, Math.min(5, roundMillis(clip.window_sec || 5)));
 const errorHTML = message => `<p class="attention-text">${escape(message)}</p>`;
 
+export function proxyBadge(row) {
+  if (!row?.on_behalf) return "";
+  const name = row.recorded_by_name ? ` · ${row.recorded_by_name}` : "";
+  return `<span class="proxy-tag">家属代填${escape(name)}</span>`;
+}
+
 function chronology(clip) {
   if (Number.isFinite(clip.hw_ts_start_us)) return clip.hw_ts_start_us / 1e6;
   const match = /^(\d\d):(\d\d):(\d\d)$/.exec(clip.trigger_time_label);
@@ -110,7 +116,7 @@ function profileHTML(profile) {
   const home = profile.home_adherence;
   return `<p class="subtle">居家记录 ${fmt(home.days_tracked)} 天 · CTAR 依从性 ${fmt(home.ctar_adherence_pct)}% · 口腔卫生 ${fmt(home.oral_hygiene_rate_pct)}%</p>
     <ul class="profile-scales">${Object.entries(profile.five_scales).map(([key, rows]) => `<li><strong>${escape(scaleLabels[key] ?? key)}</strong>
-      ${rows.length ? `<ul>${rows.map(row => `<li>${escape(row.date)} · ${escape(row.label)}</li>`).join("")}</ul>` : " · 暂无记录"}</li>`).join("")}</ul>
+      ${rows.length ? `<ul>${rows.map(row => `<li>${escape(row.date)} · ${escape(row.label)}${proxyBadge(row)}</li>`).join("")}</ul>` : " · 暂无记录"}</li>`).join("")}</ul>
     <h3>历次处方</h3>${profile.prescription_history.length ? `<ul class="profile-scales">${profile.prescription_history.map(rx =>
       `<li>v${fmt(rx.version_id)} · ${escape(dateLabel(rx.created_at))} · 液体 ${escape(rx.iddsi_liquid)} · 食物 ${escape(rx.iddsi_food)} · ${fmt(rx.bolus_limit_ml)} mL · CTAR ${escape(rx.ctar)}${rx.is_active ? " · 当前" : ""}</li>`).join("")}</ul>` : "<p>暂无处方。</p>"}`;
 }

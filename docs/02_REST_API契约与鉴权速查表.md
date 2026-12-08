@@ -62,9 +62,22 @@
 | 分域 | 代表路由前缀 | 核心能力与安全约束 |
 | :--- | :--- | :--- |
 | **小程序 V1.0 只读门户** | `/api/v1/portal/*` | `/devices`、`/records`、`/records/{id}/report`、`/trends`、`/reports/latest` 纯只读查询上位机归档结果 |
-| **病患适老端（域 1）** | `/api/v1/patient/*` | 安心首页、纯中文配餐指引（自动将 IDDSI 等级转译为“芝麻糊流质状 + 勺数”，严禁出现英文缩写与波形）、每日打卡、7 区域佩戴舒适度、EAT-10 自评 |
+| **病患适老端（域 1）** | `/api/v1/patient/*` | 安心首页、纯中文配餐指引（自动将 IDDSI 等级转译为“芝麻糊流质状 + 勺数”，严禁出现英文缩写与波形）、每日打卡、7 区域佩戴舒适度、EAT-10 自评（允许患者本人或已绑定家属代填，记录会标注填写人） |
 | **家属看护端（域 2）** | `/api/v1/family/*` | 远程看护看板、恢复趋势、异常告警多亲属防重拨抢单回执（并发冲突 `409`）、增稠粉动态算勺器、粤语/普通话亲情语音叮嘱 |
 | **临床医护端（域 3）** | `/api/v1/hospital/*` | 姓名强制脱敏分诊台（如 `张*国`）、客观评估总览、5s 降采样四通道波形切片复核双签、在线签发 IDDSI + CTAR 处方（实时联动患者与家属端）、床旁 WST/V-VST/FOIS 量表与 MDT 工单 |
+
+### 6. 患者自评与家属代填
+
+| Method | Path | 鉴权 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/patient/{patient_id}/comfort-7pt` | 患者本人，或已绑定该患者的 `family` 账号 | 提交 7 区域佩戴舒适度；未绑定家属返回 `403` |
+| `POST` | `/api/v1/patient/{patient_id}/eat10` | 患者本人，或已绑定该患者的 `family` 账号 | 提交 EAT-10；未绑定家属返回 `403` |
+
+- 患者本人提交时，记录 `recorded_by_role: "patient"`、`on_behalf: false`。
+- 家属代填时，记录 `recorded_by_role: "family"`、`on_behalf: true`，并保存 `recorded_by_user_id`、`recorded_by_name` 与照护关系。
+- 两个接口的响应新增 `on_behalf`、`filled_by`、`filled_by_relation`；原响应字段保持不变。
+- 医生端 `GET /api/v1/hospital/patients/{patient_id}/profile` 的 `five_scales.*[]` 新增 `recorded_by_name`、`on_behalf`，用于在量表轨迹中显示“家属代填”标记。
+- 家属端 `GET /api/v1/family/{patient_id}/trends` 的 `eat10_history[]` 新增 `recorded_by_name`、`on_behalf`，属于向后兼容的增量字段。
 
 ---
 

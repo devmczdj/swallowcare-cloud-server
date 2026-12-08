@@ -2161,6 +2161,43 @@ def test_phase2_sqlite_migration_preserves_existing_rows_references_and_indexes(
         engine.dispose()
 
 
+def test_phase2_sqlite_migration_adds_clinical_scale_proxy_columns(tmp_path):
+    from sqlalchemy import create_engine, inspect
+
+    from app.phase2_migration import upgrade
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy-scales.db'}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE clinical_scales (\n"
+            " id INTEGER PRIMARY KEY,\n"
+            " patient_id INTEGER NOT NULL,\n"
+            " scale_type VARCHAR(24) NOT NULL,\n"
+            " score_value FLOAT NOT NULL,\n"
+            " grade_label VARCHAR(64) NOT NULL,\n"
+            " recorded_by_role VARCHAR(24) NOT NULL,\n"
+            " payload_json TEXT NOT NULL DEFAULT '{}'\n"
+            ")"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO clinical_scales "
+            "(patient_id, scale_type, score_value, grade_label, recorded_by_role) "
+            "VALUES (1, 'EAT_10', 8, '旧记录', 'patient')"
+        )
+    try:
+        upgrade(engine)
+        upgrade(engine)
+        with engine.begin() as connection:
+            columns = {column["name"] for column in inspect(connection).get_columns("clinical_scales")}
+            assert {"recorded_by_user_id", "recorded_by_name", "on_behalf"} <= columns
+            row = connection.exec_driver_sql(
+                "SELECT recorded_by_user_id, recorded_by_name, on_behalf FROM clinical_scales"
+            ).one()
+            assert row == (None, None, 0)
+    finally:
+        engine.dispose()
+
+
 def test_real_password_login_works_in_production_and_rejects_bad_credentials(client, monkeypatch):
     from app.routers import auth as auth_router
 
@@ -2403,22 +2440,31 @@ def test_patient_medical_scope_and_self_reporter_binding(client, phase1_scope):
     from app.models import CareBinding
 
     (_, patient_id, device_sn), (_, other_patient_id, other_device_sn) = phase1_scope
-    family = _phase1_user("family", patient_id=patient_id, device_sn=device_sn, medical=False)
+    family = _phase1_user(
+        "family", patient_id=patient_id, device_sn=device_sn, medical=False,
+        display_name="家属代填测试",
+    )
     family_base = f"/api/v1/patient/{patient_id}"
 
     assert client.get(f"{family_base}/home", headers=family).status_code == 200
     assert client.get(f"{family_base}/diet-guide", headers=family).status_code == 403
     assert client.get(f"{family_base}/ctar-plan", headers=family).status_code == 403
     assert client.post(f"{family_base}/ctar-complete", headers=family).status_code == 403
-    assert client.post(f"{family_base}/comfort-7pt", headers=family, json={
+    proxy_comfort = client.post(f"{family_base}/comfort-7pt", headers=family, json={
         "patient_id": patient_id,
         "region_scores": {"前颈正中": 5},
         "overall_feeling": "松紧刚好",
-    }).status_code == 403
-    assert client.post(f"{family_base}/eat10", headers=family, json={
+    })
+    assert proxy_comfort.status_code == 200
+    assert proxy_comfort.json()["on_behalf"] is True
+    assert proxy_comfort.json()["filled_by"] == "家属代填测试"
+    proxy_eat10 = client.post(f"{family_base}/eat10", headers=family, json={
         "patient_id": patient_id,
         "item_scores": [0] * 10,
-    }).status_code == 403
+    })
+    assert proxy_eat10.status_code == 200
+    assert proxy_eat10.json()["on_behalf"] is True
+    assert proxy_eat10.json()["filled_by"] == "家属代填测试"
 
     patient = _phase1_user("patient", patient_id=patient_id, device_sn=device_sn)
     with SessionLocal() as db:
@@ -2452,6 +2498,85 @@ def test_patient_medical_scope_and_self_reporter_binding(client, phase1_scope):
     }).status_code == 403
     assert client.get(f"/api/v1/patient/{other_patient_id}/diet-guide", headers=patient).status_code == 403
     assert client.get(f"/api/v1/patient/{other_patient_id}/ctar-plan", headers=patient).status_code == 403
+
+
+def test_family_proxy_submissions_are_attributed_and_visible_to_doctor(client, phase1_scope):
+    import json
+
+    from app.database import SessionLocal
+    from app.models import ClinicalScale
+
+    (org_id, patient_id, device_sn), _ = phase1_scope
+    family = _phase1_user(
+        "family", patient_id=patient_id, device_sn=device_sn, medical=False,
+        display_name="王阿姨（主照护人）",
+    )
+    base = f"/api/v1/patient/{patient_id}"
+
+    comfort = client.post(f"{base}/comfort-7pt", headers=family, json={
+        "patient_id": patient_id,
+        "region_scores": {"前颈正中": 6, "后颈磁吸": 5},
+        "overall_feeling": "松紧刚好",
+    })
+    assert comfort.status_code == 200, comfort.text
+    eat10 = client.post(f"{base}/eat10", headers=family, json={
+        "patient_id": patient_id,
+        "item_scores": [0] * 10,
+    })
+    assert eat10.status_code == 200, eat10.text
+
+    with SessionLocal() as db:
+        eat_row = (
+            db.query(ClinicalScale)
+            .filter(ClinicalScale.patient_id == patient_id, ClinicalScale.scale_type == "EAT_10")
+            .order_by(ClinicalScale.id.desc())
+            .first()
+        )
+        comfort_row = (
+            db.query(ClinicalScale)
+            .filter(ClinicalScale.patient_id == patient_id, ClinicalScale.scale_type == "COMFORT_7PT")
+            .order_by(ClinicalScale.id.desc())
+            .first()
+        )
+        assert eat_row is not None and comfort_row is not None
+        assert eat_row.recorded_by_role == "family"
+        assert eat_row.on_behalf is True
+        assert eat_row.recorded_by_name == "王阿姨（主照护人）"
+        assert comfort_row.on_behalf is True
+        assert comfort_row.recorded_by_name == "王阿姨（主照护人）"
+        payload = json.loads(eat_row.payload_json)
+        assert payload["on_behalf"] is True
+        assert payload["submitted_by"]["name"] == "王阿姨（主照护人）"
+
+    doctor = _phase1_user("doctor", org_id=org_id, badge=True)
+    profile = client.get(f"/api/v1/hospital/patients/{patient_id}/profile", headers=doctor)
+    assert profile.status_code == 200, profile.text
+    rows = profile.json()["five_scales"]["EAT_10"]
+    proxy_row = next(row for row in rows if row["recorded_by_name"] == "王阿姨（主照护人）")
+    assert proxy_row["on_behalf"] is True
+
+    family_viewer = _phase1_user(
+        "family", patient_id=patient_id, device_sn=device_sn, medical=True,
+        display_name="家属查看账号",
+    )
+    trends = client.get(f"/api/v1/family/{patient_id}/trends", headers=family_viewer)
+    assert trends.status_code == 200, trends.text
+    trend_row = next(
+        row for row in trends.json()["eat10_history"]
+        if row["recorded_by_name"] == "王阿姨（主照护人）"
+    )
+    assert trend_row["on_behalf"] is True
+
+    stranger = _phase1_user("family", display_name="未绑定家属")
+    assert client.post(f"{base}/comfort-7pt", headers=stranger, json={
+        "patient_id": patient_id,
+        "region_scores": {"前颈正中": 5},
+        "overall_feeling": "松紧刚好",
+    }).status_code == 403
+    assert client.post(f"{base}/eat10", headers=stranger, json={
+        "patient_id": patient_id,
+        "item_scores": [0] * 10,
+    }).status_code == 403
 
 
 def test_care_circle_invite_cannot_escalate_permissions(client, phase1_scope):

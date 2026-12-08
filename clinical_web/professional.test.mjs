@@ -1,0 +1,15 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { proxyBadge } from "./professional.js";
+
+test("proxyBadge only marks family-submitted scale records", () => {
+  assert.equal(proxyBadge({ on_behalf: false, recorded_by_name: "王阿姨" }), "");
+  assert.equal(proxyBadge({ on_behalf: true, recorded_by_name: "王阿姨" }), '<span class="proxy-tag">家属代填 · 王阿姨</span>');
+});
+
+test("proxyBadge escapes the submitter name", () => {
+  const html = proxyBadge({ on_behalf: true, recorded_by_name: "<script>alert(1)</script>" });
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script>/);
+});

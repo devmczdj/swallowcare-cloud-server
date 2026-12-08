@@ -865,6 +865,9 @@ def get_patient_clinical_profile(
                 "label": s.grade_label,
                 "pdt_kpa": s.pdt_kpa_at_record,
                 "recorded_by": s.recorded_by_role,
+                "recorded_by_user_id": s.recorded_by_user_id,
+                "recorded_by_name": s.recorded_by_name,
+                "on_behalf": bool(s.on_behalf),
                 "date": cn_date_key(s.created_at),
             })
 
