@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import OperationalError
 
 from .database import engine
 
@@ -101,11 +102,17 @@ def ensure_user_credential_columns(database_engine) -> None:
         if "password_hash" not in existing:
             connection.execute(text("ALTER TABLE users ADD COLUMN password_hash VARCHAR(256) NULL"))
         existing_indexes = {idx["name"] for idx in inspector.get_indexes("users")}
-        if "ix_users_username" not in existing_indexes:
-            if database_engine.dialect.name == "mysql":
-                connection.execute(text("CREATE UNIQUE INDEX ix_users_username ON users (username)"))
-            else:
-                connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"))
+    if "ix_users_username" not in existing_indexes:
+        try:
+            with database_engine.begin() as connection:
+                if database_engine.dialect.name == "mysql":
+                    connection.execute(text("CREATE UNIQUE INDEX ix_users_username ON users (username)"))
+                else:
+                    connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"))
+        except OperationalError as exc:
+            err_code = getattr(getattr(exc, "orig", None), "args", [None])[0]
+            if not (database_engine.dialect.name == "mysql" and (err_code == 1061 or "Duplicate key name" in str(exc))):
+                raise
 
 
 def ensure_clinical_scale_proxy_columns(database_engine) -> None:

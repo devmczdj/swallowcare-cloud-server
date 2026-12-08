@@ -3070,3 +3070,76 @@ def test_self_scale_clears_proxy_role_and_home_hides_birth_year_from_non_self(cl
     trends = client.get(f"/api/v1/family/{patient_id}/trends", headers=family_user).json()
     assert trends["eat10_history"][0]["on_behalf"] is False
     assert trends["eat10_history"][0]["proxy_role"] is None
+
+
+def test_bootstrap_admin_production_idempotent_and_login(tmp_path):
+    import subprocess
+    import sys
+
+    db_path = tmp_path / "prod-bootstrap.db"
+    base_env = {
+        **os.environ,
+        "SWALLOWCARE_ENV": "production",
+        "JWT_SECRET_KEY": "x" * 48,
+        "DATABASE_URL": f"sqlite:///{db_path}",
+    }
+
+    bad = subprocess.run(
+        [sys.executable, "-m", "app.bootstrap_admin"],
+        env={**base_env, "BOOTSTRAP_ADMIN_USERNAME": "CloudAdmin", "BOOTSTRAP_ADMIN_PASSWORD": "short"},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert bad.returncode != 0
+
+    valid_env = {
+        **base_env,
+        "BOOTSTRAP_ADMIN_USERNAME": "CloudAdmin",
+        "BOOTSTRAP_ADMIN_PASSWORD": "CloudAdmin2026!",
+    }
+    first = subprocess.run(
+        [sys.executable, "-m", "app.bootstrap_admin"],
+        env=valid_env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert first.returncode == 0, first.stderr
+    assert "CloudAdmin2026!" not in first.stdout and "CloudAdmin2026!" not in first.stderr
+    first_payload = json.loads(first.stdout)
+    assert first_payload["status"] == "created"
+    assert first_payload["username"] == "cloudadmin"
+    assert first_payload["org_code"] == "ORG-SC-REHAB"
+
+    second = subprocess.run(
+        [sys.executable, "-m", "app.bootstrap_admin"],
+        env=valid_env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert second.returncode == 0, second.stderr
+    assert json.loads(second.stdout)["status"] == "existing"
+
+    script = (
+        "from fastapi.testclient import TestClient\n"
+        "from app.main import app\n"
+        "with TestClient(app) as client:\n"
+        "    login = client.post('/api/v1/auth/login', json={'username': 'cloudadmin', 'password': 'CloudAdmin2026!', 'accept_consent': True})\n"
+        "    assert login.status_code == 200, login.text\n"
+        "    token = login.json()['access_token']\n"
+        "    live = client.get('/api/v1/cloud-hub/live', headers={'Authorization': f'Bearer {token}'})\n"
+        "    assert live.status_code == 200, live.text\n"
+        "    data = live.json()\n"
+        "    assert [d['id'] for d in data['departments']] == ['ORG-SC-REHAB']\n"
+        "    assert [m['username'] for m in data['members']] == ['cloudadmin']\n"
+    )
+    verify = subprocess.run(
+        [sys.executable, "-c", script],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert verify.returncode == 0, verify.stderr
