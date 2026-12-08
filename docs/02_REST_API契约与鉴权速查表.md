@@ -88,7 +88,7 @@
 - 护工代填同样保留 `recorded_by_role: "family"`，但 `payload_json.submitted_by.relation_role` 为 `caregiver`；医生端通过 `proxy_role` 显示“护工代填”，其余绑定显示“家属代填”。
 - 两个接口的响应新增 `on_behalf`、`filled_by`、`filled_by_relation`；原响应字段保持不变。
 - 医生端 `GET /api/v1/hospital/patients/{patient_id}/profile` 的 `five_scales.*[]` 新增 `recorded_by_name`、`on_behalf`、`relation_label`、`proxy_role`，用于在量表轨迹中区分“家属代填 / 护工代填”。
-- 家属端 `GET /api/v1/family/{patient_id}/trends` 的 `eat10_history[]` 新增 `recorded_by_name`、`on_behalf`，属于向后兼容的增量字段。
+- 家属端 `GET /api/v1/family/{patient_id}/trends` 的 `eat10_history[]` 新增 `recorded_by_name`、`on_behalf`、`relation_label`、`proxy_role`，属于向后兼容的增量字段。
 
 ---
 

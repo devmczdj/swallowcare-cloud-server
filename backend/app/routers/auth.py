@@ -179,11 +179,12 @@ def accept_self_invite(body: AcceptSelfInviteRequest, db: Session = Depends(get_
     else:
         openid = f"wx_self_{uuid.uuid4().hex}"
 
+    display_name = (body.display_name or "").strip() or patient.call_name
     user = User(
         openid=openid,
         role="patient",
         organization_id=patient.organization_id,
-        display_name=(body.display_name or patient.call_name).strip(),
+        display_name=display_name,
         consent_signed_at=now,
     )
     db.add(user)
