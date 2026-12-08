@@ -2,8 +2,15 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  buildReportCsv,
   formatAge,
+  latestDeviceHeartbeat,
   latestTrendValue,
+  sanitizeDownloadFilename,
+  scopedAuditEntries,
+  scopedDevices,
+  scopedMembers,
+  scopedRawFiles,
   trendFromReports,
   type Report,
 } from "./dashboard-data.ts"
@@ -124,4 +131,56 @@ test("upload trend groups UTC timestamps by Beijing calendar day", () => {
 
   assert.equal(trend.at(-1)?.date, "12-07")
   assert.equal(trend.at(-1)?.value, 1)
+})
+
+test("normalizes live operation_logs actionType, rawFileAvailable, and deptId scoping", () => {
+  const realShape = normalizeLiveDashboard({
+    departments: [
+      { id: "ORG-A", orgCode: "ORG-A", name: "协作科室", shortName: "协作科室" },
+    ],
+    reports: [
+      {
+        reportId: "RPT-DISK-MISSING",
+        subjectName: "=张*国",
+        deptId: "ORG-A",
+        deptName: "协作科室",
+        rawId: "RAW-MISSING",
+        rawFileAvailable: false,
+        checksumTail: "9A1B",
+        collectedAt: "2026-12-06T08:00:00Z",
+      },
+    ],
+    devices: [
+      { deviceSn: "NS-001", deptId: "ORG-A", deptName: "协作科室", lastHeartbeatAt: "2026-12-06T02:00:00Z" },
+      { deviceSn: "NS-UNASSIGNED", deptId: "unassigned", deptName: "协作科室", lastHeartbeatAt: "2026-12-07T02:00:00Z" },
+      { deviceSn: "NS-002", deptId: "ORG-A", deptName: "协作科室", lastHeartbeatAt: null },
+    ],
+    raw_files: [
+      { fileCode: "RAW-A", deptId: "ORG-A", deptName: "协作科室", syncStatus: "synced", integrityVerified: true, hasDiskBytes: true },
+      { fileCode: "RAW-U", deptId: "unassigned", deptName: "协作科室", syncStatus: "synced", integrityVerified: true, hasDiskBytes: true },
+    ],
+    members: [
+      { id: 1, username: "doc_a", role: "doctor", deptId: "ORG-A", deptName: "协作科室" },
+      { id: 2, username: "doc_u", role: "doctor", deptId: "unassigned", deptName: "协作科室" },
+    ],
+    operation_logs: [
+      { id: "LOG-1", deptId: "ORG-A", actionType: "定稿", operator: "李主任", time: "2026-12-06T08:30:00Z", detail: "已定稿" },
+      { id: "LOG-2", deptId: "unassigned", actionType: "上传", operator: "工作站", time: "2026-12-06T09:00:00Z", detail: "待归属" },
+    ],
+  })
+
+  assert.ok(realShape)
+  assert.equal(realShape.reports[0].rawFileAvailable, false)
+  assert.deepEqual(realShape.auditEntries.map((entry) => entry.action), ["定稿", "上传"])
+  assert.deepEqual(scopedDevices(realShape, "ORG-A").map((d) => d.id), ["NS-001", "NS-002"])
+  assert.deepEqual(scopedRawFiles(realShape, "ORG-A").map((f) => f.id), ["RAW-A"])
+  assert.deepEqual(scopedMembers(realShape, "ORG-A").map((m) => m.username), ["doc_a"])
+  assert.deepEqual(scopedAuditEntries(realShape, "ORG-A").map((a) => a.id), ["LOG-1"])
+
+  assert.equal(latestDeviceHeartbeat(realShape.devices), "12-07 10:00")
+  assert.equal(latestDeviceHeartbeat([realShape.devices[2]]), "—")
+
+  const csv = buildReportCsv(realShape.reports[0])
+  assert.match(csv, /"'=张\*国"/)
+  assert.equal(sanitizeDownloadFilename("RPT-1-张*国/测试\n.csv"), "RPT-1-张_国_测试_.csv")
 })

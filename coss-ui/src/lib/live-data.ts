@@ -23,6 +23,13 @@ export type AuthSession = {
   user: AuthUser
 }
 
+export class AuthExpiredError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "AuthExpiredError"
+  }
+}
+
 type UnknownRecord = Record<string, unknown>
 
 const AUTH_KEY = "swallowcare.cossUi.auth"
@@ -103,6 +110,9 @@ function normalizeReport(item: UnknownRecord): Report | null {
     deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
     deviceId: text(item.deviceId ?? item.device_id, "—"),
     rawFileId: text(item.rawId ?? item.raw_file_id) || undefined,
+    rawFileAvailable: boolean(
+      item.rawFileAvailable ?? item.raw_file_available
+    ),
     swallowCount: Math.round(
       number(item.swallowCount ?? item.swallow_count, 0)
     ),
@@ -135,6 +145,7 @@ function normalizeDevice(item: UnknownRecord): Device | null {
         : "active"
   return {
     id,
+    deptId: text(item.deptId ?? item.dept_id),
     deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
     station: text(item.station ?? item.lastWorkstationId, "未登记工位"),
     status,
@@ -168,6 +179,7 @@ function normalizeRawFile(item: UnknownRecord): RawFile | null {
     id,
     fileName: text(item.fileName ?? item.file_name, id),
     subjectName: text(item.subjectName ?? item.subject_name, "未关联受试者"),
+    deptId: text(item.deptId ?? item.dept_id),
     deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
     sizeMB: number(item.sizeMB ?? item.size_mb ?? item.rawSizeMB),
     checksumTail: text(item.checksumTail)
@@ -222,6 +234,7 @@ function normalizeMember(item: UnknownRecord): Member | null {
     displayName: text(item.displayName ?? item.display_name, username),
     role,
     roleLabel: roleLabel(role),
+    deptId: text(item.deptId ?? item.dept_id),
     deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
     phoneMasked: text(item.phoneMasked ?? item.phone_masked, "—"),
     badgeNo: text(item.badgeNo ?? item.badge_no, "—"),
@@ -292,10 +305,14 @@ export function normalizeLiveDashboard(payload: unknown): DashboardData | null {
     const id = text(entry.id ?? entry.logId, `live-audit-${index}`)
     return {
       id,
+      deptId: text(entry.deptId ?? entry.dept_id),
       time: formatBeijingDateTime(text(entry.time ?? entry.createdAt, "—")),
       actor: text(entry.actor ?? entry.operator, "系统"),
       role: text(entry.role, "云端记录"),
-      action: text(entry.action, "操作记录"),
+      action: text(
+        entry.actionType ?? entry.action_type ?? entry.action,
+        "操作记录"
+      ),
       detail: text(entry.detail ?? entry.note, "—"),
     }
   })
@@ -331,15 +348,36 @@ function apiErrorMessage(
   }
   if (status === 401) return "账号或密码不正确。"
   if (status === 403) return "当前账号没有数据中心访问权限。"
-  if (rawText.trim()) return rawText.trim().slice(0, 180)
+  const trimmed = rawText.trim()
+  if (trimmed && !trimmed.startsWith("<")) return trimmed.slice(0, 180)
+  if (status >= 500) return `服务暂时不可用（HTTP ${status}），请稍后重试。`
   return `请求失败（HTTP ${status}）`
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 10_000
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error("请求超时，请检查后端服务连接。", { cause: error })
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export async function loginAdmin(
   username: string,
   password: string
 ): Promise<AuthSession> {
-  const response = await fetch("/api/v1/auth/login", {
+  const response = await fetchWithTimeout("/api/v1/auth/login", {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -381,7 +419,7 @@ export async function loginAdmin(
 export async function fetchLiveDashboard(
   token: string
 ): Promise<DashboardData> {
-  const response = await fetch("/api/v1/cloud-hub/live", {
+  const response = await fetchWithTimeout("/api/v1/cloud-hub/live", {
     headers: {
       Accept: "application/json",
       Authorization: `Bearer ${token}`,
@@ -389,7 +427,10 @@ export async function fetchLiveDashboard(
     cache: "no-store",
   })
   if (response.status === 401) {
-    throw new Error("登录已失效，请重新登录。")
+    throw new AuthExpiredError("登录已失效，请重新登录。")
+  }
+  if (response.status === 403) {
+    throw new AuthExpiredError("当前账号无管理员权限，已退出登录。")
   }
   if (!response.ok) {
     throw new Error(`实时账本同步失败（HTTP ${response.status}）。`)
@@ -417,13 +458,14 @@ export function readStoredAuth(): AuthSession | null {
     if (!isRecord(parsed) || !isRecord(parsed.user)) return null
     const token = text(parsed.token)
     const username = text(parsed.user.username)
-    if (!token || !username) return null
+    const role = text(parsed.user.role)
+    if (!token || !username || role !== "admin") return null
     return {
       token,
       user: {
         username,
         displayName: text(parsed.user.displayName, "平台管理员"),
-        role: text(parsed.user.role, "admin"),
+        role,
       },
     }
   } catch {
@@ -432,7 +474,11 @@ export function readStoredAuth(): AuthSession | null {
 }
 
 export function storeAuth(session: AuthSession): void {
-  sessionStorage.setItem(AUTH_KEY, JSON.stringify(session))
+  try {
+    sessionStorage.setItem(AUTH_KEY, JSON.stringify(session))
+  } catch {
+    // Storage can be blocked in private contexts; keep the session in memory.
+  }
   try {
     localStorage.removeItem(AUTH_KEY)
   } catch {

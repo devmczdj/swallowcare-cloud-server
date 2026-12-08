@@ -9,7 +9,7 @@
     "lint": "eslint .",
     "test": "node --test src/lib/*.test.ts",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -b --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {

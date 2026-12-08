@@ -54,6 +54,7 @@ import {
   type Report,
 } from "@/lib/dashboard-data"
 import {
+  AuthExpiredError,
   clearStoredAuth,
   fetchLiveDashboard,
   readStoredAuth,
@@ -204,7 +205,10 @@ export function App() {
         reason instanceof Error ? reason.message : "实时账本同步失败。"
       setSyncError(message)
       setSyncState("error")
-      if (message.includes("登录已失效")) {
+      if (
+        reason instanceof AuthExpiredError ||
+        message.includes("登录已失效")
+      ) {
         clearSession()
         showNotice(message, "error")
         return
@@ -248,7 +252,10 @@ export function App() {
 
   function handleViewRaw(report: Report) {
     if (scopeId !== "all" && scopeId !== report.deptId) {
-      setScopeId(report.deptId)
+      const hasDept = data.departments.some(
+        (department) => department.id === report.deptId
+      )
+      setScopeId(hasDept ? report.deptId : "all")
     }
     setSelectedReportId(null)
     setFocusRawId(report.rawFileId ?? null)

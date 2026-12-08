@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UI_DIR="${ROOT_DIR}/coss-ui"
-API_TARGET="${COSS_API_PROXY_TARGET:-http://127.0.0.1:8000}"
+API_TARGET="${COSS_API_PROXY_TARGET:-${VITE_API_PROXY_TARGET:-http://127.0.0.1:8000}}"
 PORT="${COSS_PORT:-4173}"
 
 if ! command -v npm >/dev/null 2>&1; then

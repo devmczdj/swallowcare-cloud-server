@@ -54,8 +54,8 @@ export function LoginDialog({
     try {
       const session = await loginAdmin(username, password)
       setPassword("")
-      onOpenChange(false)
       onSuccess(session)
+      onOpenChange(false)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "登录失败，请稍后重试。")
     } finally {

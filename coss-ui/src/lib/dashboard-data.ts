@@ -23,6 +23,7 @@ export type Report = {
   deptName: string
   deviceId: string
   rawFileId?: string
+  rawFileAvailable: boolean
   swallowCount: number
   avgDurationSec: number | null
   maxDurationSec: number | null
@@ -38,6 +39,7 @@ export type Report = {
 
 export type Device = {
   id: string
+  deptId: string
   deptName: string
   station: string
   status: "active" | "idle" | "disabled"
@@ -50,6 +52,7 @@ export type RawFile = {
   id: string
   fileName: string
   subjectName: string
+  deptId: string
   deptName: string
   sizeMB: number
   checksumTail: string
@@ -59,6 +62,7 @@ export type RawFile = {
 
 export type AuditEntry = {
   id: string
+  deptId: string
   time: string
   actor: string
   role: string
@@ -78,6 +82,7 @@ export type Member = {
   displayName: string
   role: string
   roleLabel: string
+  deptId: string
   deptName: string
   phoneMasked: string
   badgeNo: string
@@ -151,6 +156,77 @@ export function scopedDepartments(
 export function scopedReports(data: DashboardData, deptId: string): Report[] {
   if (deptId === "all") return data.reports
   return data.reports.filter((report) => report.deptId === deptId)
+}
+
+export function scopedDevices(data: DashboardData, deptId: string): Device[] {
+  if (deptId === "all") return data.devices
+  return data.devices.filter((device) => device.deptId === deptId)
+}
+
+export function scopedRawFiles(data: DashboardData, deptId: string): RawFile[] {
+  if (deptId === "all") return data.rawFiles
+  return data.rawFiles.filter((file) => file.deptId === deptId)
+}
+
+export function scopedMembers(data: DashboardData, deptId: string): Member[] {
+  if (deptId === "all") return data.members
+  return data.members.filter((member) => member.deptId === deptId)
+}
+
+export function scopedAuditEntries(
+  data: DashboardData,
+  deptId: string
+): AuditEntry[] {
+  if (deptId === "all") return data.auditEntries
+  return data.auditEntries.filter((entry) => entry.deptId === deptId)
+}
+
+export function latestDeviceHeartbeat(devices: Device[]): string {
+  let latest = ""
+  for (const device of devices) {
+    const value = device.lastHeartbeatAt.trim()
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(value)) continue
+    if (value > latest) latest = value
+  }
+  return latest ? latest.slice(5, 16) : "—"
+}
+
+export function escapeCsvCell(value: string): string {
+  const text = String(value ?? "")
+  const safe = /^[\uFEFF\s]*[=+\-@\t\r]/.test(text) ? `'${text}` : text
+  return `"${safe.replaceAll('"', '""')}"`
+}
+
+export function sanitizeDownloadFilename(value: string): string {
+  const withoutControls = Array.from(value, (ch) =>
+    ch.charCodeAt(0) < 32 ? "_" : ch
+  ).join("")
+  const cleaned = withoutControls
+    .replace(/[\\/:*?"<>|]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[_\s.]+|[_\s.]+$/g, "")
+  return cleaned || "report.csv"
+}
+
+export function buildReportCsv(report: Report): string {
+  const rows = [
+    ["报告编号", report.id],
+    ["受试者", report.subjectName],
+    ["性别", report.gender],
+    ["年龄", formatAge(report.age)],
+    ["采集时间", report.collectedAt],
+    ["协作科室", report.deptName],
+    ["设备编号", report.deviceId],
+    ["吞咽次数", String(report.swallowCount)],
+    ["平均用时（秒）", report.avgDurationSec?.toFixed(2) ?? "—"],
+    ["最慢单次（秒）", report.maxDurationSec?.toFixed(2) ?? "—"],
+    ["肌肉响应（秒）", report.muscleResponseSec?.toFixed(2) ?? "—"],
+    ["最高咽后残留水声", report.residueSound?.toFixed(2) ?? "—"],
+    ["校验尾号", report.checksumTail || "—"],
+  ]
+  return `\ufeff${rows
+    .map((row) => row.map((cell) => escapeCsvCell(cell)).join(","))
+    .join("\r\n")}`
 }
 
 export function totalReports(departments: Department[]): number {

@@ -35,12 +35,15 @@ import {
 import {
   deviceStatusLabel,
   formatAge,
+  latestDeviceHeartbeat,
   latestTrendValue,
+  scopedAuditEntries,
   scopedDepartments,
+  scopedDevices,
+  scopedMembers,
+  scopedRawFiles,
   scopedReports,
   statusLabel,
-  totalAttention,
-  totalReports,
   trendFromReports,
   type DashboardData,
   type Report,
@@ -64,19 +67,18 @@ export function OverviewPage({
 }: PageProps) {
   const departments = scopedDepartments(data, scopeId)
   const reports = scopedReports(data, scopeId)
-  const reportTotal = totalReports(departments)
-  const globalReportTotal = totalReports(data.departments)
-  const attentionTotal = totalAttention(departments)
+  const devices = scopedDevices(data, scopeId)
+  const reportTotal = reports.length
+  const globalReportTotal = data.reports.length
+  const attentionTotal = reports.filter(
+    (report) => report.status === "attention"
+  ).length
   const trend =
     data.isLive && scopeId !== "all" ? trendFromReports(reports) : data.trend
-  const activeDevices = departments.reduce(
-    (total, department) => total + department.deviceActive,
-    0
-  )
-  const allDevices = departments.reduce(
-    (total, department) => total + department.deviceTotal,
-    0
-  )
+  const activeDevices = devices.filter(
+    (device) => device.status === "active"
+  ).length
+  const allDevices = devices.length
   const maxTrend = Math.max(...trend.map((point) => point.value), 1)
 
   return (
@@ -283,6 +285,8 @@ export function OverviewPage({
   )
 }
 
+const PAGE_SIZE = 12
+
 export function ReportsPage({
   data,
   scopeId,
@@ -290,6 +294,11 @@ export function ReportsPage({
 }: Pick<PageProps, "data" | "scopeId" | "onSelectReport">) {
   const [query, setQuery] = useState("")
   const [status, setStatus] = useState<ReportStatus | "all">("all")
+  const filterKey = `${scopeId}:${status}:${query}`
+  const [pageState, setPageState] = useState<{
+    key: string
+    page: number
+  } | null>(null)
   const filtered = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase()
     return scopedReports(data, scopeId).filter((report) => {
@@ -306,6 +315,16 @@ export function ReportsPage({
       return matchesStatus && matchesQuery
     })
   }, [data, query, scopeId, status])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const currentPage = Math.min(
+    pageState?.key === filterKey ? pageState.page : 1,
+    totalPages
+  )
+  const pageReports = filtered.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  )
 
   return (
     <div className="space-y-6">
@@ -329,7 +348,10 @@ export function ReportsPage({
             <Input
               aria-label="搜索评估报告"
               className="ps-9"
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setPageState(null)
+              }}
               placeholder="搜索受试者、科室、设备或日期"
               value={query}
             />
@@ -350,7 +372,10 @@ export function ReportsPage({
                     "bg-background text-foreground shadow-xs hover:bg-background"
                 )}
                 key={value}
-                onClick={() => setStatus(value)}
+                onClick={() => {
+                  setStatus(value)
+                  setPageState(null)
+                }}
                 size="xs"
                 variant="ghost"
               >
@@ -360,7 +385,16 @@ export function ReportsPage({
           </div>
         </div>
         {filtered.length ? (
-          <ReportTable reports={filtered} onSelect={onSelectReport} />
+          <>
+            <ReportTable reports={pageReports} onSelect={onSelectReport} />
+            <PaginationBar
+              currentPage={currentPage}
+              noun="份报告"
+              onPageChange={(page) => setPageState({ key: filterKey, page })}
+              totalItems={filtered.length}
+              totalPages={totalPages}
+            />
+          </>
         ) : (
           <div className="border-t px-6 py-16 text-center">
             <FileText className="mx-auto size-7 text-muted-foreground/60" />
@@ -379,13 +413,7 @@ export function DevicesPage({
   data,
   scopeId,
 }: Pick<PageProps, "data" | "scopeId">) {
-  const departments = scopedDepartments(data, scopeId)
-  const departmentNames = new Set(
-    departments.map((department) => department.name)
-  )
-  const devices = data.devices.filter(
-    (device) => scopeId === "all" || departmentNames.has(device.deptName)
-  )
+  const devices = scopedDevices(data, scopeId)
   const active = devices.filter((device) => device.status === "active").length
 
   return (
@@ -396,7 +424,7 @@ export function DevicesPage({
         <MiniStat label="运行中" value={`${active} 台`} />
         <MiniStat
           label="最近心跳"
-          value={devices[0]?.lastHeartbeatAt?.slice(5, 16) ?? "—"}
+          value={latestDeviceHeartbeat(devices)}
         />
       </div>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -473,23 +501,36 @@ export function RawFilesPage({
   focusRawId,
   scopeId,
 }: Pick<PageProps, "data" | "scopeId"> & { focusRawId?: string | null }) {
-  const departments = scopedDepartments(data, scopeId)
-  const departmentNames = new Set(
-    departments.map((department) => department.name)
-  )
-  const files = data.rawFiles.filter(
-    (file) => scopeId === "all" || departmentNames.has(file.deptName)
-  )
+  const files = scopedRawFiles(data, scopeId)
   const pending = files.filter(
     (file) => file.status !== "archived"
   ).length
+  const focusKey = `${scopeId}:${focusRawId ?? ""}`
+  const [pageState, setPageState] = useState<{
+    key: string
+    page: number
+  } | null>(null)
+  const focusIndex = focusRawId
+    ? files.findIndex((file) => file.id === focusRawId)
+    : -1
+  const defaultFocusPage =
+    focusIndex >= 0 ? Math.floor(focusIndex / PAGE_SIZE) + 1 : 1
+  const totalPages = Math.max(1, Math.ceil(files.length / PAGE_SIZE))
+  const currentPage = Math.min(
+    pageState?.key === focusKey ? pageState.page : defaultFocusPage,
+    totalPages
+  )
+  const pageFiles = files.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  )
 
   useEffect(() => {
     if (!focusRawId) return
     document
       .getElementById(`raw-file-${focusRawId}`)
       ?.scrollIntoView({ block: "center", behavior: "smooth" })
-  }, [focusRawId])
+  }, [focusRawId, currentPage])
 
   return (
     <div className="space-y-6">
@@ -515,20 +556,21 @@ export function RawFilesPage({
           </CardFrameAction>
         </CardFrameHeader>
         {files.length ? (
-          <Table variant="card">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="ps-4">文件</TableHead>
-                <TableHead>受试者</TableHead>
-                <TableHead>协作科室</TableHead>
-                <TableHead>体积</TableHead>
-                <TableHead>校验尾号</TableHead>
-                <TableHead>归档状态</TableHead>
-                <TableHead className="pe-4">采集时间</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {files.map((file) => (
+          <>
+            <Table variant="card">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="ps-4">文件</TableHead>
+                  <TableHead>受试者</TableHead>
+                  <TableHead>协作科室</TableHead>
+                  <TableHead>体积</TableHead>
+                  <TableHead>校验尾号</TableHead>
+                  <TableHead>归档状态</TableHead>
+                  <TableHead className="pe-4">采集时间</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {pageFiles.map((file) => (
                 <TableRow
                   className={cn(
                     "scroll-mt-24",
@@ -577,9 +619,17 @@ export function RawFilesPage({
                     {file.collectedAt}
                   </TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                ))}
+              </TableBody>
+            </Table>
+            <PaginationBar
+              currentPage={currentPage}
+              noun="个文件"
+              onPageChange={(page) => setPageState({ key: focusKey, page })}
+              totalItems={files.length}
+              totalPages={totalPages}
+            />
+          </>
         ) : (
           <EmptyTable label="当前范围暂无原始文件" />
         )}
@@ -592,13 +642,34 @@ export function MembersPage({
   data,
   scopeId,
 }: Pick<PageProps, "data" | "scopeId">) {
-  const scopedNames = new Set(
-    scopedDepartments(data, scopeId).map((department) => department.name)
+  const members = scopedMembers(data, scopeId)
+  const auditEntries = scopedAuditEntries(data, scopeId)
+  const [memberPageState, setMemberPageState] = useState<{
+    scope: string
+    page: number
+  } | null>(null)
+  const [auditPageState, setAuditPageState] = useState<{
+    scope: string
+    page: number
+  } | null>(null)
+  const memberTotalPages = Math.max(1, Math.ceil(members.length / PAGE_SIZE))
+  const memberPage = Math.min(
+    memberPageState?.scope === scopeId ? memberPageState.page : 1,
+    memberTotalPages
   )
-  const members =
-    scopeId === "all"
-      ? data.members
-      : data.members.filter((member) => scopedNames.has(member.deptName))
+  const pageMembers = members.slice(
+    (memberPage - 1) * PAGE_SIZE,
+    memberPage * PAGE_SIZE
+  )
+  const auditTotalPages = Math.max(1, Math.ceil(auditEntries.length / PAGE_SIZE))
+  const auditPage = Math.min(
+    auditPageState?.scope === scopeId ? auditPageState.page : 1,
+    auditTotalPages
+  )
+  const pageAuditEntries = auditEntries.slice(
+    (auditPage - 1) * PAGE_SIZE,
+    auditPage * PAGE_SIZE
+  )
 
   return (
     <div className="space-y-6">
@@ -652,18 +723,19 @@ export function MembersPage({
           </CardFrameAction>
         </CardFrameHeader>
         {members.length ? (
-          <Table variant="card">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="ps-4">成员</TableHead>
-                <TableHead>角色</TableHead>
-                <TableHead>协作科室</TableHead>
-                <TableHead>工牌</TableHead>
-                <TableHead className="pe-4">联系方式</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {members.map((member) => (
+          <>
+            <Table variant="card">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="ps-4">成员</TableHead>
+                  <TableHead>角色</TableHead>
+                  <TableHead>协作科室</TableHead>
+                  <TableHead>工牌</TableHead>
+                  <TableHead className="pe-4">联系方式</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {pageMembers.map((member) => (
                 <TableRow key={member.id}>
                   <TableCell className="ps-4">
                     <span className="block text-[13px] font-medium">
@@ -698,9 +770,17 @@ export function MembersPage({
                     {member.phoneMasked}
                   </TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                ))}
+              </TableBody>
+            </Table>
+            <PaginationBar
+              currentPage={memberPage}
+              noun="位成员"
+              onPageChange={(page) => setMemberPageState({ scope: scopeId, page })}
+              totalItems={members.length}
+              totalPages={memberTotalPages}
+            />
+          </>
         ) : (
           <EmptyTable label="当前范围暂无协作成员" />
         )}
@@ -712,21 +792,22 @@ export function MembersPage({
             内部状态码统一显示为可读动作，备注默认收起。
           </CardFrameDescription>
           <CardFrameAction>
-            <Badge variant="outline">审计只读</Badge>
+            <Badge variant="outline">审计只读 · {auditEntries.length} 条</Badge>
           </CardFrameAction>
         </CardFrameHeader>
-        {data.auditEntries.length ? (
-          <Table variant="card">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="ps-4">时间</TableHead>
-                <TableHead>操作人</TableHead>
-                <TableHead>动作</TableHead>
-                <TableHead className="pe-4">对象</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.auditEntries.map((entry) => (
+        {auditEntries.length ? (
+          <>
+            <Table variant="card">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="ps-4">时间</TableHead>
+                  <TableHead>操作人</TableHead>
+                  <TableHead>动作</TableHead>
+                  <TableHead className="pe-4">对象</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {pageAuditEntries.map((entry) => (
                 <TableRow key={entry.id}>
                   <TableCell className="ps-4 text-muted-foreground tabular-nums">
                     {entry.time}
@@ -742,9 +823,17 @@ export function MembersPage({
                     <AuditDetail text={entry.detail} />
                   </TableCell>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                ))}
+              </TableBody>
+            </Table>
+            <PaginationBar
+              currentPage={auditPage}
+              noun="条记录"
+              onPageChange={(page) => setAuditPageState({ scope: scopeId, page })}
+              totalItems={auditEntries.length}
+              totalPages={auditTotalPages}
+            />
+          </>
         ) : (
           <EmptyTable
             hint="当前实时账本没有可显示的操作记录。"
@@ -752,6 +841,47 @@ export function MembersPage({
           />
         )}
       </CardFrame>
+    </div>
+  )
+}
+
+function PaginationBar({
+  currentPage,
+  totalPages,
+  totalItems,
+  noun,
+  onPageChange,
+}: {
+  currentPage: number
+  totalPages: number
+  totalItems: number
+  noun: string
+  onPageChange: (page: number) => void
+}) {
+  if (totalPages <= 1) return null
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
+      <span>
+        共 {totalItems} {noun} · 第 {currentPage} / {totalPages} 页
+      </span>
+      <div className="flex items-center gap-1.5">
+        <Button
+          disabled={currentPage <= 1}
+          onClick={() => onPageChange(currentPage - 1)}
+          size="xs"
+          variant="outline"
+        >
+          上一页
+        </Button>
+        <Button
+          disabled={currentPage >= totalPages}
+          onClick={() => onPageChange(currentPage + 1)}
+          size="xs"
+          variant="outline"
+        >
+          下一页
+        </Button>
+      </div>
     </div>
   )
 }

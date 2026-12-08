@@ -37,18 +37,11 @@ export function NavigationList({
   showCounts,
   onSelect,
 }: NavigationListProps) {
-  const activeDevices = data.departments.reduce(
-    (total, department) => total + department.deviceActive,
-    0
-  )
-  const reportCount = data.departments.reduce(
-    (total, department) => total + department.reportCount,
-    0
-  )
-  const memberCount = data.departments.reduce(
-    (total, department) => total + department.memberCount,
-    0
-  )
+  const activeDevices = data.devices.filter(
+    (device) => device.status === "active"
+  ).length
+  const reportCount = data.reports.length
+  const memberCount = data.members.length
   const items: NavigationItem[] = [
     { id: "overview", label: "数据总览", icon: LayoutDashboard },
     { id: "devices", label: "设备管理", icon: Monitor, count: activeDevices },

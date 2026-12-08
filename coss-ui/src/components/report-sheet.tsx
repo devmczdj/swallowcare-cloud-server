@@ -20,7 +20,13 @@ import {
 import {
   ReportStatusBadge,
 } from "@/components/dashboard-pages"
-import { formatAge, type Report } from "@/lib/dashboard-data"
+import {
+  buildReportCsv,
+  formatAge,
+  sanitizeDownloadFilename,
+  type Report,
+} from "@/lib/dashboard-data"
+import { cn } from "@/lib/utils"
 
 type ReportSheetProps = {
   report: Report | null
@@ -33,6 +39,21 @@ export function ReportSheet({
   onClose,
   onViewRaw,
 }: ReportSheetProps) {
+  const hasRawFile = Boolean(report?.rawFileId)
+  const rawVerified = Boolean(
+    hasRawFile && report?.rawFileAvailable && report?.checksumTail
+  )
+  const rawBadgeVariant = rawVerified
+    ? "success"
+    : hasRawFile
+      ? "error"
+      : "warning"
+  const rawBadgeLabel = rawVerified
+    ? "一致"
+    : hasRawFile
+      ? "校验未通过"
+      : "未登记"
+
   return (
     <Sheet
       onOpenChange={(open) => {
@@ -119,7 +140,16 @@ export function ReportSheet({
                 </h3>
                 <div className="mt-3 rounded-xl border bg-muted/35 p-4">
                   <div className="flex items-start gap-3">
-                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-success/8 text-success-foreground">
+                    <span
+                      className={cn(
+                        "grid size-8 shrink-0 place-items-center rounded-lg",
+                        rawVerified
+                          ? "bg-success/8 text-success-foreground"
+                          : hasRawFile
+                            ? "bg-destructive/10 text-destructive"
+                            : "bg-warning/10 text-warning-foreground"
+                      )}
+                    >
                       <FileCheck2 className="size-4" />
                     </span>
                     <div className="min-w-0 flex-1">
@@ -127,13 +157,7 @@ export function ReportSheet({
                         <span className="text-[13px] font-medium">
                           上位机校验码
                         </span>
-                        <Badge
-                          variant={
-                            report.checksumTail ? "success" : "warning"
-                          }
-                        >
-                          {report.checksumTail ? "一致" : "未登记"}
-                        </Badge>
+                        <Badge variant={rawBadgeVariant}>{rawBadgeLabel}</Badge>
                       </div>
                       <p className="mt-1 font-mono text-xs text-muted-foreground">
                         SHA-256 ·•••• {report.checksumTail || "—"}
@@ -144,7 +168,11 @@ export function ReportSheet({
                           ? "未登记"
                           : `${report.rawSizeMB.toFixed(1)} MB`}
                         <span className="mx-1.5 text-border">|</span>
-                        采集、上传与落盘校验已完成
+                        {rawVerified
+                          ? "采集、上传与落盘校验已完成"
+                          : hasRawFile
+                            ? "磁盘原件缺失或未通过完整性校验"
+                            : "当前会话未关联原始波形文件"}
                       </p>
                     </div>
                   </div>
@@ -181,9 +209,13 @@ export function ReportSheet({
             </div>
           </SheetPanel>
           <SheetFooter>
-            <Button onClick={() => onViewRaw(report)} variant="outline">
+            <Button
+              disabled={!hasRawFile}
+              onClick={() => onViewRaw(report)}
+              variant="outline"
+            >
               <FolderOpen />
-              查看原始文件
+              {hasRawFile ? "查看原始文件" : "无关联原始文件"}
             </Button>
             <Button onClick={() => exportReport(report)}>
               <Download />
@@ -218,30 +250,17 @@ function formatMetric(value: number | null, unit: string): string {
 }
 
 function exportReport(report: Report): void {
-  const rows = [
-    ["报告编号", report.id],
-    ["受试者", report.subjectName],
-    ["性别", report.gender],
-    ["年龄", formatAge(report.age)],
-    ["采集时间", report.collectedAt],
-    ["协作科室", report.deptName],
-    ["设备编号", report.deviceId],
-    ["吞咽次数", String(report.swallowCount)],
-    ["平均用时（秒）", report.avgDurationSec?.toFixed(2) ?? "—"],
-    ["最慢单次（秒）", report.maxDurationSec?.toFixed(2) ?? "—"],
-    ["肌肉响应（秒）", report.muscleResponseSec?.toFixed(2) ?? "—"],
-    ["最高咽后残留水声", report.residueSound?.toFixed(2) ?? "—"],
-    ["校验尾号", report.checksumTail],
-  ]
-  const csv = `\ufeff${rows
-    .map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(","))
-    .join("\r\n")}`
+  const csv = buildReportCsv(report)
   const url = URL.createObjectURL(
     new Blob([csv], { type: "text/csv;charset=utf-8" }),
   )
   const anchor = document.createElement("a")
   anchor.href = url
-  anchor.download = `${report.id}-${report.subjectName}.csv`
+  anchor.download = sanitizeDownloadFilename(
+    `${report.id}-${report.subjectName}.csv`,
+  )
+  document.body.appendChild(anchor)
   anchor.click()
-  URL.revokeObjectURL(url)
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
