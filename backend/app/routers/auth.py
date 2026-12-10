@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import update
 from sqlalchemy.orm import Session
@@ -148,6 +146,9 @@ def accept_self_invite(body: AcceptSelfInviteRequest, db: Session = Depends(get_
         raise HTTPException(status_code=400, detail="请先阅读并同意《临床数据访问与隐私保护规范》")
     if APP_ENV == "production":
         raise HTTPException(status_code=501, detail="生产环境需接入微信 jscode2session 后才能接受本人邀请")
+    wx_code = body.wx_code.strip()
+    if not wx_code:
+        raise HTTPException(status_code=400, detail="请提供有效的微信登录凭证 (wx_code)")
 
     invite_ref = (
         db.query(PatientSelfInvite.id, PatientSelfInvite.patient_id)
@@ -183,14 +184,10 @@ def accept_self_invite(body: AcceptSelfInviteRequest, db: Session = Depends(get_
     if existing_self is not None:
         raise HTTPException(status_code=409, detail="该患者已开通本人账号")
 
-    wx_code = (body.wx_code or "").strip()
-    if wx_code:
-        # Match wx_login's openid mapping so returning patients can sign back in via wx_code.
-        openid = f"wx_dev_{wx_code[:24]}"
-        if db.query(User.id).filter(User.openid == openid).first() is not None:
-            raise HTTPException(status_code=409, detail="该微信账号已绑定其他身份")
-    else:
-        openid = f"wx_self_{uuid.uuid4().hex}"
+    # Match wx_login's openid mapping so returning patients can sign back in via wx_code.
+    openid = f"wx_dev_{wx_code[:24]}"
+    if db.query(User.id).filter(User.openid == openid).first() is not None:
+        raise HTTPException(status_code=409, detail="该微信账号已绑定其他身份")
 
     display_name = (body.display_name or "").strip() or patient.call_name
     user = User(

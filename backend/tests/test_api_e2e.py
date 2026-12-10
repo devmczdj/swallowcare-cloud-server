@@ -2047,19 +2047,45 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
         assert stored is not None
         assert stored.code_hash != invite_code
         assert len(stored.code_hash) == 64
+        assert stored.used_at is None
     assert client.post("/api/v1/auth/accept-self-invite", json={
-        "invite_code": invite_code, "accept_consent": False,
+        "invite_code": invite_code, "accept_consent": True,
+    }).status_code == 422
+    assert client.post("/api/v1/auth/accept-self-invite", json={
+        "invite_code": invite_code, "wx_code": "   ", "accept_consent": True,
     }).status_code == 400
+    with SessionLocal() as db:
+        from app.models import PatientSelfInvite
+
+        stored = (
+            db.query(PatientSelfInvite)
+            .filter(PatientSelfInvite.patient_id == patient_id)
+            .order_by(PatientSelfInvite.id.desc())
+            .first()
+        )
+        assert stored is not None and stored.used_at is None
+    assert client.post("/api/v1/auth/accept-self-invite", json={
+        "invite_code": invite_code, "wx_code": "patient-self-consent", "accept_consent": False,
+    }).status_code == 400
+    self_wx_code = f"patient-self-{invite_code[:16]}"
     accepted = client.post("/api/v1/auth/accept-self-invite", json={
-        "invite_code": invite_code, "display_name": "测试本人", "accept_consent": True,
+        "invite_code": invite_code, "display_name": "测试本人",
+        "wx_code": self_wx_code, "accept_consent": True,
     })
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["user"]["role"] == "patient"
     assert accepted.json()["patient_id"] == patient_id
     assert accepted.json()["self_invite_accepted"] is True
+    relogin = client.post("/api/v1/auth/wx-login", json={
+        "wx_code": self_wx_code,
+        "accept_consent": True,
+    })
+    assert relogin.status_code == 200, relogin.text
+    assert relogin.json()["user"]["role"] == "patient"
+    assert relogin.json()["user"]["default_patient_id"] == patient_id
     patient_user = _headers(accepted.json()["access_token"])
     assert client.post("/api/v1/auth/accept-self-invite", json={
-        "invite_code": invite_code, "accept_consent": True,
+        "invite_code": invite_code, "wx_code": self_wx_code, "accept_consent": True,
     }).status_code == 409
     assert client.post(self_invite_url, headers=new_family).status_code == 409
     home = client.get(f"/api/v1/patient/{patient_id}/home", headers=patient_user)
@@ -2145,10 +2171,10 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
         ))
         db.commit()
     assert client.post("/api/v1/auth/accept-self-invite", json={
-        "invite_code": second_code, "accept_consent": True,
+        "invite_code": second_code, "wx_code": "second-self-account", "accept_consent": True,
     }).status_code == 409
     assert client.post("/api/v1/auth/accept-self-invite", json={
-        "invite_code": expired_code, "accept_consent": True,
+        "invite_code": expired_code, "wx_code": "expired-self-account", "accept_consent": True,
     }).status_code == 410
 
     linked = client.get("/api/v1/auth/me", headers=scoped_family).json()["linked_patients"][0]
@@ -2996,6 +3022,7 @@ def test_self_invite_relogin_rotation_concurrency_and_production_guard(client, p
     assert second_invite.status_code == 200, second_invite.text
     assert client.post("/api/v1/auth/accept-self-invite", json={
         "invite_code": first_invite.json()["invite_code"],
+        "wx_code": f"expired-{uuid4().hex[:16]}",
         "accept_consent": True,
     }).status_code == 410
 

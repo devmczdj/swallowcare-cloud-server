@@ -28,7 +28,12 @@ class PasswordLoginRequest(BaseModel):
 class AcceptSelfInviteRequest(BaseModel):
     invite_code: str = Field(..., min_length=16, max_length=128, description="主照护人生成的一次性本人邀请码")
     display_name: Optional[str] = Field(default=None, min_length=1, max_length=64)
-    wx_code: Optional[str] = Field(default=None, max_length=128, description="微信 wx.login 临时 code")
+    wx_code: str = Field(
+        ...,
+        min_length=1,
+        max_length=128,
+        description="微信 wx.login 临时 code，用于后续重新登录",
+    )
     accept_consent: bool = Field(default=True, description="是否已阅读并同意临床数据访问与隐私保护规范")
 
 
