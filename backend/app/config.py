@@ -34,7 +34,9 @@ WORKSTATION_API_KEY = os.getenv("WORKSTATION_API_KEY", DEVELOPMENT_WORKSTATION_A
 if APP_ENV == "production" and WORKSTATION_API_KEY == DEVELOPMENT_WORKSTATION_API_KEY:
     WORKSTATION_API_KEY = ""
 SEED_DEMO_DATA = os.getenv("SEED_DEMO_DATA", "0").strip().lower() in {"1", "true", "yes", "on"}
-RAW_STORAGE_DIR = BASE_DIR / "storage" / "raw_files"
+RAW_STORAGE_DIR = Path(
+    os.getenv("SWALLOWCARE_RAW_STORAGE_DIR", str(BASE_DIR / "storage" / "raw_files"))
+)
 MAX_RAW_UPLOAD_BYTES = 32 * 1024 * 1024
 
 # 本地默认 SQLite，部署腾讯云时通过环境变量无缝切换为 MySQL 8 / PostgreSQL

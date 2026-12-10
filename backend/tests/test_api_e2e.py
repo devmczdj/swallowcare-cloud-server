@@ -3208,6 +3208,7 @@ def test_clinical_seed_staging_demo_requires_double_opt_in_and_strong_passwords(
         "SWALLOWCARE_ENV": "production",
         "JWT_SECRET_KEY": "x" * 48,
         "DATABASE_URL": f"sqlite:///{db_path}",
+        "SWALLOWCARE_RAW_STORAGE_DIR": str(tmp_path / "raw_files"),
     }
 
     missing_flag = subprocess.run(
@@ -3269,6 +3270,7 @@ def test_clinical_seed_staging_demo_requires_double_opt_in_and_strong_passwords(
     combined_out = seeded.stdout + seeded.stderr
     assert "SC-ProdAdm-9876" not in combined_out
     assert "SC-ProdStf-5432" not in combined_out
+    assert len(list((tmp_path / "raw_files").glob("*.csv"))) == 8
 
     with sqlite3.connect(db_path) as connection:
         before_counts = tuple(
