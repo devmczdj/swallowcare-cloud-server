@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from .config import RAW_STORAGE_DIR
@@ -85,6 +86,27 @@ def _resolve_seed_passwords(
                 "提供至少 8 位的独立强密码，禁止使用本地默认密码"
             )
     return admin_password, staff_password
+
+
+def _assert_staging_db_empty_readonly(database_engine) -> None:
+    """Reject non-empty staging targets before any DDL can mutate a legacy database."""
+    with database_engine.connect() as connection:
+        inspector = inspect(connection)
+        for table in (
+            "organizations",
+            "users",
+            "patients",
+            "devices",
+            "swallow_sessions",
+            "raw_data_files",
+            "audit_logs",
+        ):
+            if inspector.has_table(table) and connection.execute(
+                text(f"SELECT 1 FROM {table} LIMIT 1")
+            ).first() is not None:
+                raise RuntimeError(
+                    "云端演示模式仅允许写入全新空库，检测到目标数据库已有数据，已拒绝写入"
+                )
 
 
 def _clean_4ch_channels(
@@ -1083,6 +1105,9 @@ def main() -> None:
         admin_password=os.getenv("SEED_ADMIN_PASSWORD"),
         staff_password=os.getenv("SEED_STAFF_PASSWORD"),
     )
+
+    if args.allow_staging_demo:
+        _assert_staging_db_empty_readonly(engine)
 
     if args.reset:
         assert_local_sqlite_seed_allowed("演示库重置")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import inspect, text
+from sqlalchemy import bindparam, inspect, text
 from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from .database import engine
@@ -238,6 +238,54 @@ def ensure_patient_birth_year_updated_at(database_engine) -> None:
         )
 
 
+def ensure_clinical_seed_simulated_flags(database_engine) -> None:
+    """Backfill provenance flags on legacy clinical seed rows without touching real sessions."""
+    dialect = database_engine.dialect.name
+    boolean_true = "TRUE" if dialect == "postgresql" else "1"
+    boolean_false = "FALSE" if dialect == "postgresql" else "0"
+    with database_engine.begin() as connection:
+        inspector = inspect(connection)
+        if not inspector.has_table("swallow_sessions"):
+            return
+        session_columns = {column["name"] for column in inspector.get_columns("swallow_sessions")}
+        if not {"id", "idempotency_key", "is_simulated", "data_origin"} <= session_columns:
+            return
+        seed_ids = [
+            row[0]
+            for row in connection.execute(
+                text("SELECT id FROM swallow_sessions WHERE idempotency_key LIKE :pattern"),
+                {"pattern": "%:clinical"},
+            ).all()
+        ]
+        if not seed_ids:
+            return
+        seed_id_param = bindparam("seed_ids", expanding=True)
+        connection.execute(
+            text(
+                "UPDATE swallow_sessions SET is_simulated = "
+                f"{boolean_true}, data_origin = 'simulated' "
+                "WHERE id IN :seed_ids AND "
+                f"(is_simulated = {boolean_false} OR data_origin != 'simulated')"
+            ).bindparams(seed_id_param),
+            {"seed_ids": seed_ids},
+        )
+        for table in ("recording_streams", "waveform_clips", "raw_data_files"):
+            if not inspector.has_table(table):
+                continue
+            columns = {column["name"] for column in inspector.get_columns(table)}
+            if not {"session_id", "is_simulated", "data_origin"} <= columns:
+                continue
+            connection.execute(
+                text(
+                    f"UPDATE {table} SET is_simulated = {boolean_true}, "
+                    "data_origin = 'simulated' "
+                    "WHERE session_id IN :seed_ids AND "
+                    f"(is_simulated = {boolean_false} OR data_origin != 'simulated')"
+                ).bindparams(bindparam("seed_ids", expanding=True)),
+                {"seed_ids": seed_ids},
+            )
+
+
 def upgrade(database_engine) -> None:
     from . import models  # noqa: F401 - register every metadata table before create_all
     from .database import Base
@@ -250,6 +298,7 @@ def upgrade(database_engine) -> None:
         ensure_patient_birth_year_updated_at(database_engine)
         ensure_user_credential_columns(database_engine)
         ensure_clinical_scale_proxy_columns(database_engine)
+        ensure_clinical_seed_simulated_flags(database_engine)
         return
     if dialect not in {"mysql", "postgresql"}:
         raise RuntimeError(f"不支持的数据库方言 {dialect}")
@@ -278,6 +327,7 @@ def upgrade(database_engine) -> None:
     ensure_patient_birth_year_updated_at(database_engine)
     ensure_user_credential_columns(database_engine)
     ensure_clinical_scale_proxy_columns(database_engine)
+    ensure_clinical_seed_simulated_flags(database_engine)
 
 
 if __name__ == "__main__":

@@ -2423,6 +2423,151 @@ def test_phase2_sqlite_migration_makes_patient_birth_year_nullable(tmp_path, mon
         assert skipped.get("/health").status_code == 200
 
 
+def test_phase2_migration_backfills_seed_provenance_without_touching_real_sessions(tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.database import Base, get_db
+    from app.models import (
+        Device,
+        Organization,
+        Patient,
+        RawDataFile,
+        RecordingStream,
+        SwallowSession,
+        User,
+        WaveformClip,
+    )
+    from app.phase2_migration import upgrade
+    from app.security import create_access_token
+
+    db_engine = create_engine(
+        f"sqlite:///{tmp_path / 'legacy-seed-provenance.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(bind=db_engine)
+    TestingSession = sessionmaker(bind=db_engine, autocommit=False, autoflush=False)
+
+    with TestingSession() as db:
+        org = Organization(org_code="ORG-LEGACY", org_name="遗留演示机构")
+        db.add(org)
+        db.flush()
+        doctor = User(
+            openid="wx_legacy_doctor",
+            username="legacy_doctor",
+            organization_id=org.id,
+            role="doctor",
+            display_name="遗留医生",
+            badge_verified=True,
+        )
+        patient = Patient(
+            patient_uuid="legacy-patient-uuid",
+            patient_code="#LEGACY",
+            organization_id=org.id,
+            full_name="遗留患者",
+            call_name="遗留",
+            diagnosis="吞咽随访",
+        )
+        db.add_all([doctor, patient])
+        db.flush()
+        device = Device(device_sn="NS-LEGACY", organization_id=org.id, patient_id=patient.id)
+        db.add(device)
+        db.flush()
+        seed_session = SwallowSession(
+            session_code="LEGACY-SEED-SESSION",
+            idempotency_key="NS-LEGACY:SC-LEGACY:clinical",
+            patient_id=patient.id,
+            device_sn=device.device_sn,
+            meal_slot="lunch",
+            meal_label="遗留演示",
+            data_origin="real_device",
+            is_simulated=False,
+        )
+        real_session = SwallowSession(
+            session_code="REAL-DEVICE-SESSION",
+            idempotency_key="REAL-DEVICE-001",
+            patient_id=patient.id,
+            device_sn=device.device_sn,
+            meal_slot="lunch",
+            meal_label="真实采集",
+            data_origin="real_device",
+            is_simulated=False,
+        )
+        db.add_all([seed_session, real_session])
+        db.flush()
+        stream = RecordingStream(
+            stream_code="STR-LEGACY",
+            session_id=seed_session.id,
+            patient_id=patient.id,
+            device_sn=device.device_sn,
+            data_origin="real_device",
+            is_simulated=False,
+        )
+        db.add(stream)
+        db.flush()
+        db.add_all([
+            WaveformClip(
+                clip_code="CLIP-LEGACY",
+                session_id=seed_session.id,
+                patient_id=patient.id,
+                stream_id=stream.id,
+                trigger_time_label="12:00:00",
+                ai_summary="遗留切片",
+                channels_json="{}",
+                data_origin="real_device",
+                is_simulated=False,
+            ),
+            RawDataFile(
+                file_code="RAW-LEGACY",
+                organization_id=org.id,
+                session_id=seed_session.id,
+                stream_id=stream.id,
+                patient_id=patient.id,
+                device_sn=device.device_sn,
+                file_name="legacy.csv",
+                sha256_checksum="a" * 64,
+                storage_uri="local://raw_files/RAW-LEGACY.csv",
+                data_origin="real_device",
+                is_simulated=False,
+            ),
+        ])
+        db.commit()
+        doctor_id = doctor.id
+
+    upgrade(db_engine)
+    upgrade(db_engine)
+
+    with TestingSession() as db:
+        seed = db.query(SwallowSession).filter_by(session_code="LEGACY-SEED-SESSION").one()
+        real = db.query(SwallowSession).filter_by(session_code="REAL-DEVICE-SESSION").one()
+        assert seed.is_simulated is True and seed.data_origin == "simulated"
+        assert real.is_simulated is False and real.data_origin == "real_device"
+        assert db.query(RecordingStream).filter_by(stream_code="STR-LEGACY").one().is_simulated is True
+        assert db.query(WaveformClip).filter_by(clip_code="CLIP-LEGACY").one().is_simulated is True
+        assert db.query(RawDataFile).filter_by(file_code="RAW-LEGACY").one().is_simulated is True
+        assert db.query(RecordingStream).filter_by(stream_code="STR-LEGACY").one().data_origin == "simulated"
+        assert db.query(WaveformClip).filter_by(clip_code="CLIP-LEGACY").one().data_origin == "simulated"
+        assert db.query(RawDataFile).filter_by(file_code="RAW-LEGACY").one().data_origin == "simulated"
+
+    def _override_db():
+        with TestingSession() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        token = create_access_token(user_id=doctor_id, role="doctor", openid="wx_legacy_doctor")
+        with TestClient(app) as tc:
+            exported = tc.get(
+                "/api/v1/hospital/research/export?fmt=json&exclude_simulated=true",
+                headers=_headers(token),
+            )
+            assert exported.status_code == 200, exported.text
+            assert [row["session_code"] for row in exported.json()["records"]] == ["REAL-DEVICE-SESSION"]
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        db_engine.dispose()
+
+
 def test_real_password_login_works_in_production_and_rejects_bad_credentials(client, monkeypatch):
     from app.routers import auth as auth_router
 
@@ -3316,3 +3461,43 @@ def test_clinical_seed_staging_demo_requires_double_opt_in_and_strong_passwords(
         timeout=20,
     )
     assert verify.returncode == 0, verify.stderr
+
+
+def test_clinical_seed_staging_rejects_nonempty_legacy_db_before_ddl(tmp_path):
+    import sqlite3
+    import subprocess
+    import sys
+
+    db_path = tmp_path / "legacy-staging.db"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "CREATE TABLE patients (id INTEGER PRIMARY KEY, full_name TEXT NOT NULL)"
+        )
+        connection.execute("INSERT INTO patients (id, full_name) VALUES (1, '既有患者')")
+
+    result = subprocess.run(
+        [sys.executable, "-m", "app.clinical_seed", "--allow-staging-demo"],
+        env={
+            **os.environ,
+            "SWALLOWCARE_ENV": "production",
+            "JWT_SECRET_KEY": "x" * 48,
+            "DATABASE_URL": f"sqlite:///{db_path}",
+            "SWALLOWCARE_RAW_STORAGE_DIR": str(tmp_path / "raw_files"),
+            "ALLOW_CLOUD_DEMO_SEED": "YES_STAGING_DEMO",
+            "SEED_ADMIN_PASSWORD": "SC-ProdAdm-9876",
+            "SEED_STAFF_PASSWORD": "SC-ProdStf-5432",
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode != 0
+    assert "云端演示模式仅允许写入全新空库" in result.stderr
+    with sqlite3.connect(db_path) as connection:
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(patients)").fetchall()
+        }
+        assert "birth_year_updated_at" not in columns
+        assert connection.execute(
+            "SELECT id, full_name FROM patients"
+        ).fetchall() == [(1, "既有患者")]

@@ -25,6 +25,7 @@ from .config import (
 from .database import Base, SessionLocal, engine, get_db
 from .models import AuditLog, CareBinding, Device, Organization, Patient, RawDataFile, SwallowSession, User
 from .phase2_migration import (
+    ensure_clinical_seed_simulated_flags,
     ensure_clinical_scale_proxy_columns,
     ensure_patient_birth_year_nullable,
     ensure_patient_birth_year_updated_at,
@@ -180,6 +181,7 @@ async def lifespan(_app: FastAPI):
         ensure_clinical_scale_proxy_columns(engine)
         ensure_patient_birth_year_nullable(engine)
         ensure_patient_birth_year_updated_at(engine)
+        ensure_clinical_seed_simulated_flags(engine)
     if APP_ENV != "production":
         with SessionLocal() as db:
             seed_demo_data_if_empty(db)
