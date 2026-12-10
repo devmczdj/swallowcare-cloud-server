@@ -118,6 +118,7 @@ def wx_login(body: WechatLoginRequest, db: Session = Depends(get_db)):
                 raise HTTPException(status_code=503, detail="微信登录尚未配置（缺少 WECHAT_APP_SECRET），暂不可用")
             raise HTTPException(status_code=501, detail="微信 jscode2session 校验尚未接入，生产环境暂不开放微信登录")
         # 开发环境：未接入 jscode2session 时按 wx_code 映射开发测试账号
+        # shortcut: 开发环境直接截取 wx_code 作为 openid；接入真实 jscode2session 后改为单次 code 换取持久 OpenID。
         openid = f"wx_dev_{body.wx_code[:24]}"
         user = db.query(User).filter(User.openid == openid).first()
         if user is None:
@@ -184,7 +185,7 @@ def accept_self_invite(body: AcceptSelfInviteRequest, db: Session = Depends(get_
     if existing_self is not None:
         raise HTTPException(status_code=409, detail="该患者已开通本人账号")
 
-    # Match wx_login's openid mapping so returning patients can sign back in via wx_code.
+    # shortcut: 开发环境直接截取 wx_code 作为 openid；接入真实 jscode2session 后改为单次 code 换取持久 OpenID。
     openid = f"wx_dev_{wx_code[:24]}"
     if db.query(User.id).filter(User.openid == openid).first() is not None:
         raise HTTPException(status_code=409, detail="该微信账号已绑定其他身份")

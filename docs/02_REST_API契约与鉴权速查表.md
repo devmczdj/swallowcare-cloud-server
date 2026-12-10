@@ -84,6 +84,7 @@
 - 本人邀请码只保存 SHA-256 哈希，不保存明文；每位患者最多一个 `relation_role="patient"` 的本人绑定。
 - 接受邀请时必须提交 `invite_code`、非空 `wx_code` 与 `accept_consent`；服务端先校验 `wx_code`，缺失返回 `422`、仅含空白返回 `400`，且不会消费邀请码。
 - 接受邀请成功返回标准登录响应，并附带 `patient_id`、`profile`、`self_invite_accepted: true`；该 `wx_code` 对应同一开发环境账号，可用于后续 `POST /api/v1/auth/wx-login` 重新登录。
+- **仅限开发环境**：当前 `wx_dev_<code[:24]>` 映射允许同一 `wx_code` 重复登录，仅用于本地联调。真实微信 `wx.login` 返回的 code 单次有效；接入正式 `jscode2session` 后，重新登录测试必须使用两个不同的 `wx_code`，并确认二者换取到同一个持久 `OpenID`，不能继续复用同一个 code。
 - 生产环境在接入微信 `jscode2session` 前返回 `501`，避免把任意临时 code 当已认证身份。
 - 患者本人提交时，记录 `recorded_by_role: "patient"`、`on_behalf: false`。
 - 家属代填时，记录 `recorded_by_role: "family"`、`on_behalf: true`，并保存 `recorded_by_user_id`、`recorded_by_name` 与照护关系。
