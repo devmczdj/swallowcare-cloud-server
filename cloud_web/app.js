@@ -2316,7 +2316,9 @@
         rawSizeMB: rawSizeMB,
         checksum: checksum,
         checksumTail: item.checksumTail || (checksum ? checksum.slice(-4) : null),
-        summaryNote: item.summaryNote || item.summary_note || null
+        summaryNote: item.summaryNote || item.summary_note || null,
+        isSimulated: Boolean(item.isSimulated ?? item.is_simulated),
+        dataOrigin: item.dataOrigin || item.data_origin || ""
       };
     }).filter(function (r) { return Boolean(r.reportId); });
 
@@ -3176,7 +3178,8 @@
         "阈值口径",
         "原始波形编号",
         "原始波形体积(MB)",
-        "64位校验码"
+        "64位校验码",
+        "数据来源"
       ];
       var dataRows = rowsToExport.map(function (r) {
         return [
@@ -3198,7 +3201,8 @@
           PROVISIONAL,
           rawLabel(r),
           r.rawSizeMB,
-          rawAvailable(r) ? r.checksum : null
+          rawAvailable(r) ? r.checksum : null,
+          r.isSimulated ? "模拟/演示样本" : "实测设备数据"
         ];
       });
 

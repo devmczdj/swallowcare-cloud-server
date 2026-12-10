@@ -130,6 +130,8 @@ function normalizeReport(item: UnknownRecord): Report | null {
       ? text(item.checksumTail)
       : text(item.checksum).slice(-4).toUpperCase(),
     note: text(item.summaryNote ?? item.summary_note),
+    isSimulated: boolean(item.isSimulated ?? item.is_simulated),
+    dataOrigin: text(item.dataOrigin ?? item.data_origin),
   }
 }
 
@@ -189,6 +191,8 @@ function normalizeRawFile(item: UnknownRecord): RawFile | null {
     collectedAt: formatBeijingDateTime(
       text(item.uploadedAt ?? item.collectedAt, "—")
     ),
+    isSimulated: boolean(item.isSimulated ?? item.is_simulated),
+    dataOrigin: text(item.dataOrigin ?? item.data_origin),
   }
 }
 

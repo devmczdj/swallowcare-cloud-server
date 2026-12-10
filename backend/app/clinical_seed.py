@@ -101,7 +101,6 @@ def _clean_4ch_channels(
         wet_hfr=wet_hfr,
         seed=seed,
     )
-    payload.pop("_provenance", None)
     return json.dumps(payload)
 
 
@@ -490,7 +489,7 @@ def seed_realistic_clinical_data(
         ),
     ])
 
-    # 7. Swallow Sessions (all is_simulated=False, real_device / sd_offline_import)
+    # 7. Swallow Sessions (all explicitly marked as simulated demonstration data)
     def add_session(
         *,
         code: str,
@@ -499,7 +498,6 @@ def seed_realistic_clinical_data(
         meal_label: str,
         started_at: datetime,
         source_mode: str = "usb_realtime",
-        data_origin: str = "real_device",
         sync_status: str = "synced",
         is_offline_capture: bool = False,
         abnormal_shutdown: bool = False,
@@ -539,8 +537,8 @@ def seed_realistic_clinical_data(
             meal_slot=meal_slot,
             meal_label=meal_label,
             source_mode=source_mode,
-            data_origin=data_origin,
-            is_simulated=False,
+            data_origin="simulated",
+            is_simulated=True,
             sync_status=sync_status,
             is_offline_capture=is_offline_capture,
             abnormal_shutdown=abnormal_shutdown,
@@ -620,7 +618,7 @@ def seed_realistic_clinical_data(
     )
     s_1002_latest = add_session(
         code="SC-1002-01", patient_key="1002", meal_slot="lunch", meal_label="午餐 · 南瓜浓羹（SD 卡离线导入）",
-        started_at=now - timedelta(hours=2, minutes=10), source_mode="sd_offline_import", data_origin="sd_offline_import",
+        started_at=now - timedelta(hours=2, minutes=10), source_mode="sd_offline_import",
         sync_status="unsynced", is_offline_capture=True, abnormal_shutdown=True, ws_id="PC-WS-REHAB-02",
         total_swallows=18, avg_duration_s=1.18, max_duration_s=2.35, abnormal_event_count=2, smooth_rate_pct=78.0,
         swallow_grade="III", safety_score=58, latency_ms=465.0, total_duration_s=2.12, symmetry_pct=68.0, wet_voice_hfr=0.41,
@@ -728,8 +726,8 @@ def seed_realistic_clinical_data(
             host_utc_anchor=sess.started_at,
             server_received_at=sess.server_received_at,
             semg_uv_per_lsb=DEFAULT_SEMG_UV_PER_LSB,
-            data_origin=sess.data_origin,
-            is_simulated=False,
+            data_origin="simulated",
+            is_simulated=True,
             sync_status=sess.sync_status,
             is_offline_capture=sess.is_offline_capture,
             abnormal_shutdown=sess.abnormal_shutdown,
@@ -753,8 +751,8 @@ def seed_realistic_clinical_data(
                 window_sec=5.0,
                 sample_rate_hz=50,
                 emg_uv_per_lsb=DEFAULT_SEMG_UV_PER_LSB,
-                is_simulated=False,
-                data_origin=sess.data_origin,
+                is_simulated=True,
+                data_origin="simulated",
                 plugin_name="ws_dsp_v1.2.0",
                 peak_pressure_kpa=pkpa,
                 ai_category=cat,
@@ -849,8 +847,8 @@ def seed_realistic_clinical_data(
             storage_uri=f"local://raw_files/{fcode}.csv",
             hw_ts_start_us=120_000_000,
             hw_ts_end_us=980_000_000,
-            is_simulated=False,
-            data_origin=sess.data_origin,
+            is_simulated=True,
+            data_origin="simulated",
             sync_status=sess.sync_status,
             abnormal_shutdown=sess.abnormal_shutdown,
             uploaded_at=sess.server_received_at,

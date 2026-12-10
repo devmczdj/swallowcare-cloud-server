@@ -2507,6 +2507,22 @@ def test_clinical_seed_builds_isolated_multi_institution_dataset_and_verifiable_
             assert hub["summary"]["department_count"] == 2
             assert hub["summary"]["device_total"] == 9
             assert hub["summary"]["patient_count"] == 8
+            assert hub["reports"]
+            assert all(row["isSimulated"] is True and row["dataOrigin"] == "simulated" for row in hub["reports"])
+            assert hub["raw_files"]
+            assert all(row["isSimulated"] is True and row["dataOrigin"] == "simulated" for row in hub["raw_files"])
+
+            export_real = tc.get(
+                "/api/v1/hospital/research/export?fmt=json&exclude_simulated=true",
+                headers=_headers(li_token),
+            ).json()
+            assert export_real["record_count"] == 0
+            export_all = tc.get(
+                "/api/v1/hospital/research/export?fmt=json&exclude_simulated=false",
+                headers=_headers(li_token),
+            ).json()
+            assert export_all["records"]
+            assert all(row["is_simulated"] is True for row in export_all["records"])
 
             dl = tc.get("/api/v1/workstation/raw-files/RAW-1001-03/download", headers=_headers(admin_token))
             assert dl.status_code == 200

@@ -148,6 +148,8 @@ test("normalizes live operation_logs actionType, rawFileAvailable, and deptId sc
         rawFileAvailable: false,
         checksumTail: "9A1B",
         collectedAt: "2026-12-06T08:00:00Z",
+        isSimulated: true,
+        dataOrigin: "simulated",
       },
     ],
     devices: [
@@ -156,7 +158,7 @@ test("normalizes live operation_logs actionType, rawFileAvailable, and deptId sc
       { deviceSn: "NS-002", deptId: "ORG-A", deptName: "协作科室", lastHeartbeatAt: null },
     ],
     raw_files: [
-      { fileCode: "RAW-A", deptId: "ORG-A", deptName: "协作科室", syncStatus: "synced", integrityVerified: true, hasDiskBytes: true },
+      { fileCode: "RAW-A", deptId: "ORG-A", deptName: "协作科室", syncStatus: "synced", integrityVerified: true, hasDiskBytes: true, isSimulated: true, dataOrigin: "simulated" },
       { fileCode: "RAW-U", deptId: "unassigned", deptName: "协作科室", syncStatus: "synced", integrityVerified: true, hasDiskBytes: true },
     ],
     members: [
@@ -171,6 +173,10 @@ test("normalizes live operation_logs actionType, rawFileAvailable, and deptId sc
 
   assert.ok(realShape)
   assert.equal(realShape.reports[0].rawFileAvailable, false)
+  assert.equal(realShape.reports[0].isSimulated, true)
+  assert.equal(realShape.reports[0].dataOrigin, "simulated")
+  assert.equal(realShape.rawFiles[0].isSimulated, true)
+  assert.equal(realShape.rawFiles[0].dataOrigin, "simulated")
   assert.deepEqual(realShape.auditEntries.map((entry) => entry.action), ["定稿", "上传"])
   assert.deepEqual(scopedDevices(realShape, "ORG-A").map((d) => d.id), ["NS-001", "NS-002"])
   assert.deepEqual(scopedRawFiles(realShape, "ORG-A").map((f) => f.id), ["RAW-A"])
@@ -182,5 +188,7 @@ test("normalizes live operation_logs actionType, rawFileAvailable, and deptId sc
 
   const csv = buildReportCsv(realShape.reports[0])
   assert.match(csv, /"'=张\*国"/)
+  assert.match(csv, /数据来源/)
+  assert.match(csv, /模拟\/演示样本/)
   assert.equal(sanitizeDownloadFilename("RPT-1-张*国/测试\n.csv"), "RPT-1-张_国_测试_.csv")
 })

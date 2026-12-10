@@ -35,6 +35,8 @@ export type Report = {
   rawSizeMB: number | null
   checksumTail: string
   note?: string
+  isSimulated?: boolean
+  dataOrigin?: string
 }
 
 export type Device = {
@@ -58,6 +60,8 @@ export type RawFile = {
   checksumTail: string
   status: "archived" | "reupload_pending" | "verification_failed"
   collectedAt: string
+  isSimulated?: boolean
+  dataOrigin?: string
 }
 
 export type AuditEntry = {
@@ -223,6 +227,7 @@ export function buildReportCsv(report: Report): string {
     ["肌肉响应（秒）", report.muscleResponseSec?.toFixed(2) ?? "—"],
     ["最高咽后残留水声", report.residueSound?.toFixed(2) ?? "—"],
     ["校验尾号", report.checksumTail || "—"],
+    ["数据来源", report.isSimulated ? "模拟/演示样本" : "实测设备数据"],
   ]
   return `\ufeff${rows
     .map((row) => row.map((cell) => escapeCsvCell(cell)).join(","))

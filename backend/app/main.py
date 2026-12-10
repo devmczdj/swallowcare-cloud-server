@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
+from .algorithm_plugin import format_data_watermark
 from .config import (
     APP_ENV,
     APP_NAME,
@@ -339,6 +340,9 @@ def _build_cloud_hub_live_data(db: Session) -> dict:
             "checksum": checksum,
             "checksumTail": checksum[-4:] if checksum else None,
             "summaryNote": report.get("summary") if isinstance(report.get("summary"), str) else None,
+            "isSimulated": bool(sess.is_simulated),
+            "dataOrigin": sess.data_origin,
+            "watermarkLabel": format_data_watermark(sess.is_simulated, sess.data_origin),
         })
 
     bindings_by_dev_patient: dict[tuple[str, int], list[dict]] = {}
@@ -421,6 +425,9 @@ def _build_cloud_hub_live_data(db: Session) -> dict:
             "uploadedAt": utc_iso(rf.uploaded_at),
             "downloadUrl": f"/api/v1/workstation/raw-files/{rf.file_code}/download",
             "hasDiskBytes": raw_disk_ok.get(rf.id, False),
+            "isSimulated": bool(rf.is_simulated),
+            "dataOrigin": rf.data_origin,
+            "watermarkLabel": format_data_watermark(rf.is_simulated, rf.data_origin),
         })
 
     members = []
