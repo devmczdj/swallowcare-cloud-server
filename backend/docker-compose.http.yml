@@ -1,9 +1,13 @@
-# Override for HTTP port 80 deployment before a domain and SSL certificate are bound:
+# Override for loopback-only HTTP verification before a domain and SSL certificate are bound.
+# The port is intentionally bound to 127.0.0.1 so it cannot be exposed directly to the public internet.
+# Access it locally on the server or through an SSH tunnel:
+#   ssh -L 8080:127.0.0.1:8080 <user>@<server>
+# Remote/public deployments must use HTTPS 443 via docker-compose.yml + nginx/swallowcare.conf.
 #   docker compose -f docker-compose.yml -f docker-compose.http.yml up -d
 services:
   nginx:
     ports: !override
-      - "80:80"
+      - "127.0.0.1:8080:80"
     volumes: !override
       - ./nginx/swallowcare-http.conf:/etc/nginx/conf.d/default.conf:ro
       - ../coss-ui/dist:/usr/share/nginx/html/preview:ro

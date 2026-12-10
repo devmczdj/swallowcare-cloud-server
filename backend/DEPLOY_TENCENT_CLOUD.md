@@ -48,6 +48,22 @@ docker compose up -d --build
 curl https://api.yourdomain.com/health
 ```
 
+### HTTP 仅限本机验证或 SSH 转发
+
+域名和 SSL 证书就绪前，可临时启用 HTTP 测试覆盖层：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.http.yml up -d --build
+```
+
+该覆盖层只把 Nginx 发布到 `127.0.0.1:8080`，不会监听公网 `80` 端口。可在服务器本机访问 `http://127.0.0.1:8080/health`，或通过 SSH 转发后在自己电脑打开：
+
+```bash
+ssh -L 8080:127.0.0.1:8080 <user>@<server>
+```
+
+然后访问 `http://127.0.0.1:8080/`。如需公网或微信小程序访问，必须使用 `docker-compose.yml` 与 `nginx/swallowcare.conf` 暴露 HTTPS 443，禁止把 HTTP 测试入口直接开放到公网。
+
 ---
 
 ## 4. 微信公众平台后台配置（导师账号就绪后操作）
