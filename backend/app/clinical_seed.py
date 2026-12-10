@@ -16,7 +16,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .config import RAW_STORAGE_DIR
@@ -147,6 +146,20 @@ def seed_realistic_clinical_data(
         admin_password=admin_password,
         staff_password=staff_password,
     )
+    if allow_staging_demo:
+        existing_counts = {
+            "Organization": db.query(Organization).count(),
+            "User": db.query(User).count(),
+            "Patient": db.query(Patient).count(),
+            "Device": db.query(Device).count(),
+            "SwallowSession": db.query(SwallowSession).count(),
+            "RawDataFile": db.query(RawDataFile).count(),
+            "AuditLog": db.query(AuditLog).count(),
+        }
+        if any(existing_counts.values()):
+            raise RuntimeError(
+                "云端演示模式仅允许写入全新空库，检测到目标数据库已有数据，已拒绝写入"
+            )
     if db.query(Patient).filter(Patient.patient_code == "#1001").first() is not None:
         return False
 
@@ -1074,13 +1087,12 @@ def main() -> None:
     )
 
     if args.reset:
-        if engine.dialect.name == "mysql":
-            with engine.begin() as conn:
-                conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
-                Base.metadata.drop_all(bind=conn)
-                conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
-        else:
-            Base.metadata.drop_all(bind=engine)
+        assert_local_sqlite_seed_allowed("演示库重置")
+        if args.allow_staging_demo:
+            raise RuntimeError(
+                "云端演示模式禁止执行 --reset 清空数据库，仅允许向专用空库写入"
+            )
+        Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     from .phase2_migration import (
         ensure_clinical_scale_proxy_columns,

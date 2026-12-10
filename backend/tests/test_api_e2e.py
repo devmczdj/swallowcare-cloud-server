@@ -3146,6 +3146,7 @@ def test_bootstrap_admin_production_idempotent_and_login(tmp_path):
 
 
 def test_clinical_seed_staging_demo_requires_double_opt_in_and_strong_passwords(tmp_path):
+    import sqlite3
     import subprocess
     import sys
 
@@ -3188,6 +3189,23 @@ def test_clinical_seed_staging_demo_requires_double_opt_in_and_strong_passwords(
         "SEED_ADMIN_PASSWORD": "SC-ProdAdm-9876",
         "SEED_STAFF_PASSWORD": "SC-ProdStf-5432",
     }
+
+    protected_db = tmp_path / "protected-reset.db"
+    with sqlite3.connect(protected_db) as connection:
+        connection.execute("CREATE TABLE organizations (id INTEGER PRIMARY KEY, org_code TEXT)")
+        connection.execute("INSERT INTO organizations (id, org_code) VALUES (1, 'ORG-KEEP')")
+
+    rejected_reset = subprocess.run(
+        [sys.executable, "-m", "app.clinical_seed", "--allow-staging-demo", "--reset"],
+        env={**good_env, "DATABASE_URL": f"sqlite:///{protected_db}"},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert rejected_reset.returncode != 0
+    with sqlite3.connect(protected_db) as connection:
+        assert connection.execute("SELECT org_code FROM organizations WHERE id=1").fetchone() == ("ORG-KEEP",)
+
     seeded = subprocess.run(
         [sys.executable, "-m", "app.clinical_seed", "--allow-staging-demo"],
         env=good_env,
@@ -3199,6 +3217,27 @@ def test_clinical_seed_staging_demo_requires_double_opt_in_and_strong_passwords(
     combined_out = seeded.stdout + seeded.stderr
     assert "SC-ProdAdm-9876" not in combined_out
     assert "SC-ProdStf-5432" not in combined_out
+
+    with sqlite3.connect(db_path) as connection:
+        before_counts = tuple(
+            connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("organizations", "users", "patients")
+        )
+    rejected_nonempty = subprocess.run(
+        [sys.executable, "-m", "app.clinical_seed", "--allow-staging-demo"],
+        env=good_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert rejected_nonempty.returncode != 0
+    assert "云端演示模式仅允许写入全新空库" in rejected_nonempty.stderr
+    with sqlite3.connect(db_path) as connection:
+        after_counts = tuple(
+            connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("organizations", "users", "patients")
+        )
+    assert after_counts == before_counts
 
     verify_script = (
         "from fastapi.testclient import TestClient\n"
