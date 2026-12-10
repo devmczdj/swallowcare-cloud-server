@@ -55,7 +55,7 @@
 | `POST` | `/api/v1/auth/wx-login` | 公开 | 微信 code 登录（开发环境支持 `demo_role` 快捷签发各角色测试 Token） |
 | `GET` | `/api/v1/auth/me` | 全登录角色 | 获取当前用户信息、绑定患者与隐私设置；患者本人账号额外返回 `profile`（出生年份资料） |
 | `PATCH` | `/api/v1/auth/me/profile` | 仅患者本人绑定账号 | 在个人资料中补录或更正出生年份（1920–2020）；家属与医护返回 `403` |
-| `POST` | `/api/v1/auth/accept-self-invite` | 公开（一次性邀请码） | 接受主照护人生成的本人邀请，创建 `role=patient` 账号并建立本人绑定 |
+| `POST` | `/api/v1/auth/accept-self-invite` | 公开（一次性邀请码 + 微信 code） | 接受主照护人生成的本人邀请，创建 `role=patient` 账号并建立本人绑定；请求体必须包含非空 `wx_code` |
 | `POST` | `/api/v1/auth/clinician-verify` | 登录用户 | 医护工牌与医院科室身份核验 |
 | `POST` | `/api/v1/devices/bind` | 登录用户 | 扫码机身 SN 绑定受试者并建立照护关系；绑定不收集出生年份，旧客户端携带 `birth_year` 时会被忽略 |
 | `GET` | `/api/v1/devices/{device_sn}/self-check` | 登录用户 | 查询终端通道状态、佩戴贴合与最近同步心跳 |
@@ -82,7 +82,9 @@
 - `GET /api/v1/auth/me` 的 `profile` 包含 `patient_id`、`birth_year`、`needs_birth_year`、`birth_year_updated_at`、`age`；家属与医护账号的 `profile` 为 `null`。
 - 每次实际修改都会更新 `patients.birth_year_updated_at` 并写入审计动作 `patient_birth_year_update`；审计只记录“患者本人更新了出生年份”，不保存具体年份。
 - 本人邀请码只保存 SHA-256 哈希，不保存明文；每位患者最多一个 `relation_role="patient"` 的本人绑定。
-- 接受邀请成功返回标准登录响应，并附带 `patient_id`、`profile`、`self_invite_accepted: true`。生产环境在接入微信 `jscode2session` 前返回 `501`，避免把任意临时 code 当已认证身份。
+- 接受邀请时必须提交 `invite_code`、非空 `wx_code` 与 `accept_consent`；服务端先校验 `wx_code`，缺失返回 `422`、仅含空白返回 `400`，且不会消费邀请码。
+- 接受邀请成功返回标准登录响应，并附带 `patient_id`、`profile`、`self_invite_accepted: true`；该 `wx_code` 对应同一开发环境账号，可用于后续 `POST /api/v1/auth/wx-login` 重新登录。
+- 生产环境在接入微信 `jscode2session` 前返回 `501`，避免把任意临时 code 当已认证身份。
 - 患者本人提交时，记录 `recorded_by_role: "patient"`、`on_behalf: false`。
 - 家属代填时，记录 `recorded_by_role: "family"`、`on_behalf: true`，并保存 `recorded_by_user_id`、`recorded_by_name` 与照护关系。
 - 护工代填同样保留 `recorded_by_role: "family"`，但 `payload_json.submitted_by.relation_role` 为 `caregiver`；医生端通过 `proxy_role` 显示“护工代填”，其余绑定显示“家属代填”。
