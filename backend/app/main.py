@@ -174,11 +174,12 @@ def _format_audit_log_for_cloud_web(
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    ensure_user_credential_columns(engine)
-    ensure_clinical_scale_proxy_columns(engine)
-    ensure_patient_birth_year_nullable(engine)
-    ensure_patient_birth_year_updated_at(engine)
+    if os.getenv("SWALLOWCARE_SKIP_STARTUP_MIGRATION") != "1":
+        Base.metadata.create_all(bind=engine)
+        ensure_user_credential_columns(engine)
+        ensure_clinical_scale_proxy_columns(engine)
+        ensure_patient_birth_year_nullable(engine)
+        ensure_patient_birth_year_updated_at(engine)
     if APP_ENV != "production":
         with SessionLocal() as db:
             seed_demo_data_if_empty(db)

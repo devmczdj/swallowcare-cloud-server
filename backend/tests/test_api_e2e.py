@@ -2280,7 +2280,7 @@ def test_phase2_real_markers_only_slice_explicitly_and_preserve_missing_channels
 def test_phase2_sqlite_migration_preserves_existing_rows_references_and_indexes(tmp_path):
     from sqlalchemy import create_engine, inspect
 
-    from app.phase2_migration import upgrade
+    from app.phase2_migration import _exec_add_column, upgrade
 
     engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
     with engine.begin() as connection:
@@ -2299,6 +2299,9 @@ def test_phase2_sqlite_migration_preserves_existing_rows_references_and_indexes(
         upgrade(engine)
         upgrade(engine)
         with engine.begin() as connection:
+            connection.exec_driver_sql("CREATE TABLE migration_probe (id INTEGER PRIMARY KEY)")
+            _exec_add_column(connection, "sqlite", "ALTER TABLE migration_probe ADD COLUMN note TEXT NULL")
+            _exec_add_column(connection, "sqlite", "ALTER TABLE migration_probe ADD COLUMN note TEXT NULL")
             assert connection.exec_driver_sql("SELECT * FROM swallow_sessions").one() == (1, 52.0)
             assert connection.exec_driver_sql("SELECT * FROM waveform_clips").one() == (2, 1, 34.0)
             assert connection.exec_driver_sql("SELECT * FROM prescriptions").one() == (4, "既有签名", "")
@@ -2349,7 +2352,7 @@ def test_phase2_sqlite_migration_adds_clinical_scale_proxy_columns(tmp_path):
         engine.dispose()
 
 
-def test_phase2_sqlite_migration_makes_patient_birth_year_nullable(tmp_path):
+def test_phase2_sqlite_migration_makes_patient_birth_year_nullable(tmp_path, monkeypatch):
     from sqlalchemy import create_engine, inspect
 
     from app.phase2_migration import upgrade
@@ -2384,8 +2387,14 @@ def test_phase2_sqlite_migration_makes_patient_birth_year_nullable(tmp_path):
                 "SELECT id, birth_year, full_name FROM patients ORDER BY id"
             ).all()
             assert rows == [(1, 1958, "既有患者"), (2, None, "待补录患者")]
+            assert inspect(connection).has_table("patient_self_invites")
     finally:
         engine.dispose()
+
+    monkeypatch.setenv("SWALLOWCARE_SKIP_STARTUP_MIGRATION", "1")
+    monkeypatch.setattr("app.main.seed_demo_data_if_empty", lambda _db: None)
+    with TestClient(app) as skipped:
+        assert skipped.get("/health").status_code == 200
 
 
 def test_real_password_login_works_in_production_and_rejects_bad_credentials(client, monkeypatch):

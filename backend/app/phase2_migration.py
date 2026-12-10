@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from sqlalchemy import inspect, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from .database import engine
 
@@ -21,6 +21,28 @@ SIGNATURE_COLUMNS = {"prescriptions": ("signed_by_doctor", "signed_by_slp")}
 
 def _quote(identifier: str) -> str:
     return '"' + identifier.replace('"', '""') + '"'
+
+
+def _is_duplicate_column_error(exc: Exception, dialect: str) -> bool:
+    message = str(exc).lower()
+    code = getattr(getattr(exc, "orig", None), "args", [None])[0]
+    if dialect == "mysql":
+        return code == 1060 or "duplicate column name" in message
+    if dialect == "sqlite":
+        return "duplicate column name" in message
+    if dialect == "postgresql":
+        return code in {42701, "42701"} or ("column" in message and "already exists" in message)
+    return False
+
+
+def _exec_add_column(connection, dialect: str, sql: str) -> None:
+    """Make an ADD COLUMN migration idempotent under concurrent worker startup."""
+    try:
+        connection.execute(text(sql))
+    except (OperationalError, ProgrammingError) as exc:
+        if _is_duplicate_column_error(exc, dialect):
+            return
+        raise
 
 
 def _sqlite_rebuild(db, table: str, nullable: tuple[str, ...], signatures: tuple[str, ...]) -> None:
@@ -92,15 +114,16 @@ def _upgrade_sqlite(database_engine) -> None:
 
 def ensure_user_credential_columns(database_engine) -> None:
     """Idempotently add username & password_hash columns to existing users tables."""
+    dialect = database_engine.dialect.name
     with database_engine.begin() as connection:
         inspector = inspect(connection)
         if not inspector.has_table("users"):
             return
         existing = {col["name"] for col in inspector.get_columns("users")}
         if "username" not in existing:
-            connection.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR(64) NULL"))
+            _exec_add_column(connection, dialect, "ALTER TABLE users ADD COLUMN username VARCHAR(64) NULL")
         if "password_hash" not in existing:
-            connection.execute(text("ALTER TABLE users ADD COLUMN password_hash VARCHAR(256) NULL"))
+            _exec_add_column(connection, dialect, "ALTER TABLE users ADD COLUMN password_hash VARCHAR(256) NULL")
         existing_indexes = {idx["name"] for idx in inspector.get_indexes("users")}
     if "ix_users_username" not in existing_indexes:
         try:
@@ -117,19 +140,30 @@ def ensure_user_credential_columns(database_engine) -> None:
 
 def ensure_clinical_scale_proxy_columns(database_engine) -> None:
     """Idempotently add family-proxy attribution columns to existing clinical scales."""
+    dialect = database_engine.dialect.name
     with database_engine.begin() as connection:
         inspector = inspect(connection)
         if not inspector.has_table("clinical_scales"):
             return
         existing = {col["name"] for col in inspector.get_columns("clinical_scales")}
         if "recorded_by_user_id" not in existing:
-            connection.execute(text("ALTER TABLE clinical_scales ADD COLUMN recorded_by_user_id INTEGER NULL"))
+            _exec_add_column(
+                connection,
+                dialect,
+                "ALTER TABLE clinical_scales ADD COLUMN recorded_by_user_id INTEGER NULL",
+            )
         if "recorded_by_name" not in existing:
-            connection.execute(text("ALTER TABLE clinical_scales ADD COLUMN recorded_by_name VARCHAR(64) NULL"))
+            _exec_add_column(
+                connection,
+                dialect,
+                "ALTER TABLE clinical_scales ADD COLUMN recorded_by_name VARCHAR(64) NULL",
+            )
         if "on_behalf" not in existing:
-            default = "FALSE" if database_engine.dialect.name == "postgresql" else "0"
-            connection.execute(
-                text(f"ALTER TABLE clinical_scales ADD COLUMN on_behalf BOOLEAN NOT NULL DEFAULT {default}")
+            default = "FALSE" if dialect == "postgresql" else "0"
+            _exec_add_column(
+                connection,
+                dialect,
+                f"ALTER TABLE clinical_scales ADD COLUMN on_behalf BOOLEAN NOT NULL DEFAULT {default}",
             )
 
 
@@ -197,10 +231,18 @@ def ensure_patient_birth_year_updated_at(database_engine) -> None:
         }.get(dialect)
         if column_type is None:
             raise RuntimeError(f"不支持的数据库方言 {dialect}")
-        connection.execute(text(f"ALTER TABLE patients ADD COLUMN birth_year_updated_at {column_type} NULL"))
+        _exec_add_column(
+            connection,
+            dialect,
+            f"ALTER TABLE patients ADD COLUMN birth_year_updated_at {column_type} NULL",
+        )
 
 
 def upgrade(database_engine) -> None:
+    from . import models  # noqa: F401 - register every metadata table before create_all
+    from .database import Base
+
+    Base.metadata.create_all(bind=database_engine)
     dialect = database_engine.dialect.name
     if dialect == "sqlite":
         _upgrade_sqlite(database_engine)
