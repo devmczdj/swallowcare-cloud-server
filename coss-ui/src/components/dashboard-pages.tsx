@@ -33,6 +33,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import {
+  dataWatermark,
   deviceStatusLabel,
   formatAge,
   latestDeviceHeartbeat,
@@ -587,6 +588,11 @@ export function RawFilesPage({
                         {file.fileName}
                       </span>
                     </span>
+                    {dataWatermark(file) && (
+                      <div className="mt-1">
+                        <Badge variant="outline">{dataWatermark(file)}</Badge>
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell>{file.subjectName}</TableCell>
                   <TableCell className="text-muted-foreground">
@@ -1012,6 +1018,11 @@ function ReportTable({
                   </span>
                 </span>
               </Button>
+              {dataWatermark(report) && (
+                <div className="mt-1">
+                  <Badge variant="outline">{dataWatermark(report)}</Badge>
+                </div>
+              )}
             </TableCell>
             <TableCell className="text-muted-foreground tabular-nums">
               {report.collectedAt}

@@ -37,6 +37,7 @@ export type Report = {
   note?: string
   isSimulated?: boolean
   dataOrigin?: string
+  watermarkLabel?: string
 }
 
 export type Device = {
@@ -62,6 +63,7 @@ export type RawFile = {
   collectedAt: string
   isSimulated?: boolean
   dataOrigin?: string
+  watermarkLabel?: string
 }
 
 export type AuditEntry = {
@@ -227,11 +229,34 @@ export function buildReportCsv(report: Report): string {
     ["肌肉响应（秒）", report.muscleResponseSec?.toFixed(2) ?? "—"],
     ["最高咽后残留水声", report.residueSound?.toFixed(2) ?? "—"],
     ["校验尾号", report.checksumTail || "—"],
-    ["数据来源", report.isSimulated ? "模拟/演示样本" : "实测设备数据"],
+    ["数据来源", formatDataSourceLabel(report)],
   ]
   return `\ufeff${rows
     .map((row) => row.map((cell) => escapeCsvCell(cell)).join(","))
     .join("\r\n")}`
+}
+
+export function dataWatermark(item: {
+  isSimulated?: boolean
+  dataOrigin?: string
+  watermarkLabel?: string
+}): string {
+  const explicit = item.watermarkLabel?.trim()
+  if (explicit) return explicit
+  if (item.dataOrigin === "open_dataset") return "[开源数据集 · 仅作开发验证]"
+  if (item.isSimulated || item.dataOrigin === "simulated") {
+    return "[模拟数据 · 仅供联调演示]"
+  }
+  if (item.dataOrigin === "sd_offline_import") return "[离线 SD 卡导入]"
+  return ""
+}
+
+export function formatDataSourceLabel(item: {
+  isSimulated?: boolean
+  dataOrigin?: string
+  watermarkLabel?: string
+}): string {
+  return dataWatermark(item) || "实测设备数据"
 }
 
 export function totalReports(departments: Department[]): number {

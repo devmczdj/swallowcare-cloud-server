@@ -3,7 +3,9 @@ import test from "node:test"
 
 import {
   buildReportCsv,
+  dataWatermark,
   formatAge,
+  formatDataSourceLabel,
   latestDeviceHeartbeat,
   latestTrendValue,
   sanitizeDownloadFilename,
@@ -19,6 +21,41 @@ import { normalizeLiveDashboard } from "./live-data.ts"
 test("formatAge distinguishes unregistered birth years", () => {
   assert.equal(formatAge(null), "未登记（待本人补录）")
   assert.equal(formatAge(70), "约 70 岁")
+})
+
+test("data source watermarks preserve provenance in exports", () => {
+  assert.equal(
+    dataWatermark({ isSimulated: true, dataOrigin: "simulated" }),
+    "[模拟数据 · 仅供联调演示]"
+  )
+  assert.equal(
+    dataWatermark({ isSimulated: false, dataOrigin: "open_dataset" }),
+    "[开源数据集 · 仅作开发验证]"
+  )
+  assert.equal(
+    dataWatermark({ isSimulated: false, dataOrigin: "sd_offline_import" }),
+    "[离线 SD 卡导入]"
+  )
+  assert.equal(
+    dataWatermark({ isSimulated: false, dataOrigin: "real_device" }),
+    ""
+  )
+  assert.equal(
+    formatDataSourceLabel({ isSimulated: false, dataOrigin: "open_dataset" }),
+    "[开源数据集 · 仅作开发验证]"
+  )
+  assert.equal(
+    formatDataSourceLabel({
+      isSimulated: false,
+      dataOrigin: "open_dataset",
+      watermarkLabel: "[自定义来源]",
+    }),
+    "[自定义来源]"
+  )
+  assert.equal(
+    formatDataSourceLabel({ isSimulated: false, dataOrigin: "real_device" }),
+    "实测设备数据"
+  )
 })
 
 const dashboard = normalizeLiveDashboard({
@@ -189,6 +226,14 @@ test("normalizes live operation_logs actionType, rawFileAvailable, and deptId sc
   const csv = buildReportCsv(realShape.reports[0])
   assert.match(csv, /"'=张\*国"/)
   assert.match(csv, /数据来源/)
-  assert.match(csv, /模拟\/演示样本/)
+  assert.match(csv, /模拟数据 · 仅供联调演示/)
+  const openDatasetCsv = buildReportCsv({
+    ...realShape.reports[0],
+    isSimulated: false,
+    dataOrigin: "open_dataset",
+    watermarkLabel: "[开源数据集 · 仅作开发验证]",
+  })
+  assert.match(openDatasetCsv, /开源数据集/)
+  assert.doesNotMatch(openDatasetCsv, /实测设备数据/)
   assert.equal(sanitizeDownloadFilename("RPT-1-张*国/测试\n.csv"), "RPT-1-张_国_测试_.csv")
 })

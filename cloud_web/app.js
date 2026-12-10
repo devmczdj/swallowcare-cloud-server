@@ -423,8 +423,26 @@
     return '<span class="status-badge is-muted">未提供状态</span>';
   }
 
-  function reportNotices() {
-    return '<p class="calm-notice report-notice">' + NON_DIAGNOSTIC + "</p>";
+  function sourceWatermark(item) {
+    if (!item) return "";
+    var explicit = item.watermarkLabel || item.watermark_label || "";
+    if (explicit) return explicit;
+    var origin = item.dataOrigin || item.data_origin || "";
+    if (origin === "open_dataset") return "[开源数据集 · 仅作开发验证]";
+    if (item.isSimulated || origin === "simulated") return "[模拟数据 · 仅供联调演示]";
+    if (origin === "sd_offline_import") return "[离线 SD 卡导入]";
+    return "";
+  }
+
+  function sourceExportLabel(item) {
+    return sourceWatermark(item).replace(/^\[|\]$/g, "") || "实测设备数据";
+  }
+
+  function reportNotices(rep) {
+    var watermark = sourceWatermark(rep);
+    return '<p class="calm-notice report-notice">' + NON_DIAGNOSTIC +
+      (watermark ? ' <span class="mini-tag">' + escapeHtml(watermark) + "</span>" : "") +
+      "</p>";
   }
 
   function rawAvailable(record) {
@@ -697,6 +715,7 @@
       "指标范围为" + PROVISIONAL,
       "报告编号：" + rep.reportId,
       "关联原始波形：" + rawLabel(rep),
+      "数据来源：" + sourceExportLabel(rep),
       "受试者：" + rep.subjectName,
       "协作科室：" + rep.deptName,
       "采集终端编号：" + rep.deviceId,
@@ -1598,7 +1617,7 @@
             detailCloseButton("report") +
           "</div>" +
         "</div>" +
-        reportNotices() +
+        reportNotices(rep) +
         '<div class="kv-grid">' +
           '<div class="kv-item">' +
             '<div class="kv-label">采集上传时间</div>' +
@@ -1661,7 +1680,7 @@
           "</div>" +
         "</div>" +
 
-        reportNotices() +
+        reportNotices(rep) +
         '<div class="a4-meta-grid">' +
           '<div class="kv-item"><div class="kv-label">受试者姓名</div><div class="kv-val"><strong>' + escapeHtml(rep.subjectName) + "</strong></div></div>" +
           '<div class="kv-item"><div class="kv-label">性别与年龄</div><div class="kv-val">' + escapeHtml(rep.gender) + ' / <span class="mono">' + ageLabel(rep.age) + "</span></div></div>" +
@@ -1868,7 +1887,9 @@
         '<div class="kv-grid">' +
           '<div class="kv-item">' +
             '<div class="kv-label">采集设备与来源</div>' +
-            '<div class="kv-val"><span class="mono">' + escapeHtml(rawFile.deviceId) + "</span> / " + escapeHtml(rawFile.operator) + "</div>" +
+            '<div class="kv-val"><span class="mono">' + escapeHtml(rawFile.deviceId) + "</span> / " + escapeHtml(rawFile.operator) +
+              (sourceWatermark(rawFile) ? ' <span class="mini-tag">' + escapeHtml(sourceWatermark(rawFile)) + "</span>" : "") +
+            "</div>" +
           "</div>" +
           '<div class="kv-item">' +
             '<div class="kv-label">上传登记时间</div>' +
@@ -2318,7 +2339,8 @@
         checksumTail: item.checksumTail || (checksum ? checksum.slice(-4) : null),
         summaryNote: item.summaryNote || item.summary_note || null,
         isSimulated: Boolean(item.isSimulated ?? item.is_simulated),
-        dataOrigin: item.dataOrigin || item.data_origin || ""
+        dataOrigin: item.dataOrigin || item.data_origin || "",
+        watermarkLabel: item.watermarkLabel || item.watermark_label || ""
       };
     }).filter(function (r) { return Boolean(r.reportId); });
 
@@ -2369,6 +2391,9 @@
         receivedChecksum: (hasDiskBytes && rf.integrityVerified) ? checksum : null,
         checksumTail: rf.checksumTail || (checksum ? checksum.slice(-4) : "—"),
         downloadUrl: rf.downloadUrl || null,
+        isSimulated: Boolean(rf.isSimulated ?? rf.is_simulated),
+        dataOrigin: rf.dataOrigin || rf.data_origin || "",
+        watermarkLabel: rf.watermarkLabel || rf.watermark_label || "",
         note: noteText
       };
     }).filter(function (f) { return Boolean(f.rawId); });
@@ -3202,7 +3227,7 @@
           rawLabel(r),
           r.rawSizeMB,
           rawAvailable(r) ? r.checksum : null,
-          r.isSimulated ? "模拟/演示样本" : "实测设备数据"
+          sourceExportLabel(r)
         ];
       });
 

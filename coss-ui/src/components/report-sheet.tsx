@@ -22,6 +22,7 @@ import {
 } from "@/components/dashboard-pages"
 import {
   buildReportCsv,
+  dataWatermark,
   formatAge,
   sanitizeDownloadFilename,
   type Report,
@@ -81,6 +82,9 @@ export function ReportSheet({
                   >
                     采集中断
                   </Badge>
+                )}
+                {dataWatermark(report) && (
+                  <Badge variant="outline">{dataWatermark(report)}</Badge>
                 )}
               </div>
             </div>

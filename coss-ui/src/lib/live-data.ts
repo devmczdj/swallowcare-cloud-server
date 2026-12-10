@@ -132,6 +132,7 @@ function normalizeReport(item: UnknownRecord): Report | null {
     note: text(item.summaryNote ?? item.summary_note),
     isSimulated: boolean(item.isSimulated ?? item.is_simulated),
     dataOrigin: text(item.dataOrigin ?? item.data_origin),
+    watermarkLabel: text(item.watermarkLabel ?? item.watermark_label),
   }
 }
 
@@ -193,6 +194,7 @@ function normalizeRawFile(item: UnknownRecord): RawFile | null {
     ),
     isSimulated: boolean(item.isSimulated ?? item.is_simulated),
     dataOrigin: text(item.dataOrigin ?? item.data_origin),
+    watermarkLabel: text(item.watermarkLabel ?? item.watermark_label),
   }
 }
 
