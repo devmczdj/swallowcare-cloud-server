@@ -434,14 +434,21 @@
     return "";
   }
 
+  function sourceWatermarkTag(item, muted) {
+    var watermark = sourceWatermark(item);
+    return watermark
+      ? '<span class="mini-tag' + (muted ? " is-muted" : "") + '">' + escapeHtml(watermark) + "</span>"
+      : "";
+  }
+
   function sourceExportLabel(item) {
     return sourceWatermark(item).replace(/^\[|\]$/g, "") || "实测设备数据";
   }
 
   function reportNotices(rep) {
-    var watermark = sourceWatermark(rep);
+    var watermarkTag = sourceWatermarkTag(rep, false);
     return '<p class="calm-notice report-notice">' + NON_DIAGNOSTIC +
-      (watermark ? ' <span class="mini-tag">' + escapeHtml(watermark) + "</span>" : "") +
+      (watermarkTag ? " " + watermarkTag : "") +
       "</p>";
   }
 
@@ -1563,6 +1570,7 @@
 
     byId("report-tbody").innerHTML = pageItems.map(function (rep) {
       var statusBadge = reportStatusBadge(rep.status);
+      var sourceTag = sourceWatermarkTag(rep, true);
       return (
         '<tr class="is-clickable ' + (rep.reportId === state.selectedReportId ? "is-selected" : "") + '" data-select-report="' + escapeHtml(rep.reportId) + '">' +
           "<td>" +
@@ -1574,7 +1582,7 @@
           '<td class="mono">' + escapeHtml(rep.deviceId) + "</td>" +
           '<td><span class="mono">' + numberLabel(rep.swallowCount, 0, " 次") + "</span></td>" +
           '<td><span class="mono">' + numberLabel(rep.avgDurationSec, 2, " 秒") + "</span></td>" +
-          "<td>" + statusBadge + "</td>" +
+          "<td>" + statusBadge + (sourceTag ? " " + sourceTag : "") + "</td>" +
         "</tr>"
       );
     }).join("");
@@ -1813,6 +1821,7 @@
 
     byId("raw-tbody").innerHTML = pageItems.map(function (f) {
       var statusCell = "";
+      var sourceTag = sourceWatermarkTag(f, true);
       if (f.status === "unavailable") {
         statusCell = '<span class="status-badge is-muted">无关联原件</span>';
       } else if (f.status === "reupload_pending") {
@@ -1832,7 +1841,7 @@
           "<td>" + escapeHtml(f.deptName) + "</td>" +
           "<td>" + sizeText + "</td>" +
           '<td class="mono">' + escapeHtml(f.checksumTail) + "</td>" +
-          "<td>" + statusCell + "</td>" +
+          "<td>" + statusCell + (sourceTag ? " " + sourceTag : "") + "</td>" +
         "</tr>"
       );
     }).join("");
@@ -1869,6 +1878,7 @@
         ? '<span class="status-badge is-attention"><span class="dot-cinnabar"></span>待重传</span>'
         : '<span class="status-badge is-muted">未核验</span>';
     var volumeDesc = archiveVolumes(rawFile);
+    var watermarkTag = sourceWatermarkTag(rawFile, false);
 
     byId("raw-detail-pane").innerHTML =
       '<div class="detail-block">' +
@@ -1888,7 +1898,7 @@
           '<div class="kv-item">' +
             '<div class="kv-label">采集设备与来源</div>' +
             '<div class="kv-val"><span class="mono">' + escapeHtml(rawFile.deviceId) + "</span> / " + escapeHtml(rawFile.operator) +
-              (sourceWatermark(rawFile) ? ' <span class="mini-tag">' + escapeHtml(sourceWatermark(rawFile)) + "</span>" : "") +
+              (watermarkTag ? " " + watermarkTag : "") +
             "</div>" +
           "</div>" +
           '<div class="kv-item">' +
