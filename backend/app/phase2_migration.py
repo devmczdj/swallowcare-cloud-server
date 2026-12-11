@@ -17,6 +17,20 @@ NULLABLE_COLUMNS = {
     "waveform_clips": ("peak_pressure_kpa",),
 }
 SIGNATURE_COLUMNS = {"prescriptions": ("signed_by_doctor", "signed_by_slp")}
+LEGACY_CLINICAL_SEED_SESSION_KEYS = frozenset(
+    (code, f"NS-{patient}:{code}:clinical")
+    for patient, codes in {
+        "1001": ("SC-1001-H01", "SC-1001-H02", "SC-1001-H03", "SC-1001-01", "SC-1001-02", "SC-1001-03"),
+        "1002": ("SC-1002-00", "SC-1002-01"),
+        "1003": ("SC-1003-01", "SC-1003-02", "SC-1003-03", "SC-1003-04"),
+        "1004": ("SC-1004-01",),
+        "1005": ("SC-1005-01", "SC-1005-02", "SC-1005-03", "SC-1005-04", "SC-1005-05", "SC-1005-06"),
+        "1006": ("SC-1006-01",),
+        "2001": ("SC-2001-01", "SC-2001-02"),
+        "2002": ("SC-2002-01", "SC-2002-02"),
+    }.items()
+    for code in codes
+)
 
 
 def _quote(identifier: str) -> str:
@@ -248,14 +262,19 @@ def ensure_clinical_seed_simulated_flags(database_engine) -> None:
         if not inspector.has_table("swallow_sessions"):
             return
         session_columns = {column["name"] for column in inspector.get_columns("swallow_sessions")}
-        if not {"id", "idempotency_key", "is_simulated", "data_origin"} <= session_columns:
+        if not {"id", "session_code", "idempotency_key", "is_simulated", "data_origin"} <= session_columns:
             return
+        seed_codes = sorted({code for code, _ in LEGACY_CLINICAL_SEED_SESSION_KEYS})
         seed_ids = [
             row[0]
             for row in connection.execute(
-                text("SELECT id FROM swallow_sessions WHERE idempotency_key LIKE :pattern"),
-                {"pattern": "%:clinical"},
+                text(
+                    "SELECT id, session_code, idempotency_key FROM swallow_sessions "
+                    "WHERE session_code IN :seed_codes"
+                ).bindparams(bindparam("seed_codes", expanding=True)),
+                {"seed_codes": seed_codes},
             ).all()
+            if (row[1], row[2]) in LEGACY_CLINICAL_SEED_SESSION_KEYS
         ]
         if not seed_ids:
             return

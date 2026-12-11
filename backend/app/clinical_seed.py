@@ -12,11 +12,13 @@ import hashlib
 import json
 import os
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
 from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from .config import RAW_STORAGE_DIR
@@ -88,22 +90,16 @@ def _resolve_seed_passwords(
     return admin_password, staff_password
 
 
-def _assert_staging_db_empty_readonly(database_engine) -> None:
+def _assert_staging_db_empty_readonly(bind) -> None:
     """Reject non-empty staging targets before any DDL can mutate a legacy database."""
-    with database_engine.connect() as connection:
+    context = nullcontext(bind) if isinstance(bind, Connection) else bind.connect()
+    with context as connection:
         inspector = inspect(connection)
-        for table in (
-            "organizations",
-            "users",
-            "patients",
-            "devices",
-            "swallow_sessions",
-            "raw_data_files",
-            "audit_logs",
-        ):
-            if inspector.has_table(table) and connection.execute(
-                text(f"SELECT 1 FROM {table} LIMIT 1")
-            ).first() is not None:
+        for table in inspector.get_table_names():
+            if table.startswith("sqlite_"):
+                continue
+            quoted_table = connection.dialect.identifier_preparer.quote(table)
+            if connection.execute(text(f"SELECT 1 FROM {quoted_table} LIMIT 1")).first() is not None:
                 raise RuntimeError(
                     "云端演示模式仅允许写入全新空库，检测到目标数据库已有数据，已拒绝写入"
                 )
@@ -168,19 +164,7 @@ def seed_realistic_clinical_data(
         staff_password=staff_password,
     )
     if allow_staging_demo:
-        existing_counts = {
-            "Organization": db.query(Organization).count(),
-            "User": db.query(User).count(),
-            "Patient": db.query(Patient).count(),
-            "Device": db.query(Device).count(),
-            "SwallowSession": db.query(SwallowSession).count(),
-            "RawDataFile": db.query(RawDataFile).count(),
-            "AuditLog": db.query(AuditLog).count(),
-        }
-        if any(existing_counts.values()):
-            raise RuntimeError(
-                "云端演示模式仅允许写入全新空库，检测到目标数据库已有数据，已拒绝写入"
-            )
+        _assert_staging_db_empty_readonly(db.connection())
     if db.query(Patient).filter(Patient.patient_code == "#1001").first() is not None:
         return False
 

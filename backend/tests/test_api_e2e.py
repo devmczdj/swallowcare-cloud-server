@@ -2474,8 +2474,8 @@ def test_phase2_migration_backfills_seed_provenance_without_touching_real_sessio
         db.add(device)
         db.flush()
         seed_session = SwallowSession(
-            session_code="LEGACY-SEED-SESSION",
-            idempotency_key="NS-LEGACY:SC-LEGACY:clinical",
+            session_code="SC-1001-03",
+            idempotency_key="NS-1001:SC-1001-03:clinical",
             patient_id=patient.id,
             device_sn=device.device_sn,
             meal_slot="lunch",
@@ -2493,7 +2493,17 @@ def test_phase2_migration_backfills_seed_provenance_without_touching_real_sessio
             data_origin="real_device",
             is_simulated=False,
         )
-        db.add_all([seed_session, real_session])
+        lookalike_session = SwallowSession(
+            session_code="WS-REAL-001",
+            idempotency_key="NS-9999:WS-REAL-001:clinical",
+            patient_id=patient.id,
+            device_sn=device.device_sn,
+            meal_slot="lunch",
+            meal_label="真实采集但键名相似",
+            data_origin="real_device",
+            is_simulated=False,
+        )
+        db.add_all([seed_session, real_session, lookalike_session])
         db.flush()
         stream = RecordingStream(
             stream_code="STR-LEGACY",
@@ -2504,6 +2514,16 @@ def test_phase2_migration_backfills_seed_provenance_without_touching_real_sessio
             is_simulated=False,
         )
         db.add(stream)
+        db.flush()
+        lookalike_stream = RecordingStream(
+            stream_code="STR-REAL",
+            session_id=lookalike_session.id,
+            patient_id=patient.id,
+            device_sn=device.device_sn,
+            data_origin="real_device",
+            is_simulated=False,
+        )
+        db.add(lookalike_stream)
         db.flush()
         db.add_all([
             WaveformClip(
@@ -2530,6 +2550,30 @@ def test_phase2_migration_backfills_seed_provenance_without_touching_real_sessio
                 data_origin="real_device",
                 is_simulated=False,
             ),
+            WaveformClip(
+                clip_code="CLIP-REAL",
+                session_id=lookalike_session.id,
+                patient_id=patient.id,
+                stream_id=lookalike_stream.id,
+                trigger_time_label="12:01:00",
+                ai_summary="真实切片",
+                channels_json="{}",
+                data_origin="real_device",
+                is_simulated=False,
+            ),
+            RawDataFile(
+                file_code="RAW-REAL",
+                organization_id=org.id,
+                session_id=lookalike_session.id,
+                stream_id=lookalike_stream.id,
+                patient_id=patient.id,
+                device_sn=device.device_sn,
+                file_name="real.csv",
+                sha256_checksum="b" * 64,
+                storage_uri="local://raw_files/RAW-REAL.csv",
+                data_origin="real_device",
+                is_simulated=False,
+            ),
         ])
         db.commit()
         doctor_id = doctor.id
@@ -2538,16 +2582,24 @@ def test_phase2_migration_backfills_seed_provenance_without_touching_real_sessio
     upgrade(db_engine)
 
     with TestingSession() as db:
-        seed = db.query(SwallowSession).filter_by(session_code="LEGACY-SEED-SESSION").one()
+        seed = db.query(SwallowSession).filter_by(session_code="SC-1001-03").one()
         real = db.query(SwallowSession).filter_by(session_code="REAL-DEVICE-SESSION").one()
+        lookalike = db.query(SwallowSession).filter_by(session_code="WS-REAL-001").one()
         assert seed.is_simulated is True and seed.data_origin == "simulated"
         assert real.is_simulated is False and real.data_origin == "real_device"
+        assert lookalike.is_simulated is False and lookalike.data_origin == "real_device"
         assert db.query(RecordingStream).filter_by(stream_code="STR-LEGACY").one().is_simulated is True
         assert db.query(WaveformClip).filter_by(clip_code="CLIP-LEGACY").one().is_simulated is True
         assert db.query(RawDataFile).filter_by(file_code="RAW-LEGACY").one().is_simulated is True
         assert db.query(RecordingStream).filter_by(stream_code="STR-LEGACY").one().data_origin == "simulated"
         assert db.query(WaveformClip).filter_by(clip_code="CLIP-LEGACY").one().data_origin == "simulated"
         assert db.query(RawDataFile).filter_by(file_code="RAW-LEGACY").one().data_origin == "simulated"
+        assert db.query(RecordingStream).filter_by(stream_code="STR-REAL").one().is_simulated is False
+        assert db.query(WaveformClip).filter_by(clip_code="CLIP-REAL").one().is_simulated is False
+        assert db.query(RawDataFile).filter_by(file_code="RAW-REAL").one().is_simulated is False
+        assert db.query(RecordingStream).filter_by(stream_code="STR-REAL").one().data_origin == "real_device"
+        assert db.query(WaveformClip).filter_by(clip_code="CLIP-REAL").one().data_origin == "real_device"
+        assert db.query(RawDataFile).filter_by(file_code="RAW-REAL").one().data_origin == "real_device"
 
     def _override_db():
         with TestingSession() as session:
@@ -2562,7 +2614,9 @@ def test_phase2_migration_backfills_seed_provenance_without_touching_real_sessio
                 headers=_headers(token),
             )
             assert exported.status_code == 200, exported.text
-            assert [row["session_code"] for row in exported.json()["records"]] == ["REAL-DEVICE-SESSION"]
+            assert {row["session_code"] for row in exported.json()["records"]} == {
+                "REAL-DEVICE-SESSION", "WS-REAL-001",
+            }
     finally:
         app.dependency_overrides.pop(get_db, None)
         db_engine.dispose()
@@ -2633,7 +2687,8 @@ def test_clinical_seed_builds_isolated_multi_institution_dataset_and_verifiable_
     from app import config
     from app.clinical_seed import seed_realistic_clinical_data
     from app.database import Base, get_db
-    from app.models import DailyCheckin, Organization, Patient, RawDataFile, User
+    from app.models import DailyCheckin, Organization, Patient, RawDataFile, SwallowSession, User
+    from app.phase2_migration import LEGACY_CLINICAL_SEED_SESSION_KEYS
     from app.routers import workstation as ws_router
 
     raw_dir = tmp_path / "raw_files"
@@ -2659,6 +2714,10 @@ def test_clinical_seed_builds_isolated_multi_institution_dataset_and_verifiable_
         assert db.query(DailyCheckin).filter_by(
             patient_id=patient_1001.id, checkin_date="2026-12-07",
         ).count() == 1
+        assert {
+            (session.session_code, session.idempotency_key)
+            for session in db.query(SwallowSession).all()
+        } == set(LEGACY_CLINICAL_SEED_SESSION_KEYS)
         rf = db.query(RawDataFile).filter_by(file_code="RAW-1001-03").one()
 
     def _override_db():
@@ -3501,3 +3560,37 @@ def test_clinical_seed_staging_rejects_nonempty_legacy_db_before_ddl(tmp_path):
         assert connection.execute(
             "SELECT id, full_name FROM patients"
         ).fetchall() == [(1, "既有患者")]
+
+
+def test_clinical_seed_staging_rejects_nonempty_auxiliary_table_before_ddl(tmp_path):
+    import sqlite3
+    import subprocess
+    import sys
+
+    db_path = tmp_path / "auxiliary-staging.db"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("CREATE TABLE alerts (id INTEGER PRIMARY KEY, status TEXT)")
+        connection.execute("INSERT INTO alerts (id, status) VALUES (1, 'pending')")
+
+    result = subprocess.run(
+        [sys.executable, "-m", "app.clinical_seed", "--allow-staging-demo"],
+        env={
+            **os.environ,
+            "SWALLOWCARE_ENV": "production",
+            "JWT_SECRET_KEY": "x" * 48,
+            "DATABASE_URL": f"sqlite:///{db_path}",
+            "SWALLOWCARE_RAW_STORAGE_DIR": str(tmp_path / "raw_files"),
+            "ALLOW_CLOUD_DEMO_SEED": "YES_STAGING_DEMO",
+            "SEED_ADMIN_PASSWORD": "SC-ProdAdm-9876",
+            "SEED_STAFF_PASSWORD": "SC-ProdStf-5432",
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode != 0
+    assert "云端演示模式仅允许写入全新空库" in result.stderr
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='users'"
+        ).fetchone() is None
