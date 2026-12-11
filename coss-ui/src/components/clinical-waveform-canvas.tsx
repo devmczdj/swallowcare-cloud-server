@@ -1,13 +1,29 @@
 import { useEffect, useRef, useState } from "react"
-import { Activity, CheckCircle2, FileWarning, ShieldAlert } from "lucide-react"
+import { Activity, CheckCircle2, FileCheck2, FileWarning, History, ShieldAlert } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardPanel } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
 import {
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  RULE_AI_CATEGORIES,
+  submitSessionFinalSignoff,
   submitWaveformReview,
   waveformSamples,
+  type FinalReportInfo,
+  type ReviewAuditItem,
   type WaveformClipItem,
   type WaveformPayload,
 } from "@/lib/clinical-data"
@@ -17,7 +33,10 @@ type ClinicalWaveformCanvasProps = {
   token: string
   waveforms: WaveformPayload
   canReview: boolean
+  canFinalize?: boolean
   finalized: boolean
+  finalReport?: FinalReportInfo | null
+  auditEntries?: ReviewAuditItem[]
   onReviewed: (message: string) => void
   onAuthExpired: (message: string) => void
   onError: (message: string) => void
@@ -186,7 +205,10 @@ export function ClinicalWaveformCanvas({
   token,
   waveforms,
   canReview,
+  canFinalize = false,
   finalized,
+  finalReport,
+  auditEntries = [],
   onReviewed,
   onAuthExpired,
   onError,
@@ -194,7 +216,56 @@ export function ClinicalWaveformCanvas({
   const [selectedClipId, setSelectedClipId] = useState<number | null>(null)
   const [reviewNote, setReviewNote] = useState("")
   const [submitting, setSubmitting] = useState(false)
+  const [signoffOpen, setSignoffOpen] = useState(false)
+  const [signoffOpinion, setSignoffOpinion] = useState("")
+  const [resolutions, setResolutions] = useState<Record<number, "accept" | "reject">>({})
+  const [signingOff, setSigningOff] = useState(false)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+
+  const ruleClips = waveforms.clips.filter((clip) =>
+    RULE_AI_CATEGORIES.has(clip.aiCategory)
+  )
+
+  function openSignoffDialog() {
+    const initial: Record<number, "accept" | "reject"> = {}
+    for (const clip of ruleClips) {
+      initial[clip.clipId] =
+        clip.reviewStatus === "artifact_dismissed" || clip.reviewStatus === "artifact"
+          ? "reject"
+          : "accept"
+    }
+    setResolutions(initial)
+    setSignoffOpinion("")
+    setSignoffOpen(true)
+  }
+
+  async function handleFinalSignoff() {
+    if (signingOff) return
+    setSigningOff(true)
+    try {
+      const signed = await submitSessionFinalSignoff(token, waveforms.sessionId, {
+        opinion: signoffOpinion.trim(),
+        resolutions: ruleClips.map((clip) => ({
+          clip_id: clip.clipId,
+          decision: resolutions[clip.clipId] ?? "accept",
+        })),
+      })
+      setSignoffOpen(false)
+      onReviewed(
+        `会话 ${waveforms.sessionCode} v${signed.recomputeVersion} 已签发临床定稿（${signed.signedBy}）。`
+      )
+    } catch (reason) {
+      const message =
+        reason instanceof Error ? reason.message : "临床定稿签发失败。"
+      if (reason instanceof Error && reason.name === "AuthExpiredError") {
+        onAuthExpired(message)
+      } else {
+        onError(message)
+      }
+    } finally {
+      setSigningOff(false)
+    }
+  }
 
   const activeClip =
     waveforms.clips.find((clip) => clip.clipId === selectedClipId) ??
@@ -260,10 +331,42 @@ export function ClinicalWaveformCanvas({
               <Badge variant="secondary">{waveforms.watermarkLabel}</Badge>
             )}
           </div>
-          <span className="text-[11px] text-muted-foreground">
-            会话 {waveforms.sessionCode} · v{waveforms.recomputeVersion}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              会话 {waveforms.sessionCode} · v{waveforms.recomputeVersion}
+            </span>
+            {canFinalize && !finalized && !finalReport && (
+              <Button onClick={openSignoffDialog} size="xs" variant="outline">
+                <FileCheck2 />
+                临床定稿签发
+              </Button>
+            )}
+          </div>
         </div>
+
+        {finalReport && (
+          <div className="rounded-lg border border-success/30 bg-success/8 px-3 py-2 text-xs leading-5">
+            <div className="flex flex-wrap items-center gap-2 font-medium text-success-foreground">
+              <FileCheck2 className="size-4 shrink-0" />
+              <span>
+                已签发临床定稿 · {finalReport.signedBy}（{finalReport.signedAt}）
+              </span>
+              <Badge className="font-mono" size="sm" variant="outline">
+                v{finalReport.recomputeVersion}
+              </Badge>
+            </div>
+            {finalReport.opinion && (
+              <p className="mt-1 text-foreground">
+                定稿意见：{finalReport.opinion}
+              </p>
+            )}
+            {finalReport.filename && (
+              <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                归档文件：{finalReport.filename}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="波形切片选择">
           {waveforms.clips.map((clip) => {
@@ -385,9 +488,140 @@ export function ClinicalWaveformCanvas({
                 )}
               </div>
             )}
+
+            <details className="rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+              <summary className="flex cursor-pointer items-center gap-1.5 font-medium select-none">
+                <History className="size-3.5 text-muted-foreground" />
+                <span>复核审计流水（{auditEntries.length} 条）</span>
+              </summary>
+              {auditEntries.length === 0 ? (
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  当前会话尚无双签波形复核留痕记录。
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-1.5 border-t pt-2">
+                  {auditEntries.map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="flex flex-wrap items-baseline justify-between gap-2 text-[11px]"
+                    >
+                      <span>
+                        <span className="font-medium text-foreground">
+                          {entry.reviewerName}
+                        </span>
+                        <span className="mx-1 text-muted-foreground">·</span>
+                        <span className="font-mono">{entry.clipCode}</span>
+                        <span className="mx-1 text-muted-foreground">·</span>
+                        <span>
+                          {reviewStatusLabel(entry.fromStatus).label} →{" "}
+                          {reviewStatusLabel(entry.toStatus).label}
+                        </span>
+                        {entry.reviewerNote && (
+                          <span className="ms-1.5 text-muted-foreground">
+                            （{entry.reviewerNote}）
+                          </span>
+                        )}
+                      </span>
+                      <span className="font-mono text-muted-foreground">
+                        {entry.createdAt}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </details>
           </>
         )}
       </CardPanel>
+
+      <Dialog onOpenChange={setSignoffOpen} open={signoffOpen}>
+        <DialogPopup className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>临床定稿签发（v{waveforms.recomputeVersion}）</DialogTitle>
+            <DialogDescription>
+              确认全部算法提示切片的处置结果并写入不可篡改审计账本；签发后本版本不可修改切片结论。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel className="space-y-4" scrollFade={false}>
+            {ruleClips.length === 0 ? (
+              <p className="rounded-lg border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+                当前会话无规则预警待处置切片，可直接填写定稿意见并签发。
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <Label>算法提示切片处置（共 {ruleClips.length} 条规则项）</Label>
+                <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                  {ruleClips.map((clip) => {
+                    const decision = resolutions[clip.clipId] ?? "accept"
+                    return (
+                      <div
+                        key={clip.clipId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-medium">
+                            #{clip.clipIndex} · {clip.triggerTimeLabel} ·{" "}
+                            {aiCategoryLabel(clip.aiCategory)}
+                          </p>
+                          <p className="truncate text-[11px] text-muted-foreground">
+                            {clip.clipCode} · {reviewStatusLabel(clip.reviewStatus).label}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 gap-1">
+                          <Button
+                            onClick={() =>
+                              setResolutions((prev) => ({
+                                ...prev,
+                                [clip.clipId]: "accept",
+                              }))
+                            }
+                            size="xs"
+                            type="button"
+                            variant={decision === "accept" ? "default" : "outline"}
+                          >
+                            接受提示
+                          </Button>
+                          <Button
+                            onClick={() =>
+                              setResolutions((prev) => ({
+                                ...prev,
+                                [clip.clipId]: "reject",
+                              }))
+                            }
+                            size="xs"
+                            type="button"
+                            variant={decision === "reject" ? "destructive" : "outline"}
+                          >
+                            拒绝/伪影
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="final-signoff-opinion">临床定稿复核意见</Label>
+              <Textarea
+                id="final-signoff-opinion"
+                onChange={(event) => setSignoffOpinion(event.target.value)}
+                placeholder="例如：结合床旁 V-VST 与四通道示波，建议维持 IDDSI 2 级并 1 周后复诊。"
+                rows={3}
+                value={signoffOpinion}
+              />
+            </div>
+          </DialogPanel>
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" />}>取消</DialogClose>
+            <Button loading={signingOff} onClick={() => void handleFinalSignoff()}>
+              <FileCheck2 />
+              确认签发定稿
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
     </Card>
   )
 }

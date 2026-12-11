@@ -17,6 +17,8 @@ import { cn } from "@/lib/utils"
 
 type ClinicalSessionHistoryCardProps = {
   sessions: SessionHistoryItem[]
+  activeSessionId?: number | null
+  onSelectSession?: (sessionId: number) => void
 }
 
 const PAGE_SIZE = 5
@@ -47,6 +49,8 @@ function buildPolylinePoints(
 
 export function ClinicalSessionHistoryCard({
   sessions,
+  activeSessionId,
+  onSelectSession,
 }: ClinicalSessionHistoryCardProps) {
   const [viewMode, setViewMode] = useState<"table" | "chart">("table")
   const [page, setPage] = useState(1)
@@ -168,12 +172,40 @@ export function ClinicalSessionHistoryCard({
                 {paged.pageItems.map((row) => {
                   const highLatency = row.latencyMs != null && row.latencyMs >= 380
                   const highHfr = row.wetVoiceHfr != null && row.wetVoiceHfr >= 0.45
+                  const isActive = activeSessionId === row.sessionId
                   return (
-                    <TableRow key={row.sessionId}>
+                    <TableRow
+                      key={row.sessionId}
+                      className={cn(
+                        onSelectSession && "cursor-pointer",
+                        isActive && "bg-primary/6 ring-1 ring-primary/20 ring-inset"
+                      )}
+                      onClick={() => onSelectSession?.(row.sessionId)}
+                    >
                       <TableCell className="whitespace-normal">
-                        <p className="text-xs font-medium text-foreground">
-                          {row.mealLabel}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {onSelectSession ? (
+                            <button
+                              className="text-left text-xs font-medium text-foreground underline-offset-2 hover:underline"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                onSelectSession(row.sessionId)
+                              }}
+                              type="button"
+                            >
+                              {row.mealLabel}
+                            </button>
+                          ) : (
+                            <span className="text-xs font-medium text-foreground">
+                              {row.mealLabel}
+                            </span>
+                          )}
+                          {isActive && (
+                            <Badge size="sm" variant="info">
+                              当前查阅
+                            </Badge>
+                          )}
+                        </div>
                         <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
                           {row.startedAt} · {row.sessionCode}
                         </p>
@@ -355,18 +387,24 @@ export function ClinicalSessionHistoryCard({
               {chronological.map((item, index) => {
                 const x = xAt(index)
                 const labelText = item.startedAt.slice(5, 10) || item.sessionCode
+                const isActive = activeSessionId === item.sessionId
+                const clickHint = onSelectSession ? " · 点击切换到该会话" : ""
                 return (
-                  <g key={item.sessionId}>
+                  <g
+                    key={item.sessionId}
+                    className={onSelectSession ? "cursor-pointer" : undefined}
+                    onClick={() => onSelectSession?.(item.sessionId)}
+                  >
                     {item.smoothRatePct != null && (
                       <circle
                         cx={x}
                         cy={yAt(item.smoothRatePct)}
                         fill="#2e535e"
-                        r="3.8"
-                        stroke="#ffffff"
-                        strokeWidth="1.5"
+                        r={isActive ? "5.2" : "3.8"}
+                        stroke={isActive ? "#b9791f" : "#ffffff"}
+                        strokeWidth={isActive ? "2" : "1.5"}
                       >
-                        <title>{`${item.startedAt} ${item.mealLabel} · 顺畅率 ${item.smoothRatePct}%`}</title>
+                        <title>{`${item.startedAt} ${item.mealLabel} · 顺畅率 ${item.smoothRatePct}%${clickHint}`}</title>
                       </circle>
                     )}
                     {item.safetyScore != null && (
@@ -374,16 +412,17 @@ export function ClinicalSessionHistoryCard({
                         cx={x}
                         cy={yAt(item.safetyScore)}
                         fill="#b9791f"
-                        r="3.5"
+                        r={isActive ? "4.8" : "3.5"}
                         stroke="#ffffff"
                         strokeWidth="1.5"
                       >
-                        <title>{`${item.startedAt} ${item.mealLabel} · 安全分 ${item.safetyScore}`}</title>
+                        <title>{`${item.startedAt} ${item.mealLabel} · 安全分 ${item.safetyScore}${clickHint}`}</title>
                       </circle>
                     )}
                     <text
-                      fill="#767069"
+                      fill={isActive ? "#1e293b" : "#767069"}
                       fontSize="10"
+                      fontWeight={isActive ? "600" : "400"}
                       textAnchor="middle"
                       x={x}
                       y={chartHeight - 10}

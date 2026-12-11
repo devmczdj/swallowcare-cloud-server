@@ -1,6 +1,9 @@
 import { formatBeijingDateTime } from "./dashboard-data.ts"
 import {
+  AuthExpiredError,
+  apiErrorMessage,
   boolean,
+  fetchWithTimeout,
   isRecord,
   number,
   numberOrNull,
@@ -383,6 +386,47 @@ export type TicketReplyResult = {
   workflowStage: string
 }
 
+export type TriageSortKey = "default" | "grade" | "smoothRate" | "suspected" | "tickets"
+export type SortDirection = "asc" | "desc"
+export type TriageQuickFilter = "electrode" | "shutdown" | "offline" | "tickets"
+
+export type ReviewAuditItem = {
+  id: number
+  reviewerName: string
+  createdAt: string
+  clipCode: string
+  fromStatus: string
+  toStatus: string
+  reviewerNote: string
+  recomputedPttS: number | null
+}
+
+export type SessionFinalSignoffPayload = {
+  opinion: string
+  resolutions: Array<{ clip_id: number; decision: "accept" | "reject" }>
+}
+
+export type SessionFinalSignoffResult = {
+  auditId: number
+  sessionId: number
+  recomputeVersion: number
+  signedAt: string
+  signedBy: string
+  signedByRole: string
+  opinion: string
+  archiveStatus: string
+  filename: string
+}
+
+export type ResearchExportResult = {
+  content: string
+  contentType: string
+  filename: string
+  recordCount: number
+}
+
+export const RULE_AI_CATEGORIES = new Set(["delay", "wet_voice", "wet_cough", "artifact"])
+
 export function isClinicianRole(role: string): boolean {
   return role === "doctor" || role === "slp" || role === "nurse" || role === "admin"
 }
@@ -453,7 +497,81 @@ export function clinicalQueueCounts(patients: TriagePatient[]) {
 }
 
 const LOCATION_STORAGE_KEY = "swallowcare.cossUi.location"
+const LOCATION_REMEMBER_KEY = "swallowcare.cossUi.locationRemember"
 const RECENT_PATIENTS_KEY = "swallowcare.cossUi.recentPatients"
+
+const GRADE_RANK: Record<string, number> = {
+  IV: 4,
+  III: 3,
+  II: 2,
+  I: 1,
+}
+
+export function applyTriageQuickFilters(
+  patients: TriagePatient[],
+  filters: ReadonlySet<TriageQuickFilter>
+): TriagePatient[] {
+  if (!filters.size) return patients
+  return patients.filter((patient) => {
+    for (const key of filters) {
+      if (key === "electrode" && !patient.electrodeDetached) return false
+      if (key === "shutdown" && !patient.latestAbnormalShutdown) return false
+      if (
+        key === "offline" &&
+        patient.deviceOnline === "online" &&
+        patient.pendingSyncCount <= 0 &&
+        !patient.latestIsOfflineCapture &&
+        patient.latestSyncStatus !== "unsynced"
+      ) {
+        return false
+      }
+      if (key === "tickets" && patient.pendingTickets <= 0) return false
+    }
+    return true
+  })
+}
+
+function compareNullableNumbers(
+  left: number | null,
+  right: number | null,
+  dir: SortDirection
+): number {
+  if (left === null && right === null) return 0
+  if (left === null) return 1
+  if (right === null) return -1
+  return dir === "asc" ? left - right : right - left
+}
+
+export function sortTriagePatients(
+  patients: TriagePatient[],
+  sortKey: TriageSortKey,
+  dir: SortDirection
+): TriagePatient[] {
+  if (sortKey === "default") return [...patients]
+  return [...patients].sort((a, b) => {
+    if (sortKey === "grade") {
+      const rankA = GRADE_RANK[a.currentGrade] ?? 0
+      const rankB = GRADE_RANK[b.currentGrade] ?? 0
+      return dir === "asc" ? rankA - rankB : rankB - rankA
+    }
+    if (sortKey === "smoothRate") {
+      return compareNullableNumbers(a.latestSmoothPct, b.latestSmoothPct, dir)
+    }
+    if (sortKey === "suspected") {
+      return compareNullableNumbers(
+        a.latestSuspectedCount,
+        b.latestSuspectedCount,
+        dir
+      )
+    }
+    if (sortKey === "tickets") {
+      return dir === "asc"
+        ? a.pendingTickets - b.pendingTickets
+        : b.pendingTickets - a.pendingTickets
+    }
+    return 0
+  })
+}
 
 export function searchClinicalPatients(
   patients: TriagePatient[],
@@ -551,7 +669,42 @@ export function buildClinicalLocations(
       count: meta.count,
     })
   }
+  if (wsMeta.size === 0 && hospitalCounts.size <= 1) {
+    const mdtCounts = new Map<string, { count: number; hospitalName: string }>()
+    for (const patient of patients) {
+      if (!patient.mdtGroup) continue
+      const existing = mdtCounts.get(patient.mdtGroup)
+      if (existing) {
+        existing.count += 1
+      } else {
+        mdtCounts.set(patient.mdtGroup, {
+          count: 1,
+          hospitalName: patient.hospitalName,
+        })
+      }
+    }
+    for (const [group, meta] of mdtCounts.entries()) {
+      options.push({
+        id: `mdt:${group}`,
+        label: group,
+        subtitle: meta.hospitalName || "MDT 诊疗组",
+        count: meta.count,
+      })
+    }
+  }
   return options
+}
+
+export function filterLocationsByQuery(
+  options: ClinicalLocationOption[],
+  query: string
+): ClinicalLocationOption[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!tokens.length) return options
+  return options.filter((option) => {
+    const haystack = `${option.label} ${option.subtitle} ${option.id}`.toLowerCase()
+    return tokens.every((token) => haystack.includes(token))
+  })
 }
 
 export function filterPatientsByLocation(
@@ -567,6 +720,10 @@ export function filterPatientsByLocation(
     const target = locationId.slice("ws:".length)
     return patients.filter((patient) => patient.workstationId === target)
   }
+  if (locationId.startsWith("mdt:")) {
+    const target = locationId.slice("mdt:".length)
+    return patients.filter((patient) => patient.mdtGroup === target)
+  }
   return patients
 }
 
@@ -580,21 +737,55 @@ export function filterTicketsByLocation(
   return tickets.filter((ticket) => allowedIds.has(ticket.patientId))
 }
 
-export function readStoredLocation(): string {
-  if (typeof sessionStorage === "undefined") return "all"
+export function isLocationRemembered(): boolean {
+  if (typeof localStorage === "undefined") return false
   try {
-    return sessionStorage.getItem(LOCATION_STORAGE_KEY) || "all"
+    return localStorage.getItem(LOCATION_REMEMBER_KEY) === "1"
   } catch {
-    return "all"
+    return false
   }
 }
 
-export function storeLocation(locationId: string): void {
-  if (typeof sessionStorage === "undefined") return
-  try {
-    sessionStorage.setItem(LOCATION_STORAGE_KEY, locationId || "all")
-  } catch {
-    // Ignore storage quota or private browsing errors.
+export function readStoredLocation(): string {
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      const sessionLoc = sessionStorage.getItem(LOCATION_STORAGE_KEY)
+      if (sessionLoc) return sessionLoc
+    } catch {
+      // Ignore storage errors and check remembered preference below.
+    }
+  }
+  if (typeof localStorage !== "undefined" && isLocationRemembered()) {
+    try {
+      return localStorage.getItem(LOCATION_STORAGE_KEY) || "all"
+    } catch {
+      return "all"
+    }
+  }
+  return "all"
+}
+
+export function storeLocation(locationId: string, remember?: boolean): void {
+  const normalized = locationId || "all"
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      sessionStorage.setItem(LOCATION_STORAGE_KEY, normalized)
+    } catch {
+      // Ignore storage quota or private browsing errors.
+    }
+  }
+  if (typeof localStorage !== "undefined" && remember !== undefined) {
+    try {
+      if (remember) {
+        localStorage.setItem(LOCATION_STORAGE_KEY, normalized)
+        localStorage.setItem(LOCATION_REMEMBER_KEY, "1")
+      } else {
+        localStorage.removeItem(LOCATION_STORAGE_KEY)
+        localStorage.removeItem(LOCATION_REMEMBER_KEY)
+      }
+    } catch {
+      // Ignore storage quota or private browsing errors.
+    }
   }
 }
 
@@ -774,9 +965,14 @@ export async function fetchTriage(token: string): Promise<TriagePayload> {
 
 export async function fetchPatientAssessment(
   token: string,
-  patientId: number
+  patientId: number,
+  sessionId?: number | null
 ): Promise<PatientAssessment | null> {
-  const payload = await requestJson(`/api/v1/hospital/patients/${patientId}/assessment`, {
+  const url =
+    sessionId != null
+      ? `/api/v1/hospital/patients/${patientId}/assessment?session_id=${encodeURIComponent(String(sessionId))}`
+      : `/api/v1/hospital/patients/${patientId}/assessment`
+  const payload = await requestJson(url, {
     token,
     cache: "no-store",
     allowNotFound: true,
@@ -1043,6 +1239,109 @@ export async function submitWaveformReview(
     reviewStatus: text(payload.review_status),
     reviewedBy: text(payload.reviewed_by),
     updatedTicketStatus: text(payload.updated_ticket_status),
+  }
+}
+
+export async function fetchReviewAudit(
+  token: string,
+  sessionId: number,
+  professional = false
+): Promise<ReviewAuditItem[]> {
+  const payload = await requestJson(
+    `/api/v1/hospital/sessions/${sessionId}/review-audit?professional=${professional ? "true" : "false"}`,
+    { token, cache: "no-store" }
+  )
+  if (!Array.isArray(payload)) return []
+  return payload.filter(isRecord).map((row) => ({
+    id: Math.round(number(row.id)),
+    reviewerName: text(row.reviewer_name, "医护人员"),
+    createdAt: formatBeijingDateTime(text(row.created_at, "—")),
+    clipCode: text(row.clip_code, "—"),
+    fromStatus: text(row.from_status, "—"),
+    toStatus: text(row.to_status, "—"),
+    reviewerNote: text(row.reviewer_note),
+    recomputedPttS: numberOrNull(row.recomputed_ptt_s),
+  }))
+}
+
+export async function submitSessionFinalSignoff(
+  token: string,
+  sessionId: number,
+  body: SessionFinalSignoffPayload
+): Promise<SessionFinalSignoffResult> {
+  const payload = await requestJson(`/api/v1/hospital/sessions/${sessionId}/final`, {
+    method: "POST",
+    token,
+    body: JSON.stringify(body),
+  })
+  if (!isRecord(payload)) throw new Error("定稿签发返回格式不正确。")
+  return {
+    auditId: Math.round(number(payload.audit_id)),
+    sessionId: Math.round(number(payload.session_id, sessionId)),
+    recomputeVersion: Math.round(number(payload.recompute_version, 1)),
+    signedAt: formatBeijingDateTime(text(payload.signed_at, "—")),
+    signedBy: text(payload.signed_by),
+    signedByRole: text(payload.signed_by_role),
+    opinion: text(payload.opinion),
+    archiveStatus: text(payload.archive_status),
+    filename: text(payload.filename),
+  }
+}
+
+export async function fetchResearchExport(
+  token: string,
+  options: {
+    fmt: "csv" | "json"
+    excludeSimulated: boolean
+    professional: boolean
+  }
+): Promise<ResearchExportResult> {
+  const params = new URLSearchParams({
+    fmt: options.fmt,
+    exclude_simulated: options.excludeSimulated ? "true" : "false",
+    professional: options.professional ? "true" : "false",
+  })
+  const response = await fetchWithTimeout(
+    `/api/v1/hospital/research/export?${params.toString()}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: options.fmt === "csv" ? "text/csv, application/json" : "application/json",
+      },
+      cache: "no-store",
+    }
+  )
+  if (response.status === 401) {
+    throw new AuthExpiredError("登录已失效，请重新登录。")
+  }
+  const rawText = await response.text()
+  let parsed: unknown
+  try {
+    parsed = rawText ? JSON.parse(rawText) : null
+  } catch {
+    parsed = null
+  }
+  if (!response.ok) {
+    throw new Error(apiErrorMessage(response.status, parsed, rawText))
+  }
+  const suffix = options.excludeSimulated ? "real" : "all"
+  if (options.fmt === "csv") {
+    const lines = rawText.trim() ? rawText.trim().split(/\r?\n/) : []
+    return {
+      content: rawText,
+      contentType: "text/csv;charset=utf-8",
+      filename: `swallowcare-research-${suffix}.csv`,
+      recordCount: Math.max(0, lines.length - 1),
+    }
+  }
+  const recordCount = isRecord(parsed)
+    ? Math.round(number(parsed.record_count))
+    : 0
+  return {
+    content: JSON.stringify(parsed ?? {}, null, 2),
+    contentType: "application/json;charset=utf-8",
+    filename: `swallowcare-research-${suffix}.json`,
+    recordCount,
   }
 }
 

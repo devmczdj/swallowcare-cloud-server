@@ -2,6 +2,7 @@ import {
   ChevronDown,
   LogIn,
   LogOut,
+  MapPin,
   RefreshCw,
   ShieldCheck,
 } from "lucide-react"
@@ -22,6 +23,8 @@ import type { AuthSession } from "@/lib/live-data"
 type AccountMenuProps = {
   auth: AuthSession | null
   syncing: boolean
+  activeLocationLabel?: string
+  onOpenLocationPicker?: () => void
   onGuide: () => void
   onLogin: () => void
   onLogout: () => void
@@ -35,6 +38,8 @@ function initials(name: string): string {
 export function AccountMenu({
   auth,
   syncing,
+  activeLocationLabel,
+  onOpenLocationPicker,
   onGuide,
   onLogin,
   onLogout,
@@ -84,9 +89,20 @@ export function AccountMenu({
           <div className="px-2 pb-2 text-xs text-muted-foreground">
             {auth.user.username}
             {auth.user.hospitalName ? ` · ${auth.user.hospitalName}` : " · 仅存不管算"}
+            {activeLocationLabel && (
+              <p className="mt-1 truncate text-[11px]">
+                执业诊区：{activeLocationLabel}
+              </p>
+            )}
           </div>
         </MenuGroup>
         <MenuSeparator />
+        {onOpenLocationPicker && (
+          <MenuItem onClick={onOpenLocationPicker}>
+            <MapPin />
+            切换执业诊区
+          </MenuItem>
+        )}
         <MenuItem onClick={onRefresh}>
           <RefreshCw className={syncing ? "animate-spin" : undefined} />
           同步实时数据

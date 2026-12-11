@@ -1,53 +1,83 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react"
-import { Check, ChevronDown, MapPin, Search, X } from "lucide-react"
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
+import {
+  Check,
+  ChevronDown,
+  CircleHelp,
+  Download,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  LayoutDashboard,
+  LayoutGrid,
+  MapPin,
+  Monitor,
+  Search,
+  ShieldCheck,
+  Stethoscope,
+  Ticket,
+  Users,
+  X,
+} from "lucide-react"
 
+import type { ViewId } from "@/components/navigation-list"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   CommandDialog,
   CommandDialogPopup,
   CommandFooter,
   CommandPanel,
 } from "@/components/ui/command"
+import {
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import {
   Popover,
   PopoverPopup,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   classifyTriageBucket,
+  fetchResearchExport,
+  filterLocationsByQuery,
+  isProfessionalReviewer,
   searchClinicalPatients,
   type ClinicalLocationOption,
   type TriagePatient,
 } from "@/lib/clinical-data"
-import { formatAge } from "@/lib/dashboard-data"
+import { formatAge, sanitizeDownloadFilename } from "@/lib/dashboard-data"
+import { AuthExpiredError } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
 
-type LocationPickerPopoverProps = {
-  options: ClinicalLocationOption[]
-  activeId: string
-  onSelect: (locationId: string) => void
+type LocationTriggerButtonProps = {
+  activeOption?: ClinicalLocationOption
+  onClick: () => void
 }
 
-export function LocationPickerPopover({
-  options,
-  activeId,
-  onSelect,
-}: LocationPickerPopoverProps) {
-  const [open, setOpen] = useState(false)
-  const activeOption =
-    options.find((option) => option.id === activeId) ?? options[0]
-
+export function LocationTriggerButton({
+  activeOption,
+  onClick,
+}: LocationTriggerButtonProps) {
   if (!activeOption) return null
-
   return (
-    <Popover onOpenChange={setOpen} open={open}>
-      <PopoverTrigger
+    <Tooltip>
+      <TooltipTrigger
         render={
           <Button
             aria-label="切换当前执业诊区"
-            className="h-8 max-w-60 gap-1.5 px-2.5 text-xs"
+            className="h-8 max-w-52 gap-1.5 px-2.5 text-xs sm:max-w-64"
+            onClick={onClick}
             size="sm"
             variant="outline"
           />
@@ -59,54 +89,540 @@ export function LocationPickerPopover({
           {activeOption.count}
         </Badge>
         <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-      </PopoverTrigger>
-      <PopoverPopup align="start" className="w-80 p-1.5">
-        <div className="px-2.5 py-1.5">
-          <p className="text-xs font-semibold text-foreground">
-            选择当前执业诊区 / 工作站上下文
-          </p>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
-            切换后即时联动分诊队列、MDT 工单与患者速搜范围
-          </p>
+      </TooltipTrigger>
+      <TooltipPopup>切换执业诊区</TooltipPopup>
+    </Tooltip>
+  )
+}
+
+type LocationPickerDialogProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  options: ClinicalLocationOption[]
+  activeId: string
+  displayName: string
+  initialRemember: boolean
+  onConfirm: (locationId: string, remember: boolean) => void
+}
+
+function LocationDialogBody({
+  options,
+  activeId,
+  displayName,
+  initialRemember,
+  onConfirm,
+}: Omit<LocationPickerDialogProps, "open" | "onOpenChange">) {
+  const [searchQuery, setSearchQuery] = useState("")
+  const [draftId, setDraftId] = useState(activeId)
+  const [draftRemember, setDraftRemember] = useState(initialRemember)
+  const checkboxId = useId()
+  const filtered = filterLocationsByQuery(options, searchQuery)
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>选择执业诊区</DialogTitle>
+        <DialogDescription>
+          当前账号：{displayName} · 切换后即时联动分诊队列、MDT 工单与患者速搜。
+        </DialogDescription>
+      </DialogHeader>
+
+      <DialogPanel className="space-y-3" scrollFade={false}>
+        <div className="relative">
+          <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            aria-label="搜索诊区、院区或工作站编号"
+            autoFocus
+            className="ps-8 pe-8"
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="搜索诊区、院区、MDT 分组或工位编号"
+            size="sm"
+            value={searchQuery}
+          />
+          {searchQuery && (
+            <Button
+              aria-label="清空诊区搜索"
+              className="absolute end-1 top-1/2 -translate-y-1/2"
+              onClick={() => setSearchQuery("")}
+              size="icon-xs"
+              variant="ghost"
+            >
+              <X />
+            </Button>
+          )}
         </div>
-        <div className="mt-1 space-y-0.5">
-          {options.map((option) => {
-            const selected = option.id === activeOption.id
-            return (
+
+        <div
+          aria-label="可选执业诊区列表"
+          className="max-h-64 space-y-1 overflow-y-auto rounded-lg border bg-muted/20 p-1.5"
+          role="radiogroup"
+        >
+          {filtered.length === 0 ? (
+            <p className="py-8 text-center text-xs text-muted-foreground">
+              未找到匹配的诊区或评估工作站。
+            </p>
+          ) : (
+            filtered.map((option) => {
+              const checked = option.id === draftId
+              const isCurrent = option.id === activeId
+              return (
+                <button
+                  key={option.id}
+                  aria-checked={checked}
+                  className={cn(
+                    "flex w-full items-start gap-2.5 rounded-md border border-transparent px-2.5 py-2 text-left transition-colors hover:bg-accent",
+                    checked && "border-primary/25 bg-accent/85"
+                  )}
+                  onClick={() => setDraftId(option.id)}
+                  role="radio"
+                  type="button"
+                >
+                  <span
+                    className={cn(
+                      "mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border",
+                      checked
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-muted-foreground/45 bg-background"
+                    )}
+                  >
+                    {checked && <span className="size-1.5 rounded-full bg-current" />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-xs font-medium text-foreground">
+                          {option.label}
+                        </span>
+                        {isCurrent && (
+                          <Badge size="sm" variant="info">
+                            当前
+                          </Badge>
+                        )}
+                      </div>
+                      <Badge className="shrink-0 tabular-nums" size="sm" variant="secondary">
+                        {option.count} 人
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                      {option.subtitle}
+                    </p>
+                  </div>
+                </button>
+              )
+            })
+          )}
+        </div>
+
+        <label
+          className="flex cursor-pointer items-center gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-xs text-foreground"
+          htmlFor={checkboxId}
+        >
+          <Checkbox
+            checked={draftRemember}
+            id={checkboxId}
+            onCheckedChange={(nextChecked) =>
+              setDraftRemember(Boolean(nextChecked))
+            }
+          />
+          <span>记住我的执业诊区（下次登录默认沿用）</span>
+        </label>
+      </DialogPanel>
+
+      <DialogFooter>
+        <DialogClose render={<Button variant="outline" />}>取消</DialogClose>
+        <Button onClick={() => onConfirm(draftId, draftRemember)}>确认切换</Button>
+      </DialogFooter>
+    </>
+  )
+}
+
+export function LocationPickerDialog({
+  open,
+  onOpenChange,
+  options,
+  activeId,
+  displayName,
+  initialRemember,
+  onConfirm,
+}: LocationPickerDialogProps) {
+  return (
+    <Dialog onOpenChange={onOpenChange} open={open}>
+      <DialogPopup className="max-w-md">
+        {open && (
+          <LocationDialogBody
+            key={`${activeId}-${String(initialRemember)}`}
+            activeId={activeId}
+            displayName={displayName}
+            initialRemember={initialRemember}
+            onConfirm={(nextId, remember) => {
+              onOpenChange(false)
+              onConfirm(nextId, remember)
+            }}
+            options={options}
+          />
+        )}
+      </DialogPopup>
+    </Dialog>
+  )
+}
+
+type AppSwitcherMenuProps = {
+  activeView: ViewId
+  isAdmin: boolean
+  canChangeLocation: boolean
+  canExportResearch: boolean
+  onSelectView: (view: ViewId) => void
+  onOpenLocationPicker: () => void
+  onOpenResearchExport: () => void
+  onOpenGuide: () => void
+}
+
+export function AppSwitcherMenu({
+  activeView,
+  isAdmin,
+  canChangeLocation,
+  canExportResearch,
+  onSelectView,
+  onOpenLocationPicker,
+  onOpenResearchExport,
+  onOpenGuide,
+}: AppSwitcherMenuProps) {
+  const [open, setOpen] = useState(false)
+
+  const clinicalApps: Array<{ id: ViewId; label: string; icon: typeof Stethoscope }> = [
+    { id: "triage", label: "临床分诊队列", icon: Stethoscope },
+    { id: "tickets", label: "MDT 预警工单", icon: Ticket },
+  ]
+  const adminApps: Array<{ id: ViewId; label: string; icon: typeof LayoutDashboard }> = [
+    { id: "overview", label: "数据总览", icon: LayoutDashboard },
+    { id: "devices", label: "设备管理", icon: Monitor },
+    { id: "reports", label: "评估报告", icon: FileText },
+    { id: "raw", label: "原始文件", icon: FolderOpen },
+    { id: "members", label: "成员与记录", icon: Users },
+  ]
+
+  function trigger(fn: () => void) {
+    setOpen(false)
+    fn()
+  }
+
+  return (
+    <Popover onOpenChange={setOpen} open={open}>
+      <PopoverTrigger
+        render={
+          <Button
+            aria-expanded={open}
+            aria-label="应用与工具切换"
+            size="icon-sm"
+            title="应用与工具切换"
+            variant={open ? "secondary" : "ghost"}
+          />
+        }
+      >
+        {open ? <X /> : <LayoutGrid />}
+      </PopoverTrigger>
+      <PopoverPopup align="end" className="w-64 p-1.5">
+        <div className="space-y-2">
+          <div>
+            <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+              临床与科研工作台
+            </p>
+            <div className="space-y-0.5">
+              {clinicalApps.map((item) => {
+                const Icon = item.icon
+                const active = activeView === item.id
+                return (
+                  <button
+                    key={item.id}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                      active && "bg-accent/85 font-semibold text-foreground"
+                    )}
+                    onClick={() => trigger(() => onSelectView(item.id))}
+                    type="button"
+                  >
+                    <Icon className={cn("size-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
+                    <span className="flex-1 truncate">{item.label}</span>
+                    {active && <Check className="size-3.5 text-primary" />}
+                  </button>
+                )
+              })}
+              {canChangeLocation && (
+                <button
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent"
+                  onClick={() => trigger(onOpenLocationPicker)}
+                  type="button"
+                >
+                  <MapPin className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="flex-1 truncate">切换执业诊区…</span>
+                </button>
+              )}
+              {canExportResearch && (
+                <button
+                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent"
+                  onClick={() => trigger(onOpenResearchExport)}
+                  type="button"
+                >
+                  <Download className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="flex-1 truncate">科研脱敏导出 (0-PII)…</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {isAdmin && (
+            <div className="border-t pt-1.5">
+              <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                平台数据中心
+              </p>
+              <div className="space-y-0.5">
+                {adminApps.map((item) => {
+                  const Icon = item.icon
+                  const active = activeView === item.id
+                  return (
+                    <button
+                      key={item.id}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                        active && "bg-accent/85 font-semibold text-foreground"
+                      )}
+                      onClick={() => trigger(() => onSelectView(item.id))}
+                      type="button"
+                    >
+                      <Icon className={cn("size-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
+                      <span className="flex-1 truncate">{item.label}</span>
+                      {active && <Check className="size-3.5 text-primary" />}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="border-t pt-1.5">
+            <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+              系统工具与帮助
+            </p>
+            <div className="space-y-0.5">
+              <a
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent"
+                href="/console/"
+              >
+                <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="flex-1 truncate">旧版临床控制台 (/console/)</span>
+              </a>
               <button
-                key={option.id}
-                className={cn(
-                  "flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-accent",
-                  selected && "bg-accent/75"
-                )}
-                onClick={() => {
-                  setOpen(false)
-                  if (option.id !== activeOption.id) onSelect(option.id)
-                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent"
+                onClick={() => trigger(onOpenGuide)}
                 type="button"
               >
-                <span className="mt-0.5 grid size-4 shrink-0 place-items-center text-primary">
-                  {selected && <Check className="size-3.5" />}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {option.label}
-                    </span>
-                    <Badge className="tabular-nums" size="sm" variant="secondary">
-                      {option.count}
-                    </Badge>
-                  </div>
-                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                    {option.subtitle}
-                  </p>
-                </div>
+                <CircleHelp className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="flex-1 truncate">使用引导与权限边界</span>
               </button>
-            )
-          })}
+            </div>
+          </div>
         </div>
       </PopoverPopup>
     </Popover>
+  )
+}
+
+type ResearchExportDialogProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  token: string
+  role: string
+  onAuthExpired: (message: string) => void
+  onNotice: (message: string, tone?: "default" | "error") => void
+}
+
+function triggerFileDownload(
+  content: string,
+  contentType: string,
+  filename: string
+) {
+  const blob = new Blob([content], { type: contentType })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement("a")
+  anchor.href = url
+  anchor.download = sanitizeDownloadFilename(filename)
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function ResearchExportBody({
+  token,
+  role,
+  onAuthExpired,
+  onNotice,
+  onClose,
+}: Omit<ResearchExportDialogProps, "open" | "onOpenChange"> & {
+  onClose: () => void
+}) {
+  const [fmt, setFmt] = useState<"csv" | "json">("csv")
+  const [excludeSimulated, setExcludeSimulated] = useState(true)
+  const [loading, setLoading] = useState(false)
+  const [emptyHint, setEmptyHint] = useState("")
+  const [error, setError] = useState("")
+  const checkboxId = useId()
+
+  async function handleExport() {
+    setLoading(true)
+    setError("")
+    setEmptyHint("")
+    try {
+      const result = await fetchResearchExport(token, {
+        fmt,
+        excludeSimulated,
+        professional: isProfessionalReviewer(role),
+      })
+      if (result.recordCount === 0) {
+        setEmptyHint(
+          "当前实测库暂无符合条件的可导出会话（演示种子会话已被排除）。如需验证导出格式，可取消勾选“排除模拟演示数据”后再导出。"
+        )
+        return
+      }
+      const body =
+        fmt === "csv" && !result.content.startsWith("\ufeff")
+          ? `\ufeff${result.content}`
+          : result.content
+      triggerFileDownload(body, result.contentType, result.filename)
+      onNotice(
+        `已导出 ${result.recordCount} 条 0-PII 科研脱敏记录（${result.filename}）。`
+      )
+      onClose()
+    } catch (reason) {
+      const message =
+        reason instanceof Error ? reason.message : "科研脱敏导出失败。"
+      if (reason instanceof AuthExpiredError) {
+        onClose()
+        onAuthExpired(message)
+        return
+      }
+      setError(message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>科研脱敏数据包导出（0-PII）</DialogTitle>
+        <DialogDescription>
+          按课题研究规范剥离姓名、手机号、OpenID 与院内病历号，仅保留匿名的 UUID 与生理标志物指标。
+        </DialogDescription>
+      </DialogHeader>
+
+      <DialogPanel className="space-y-4" scrollFade={false}>
+        <div className="space-y-1.5">
+          <Label>导出文件格式</Label>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                ["csv", "CSV 表格（推荐 SPSS / Excel）"],
+                ["json", "JSON 结构化数据"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                className={cn(
+                  "rounded-lg border px-3 py-2 text-left text-xs transition-colors hover:bg-accent",
+                  fmt === value && "border-primary bg-primary/6 font-semibold"
+                )}
+                onClick={() => setFmt(value)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <label
+          className="flex cursor-pointer items-start gap-2.5 rounded-lg border bg-muted/25 p-3 text-xs leading-5"
+          htmlFor={checkboxId}
+        >
+          <Checkbox
+            checked={excludeSimulated}
+            className="mt-0.5"
+            id={checkboxId}
+            onCheckedChange={(checked) => {
+              setExcludeSimulated(Boolean(checked))
+              setEmptyHint("")
+            }}
+          />
+          <div>
+            <p className="font-medium text-foreground">
+              排除模拟演示数据（防污染科研数据集）
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              开启后仅导出真实上位机或临床验证记录；联调演示库若全为模拟种子，将提示无实测记录。
+            </p>
+          </div>
+        </label>
+
+        <div className="flex items-start gap-2 rounded-lg border border-primary/15 bg-primary/5 p-3 text-[11px] leading-5 text-muted-foreground">
+          <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
+          <span>
+            隐私合规：导出结果包含来源水印（real_device / simulated / open_dataset）、离线与异常断电溯源列，不含任何明文 PII。
+          </span>
+        </div>
+
+        {emptyHint && (
+          <p
+            className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-xs leading-5 text-warning-foreground"
+            role="status"
+          >
+            {emptyHint}
+          </p>
+        )}
+
+        {error && (
+          <p
+            className="rounded-lg border border-destructive/25 bg-destructive/8 px-3 py-2 text-xs leading-5 text-destructive-foreground"
+            role="alert"
+          >
+            {error}
+          </p>
+        )}
+      </DialogPanel>
+
+      <DialogFooter>
+        <DialogClose render={<Button variant="outline" />}>关闭</DialogClose>
+        <Button loading={loading} onClick={() => void handleExport()}>
+          <Download />
+          立即导出 ({fmt.toUpperCase()})
+        </Button>
+      </DialogFooter>
+    </>
+  )
+}
+
+export function ResearchExportDialog({
+  open,
+  onOpenChange,
+  token,
+  role,
+  onAuthExpired,
+  onNotice,
+}: ResearchExportDialogProps) {
+  return (
+    <Dialog onOpenChange={onOpenChange} open={open}>
+      <DialogPopup className="max-w-md">
+        {open && (
+          <ResearchExportBody
+            onAuthExpired={onAuthExpired}
+            onClose={() => onOpenChange(false)}
+            onNotice={onNotice}
+            role={role}
+            token={token}
+          />
+        )}
+      </DialogPopup>
+    </Dialog>
   )
 }
 
@@ -266,9 +782,10 @@ export function GlobalPatientSearchDialog({
     <>
       <Button
         aria-label="全局患者速搜"
-        className="h-8 gap-2 px-2.5 text-xs text-muted-foreground"
+        className="h-8 gap-1.5 px-2 text-xs text-muted-foreground sm:px-2.5"
         onClick={openSearch}
         size="sm"
+        title="全局患者速搜 (/ 或 ⌘K)"
         variant="outline"
       >
         <Search className="size-3.5 shrink-0" />

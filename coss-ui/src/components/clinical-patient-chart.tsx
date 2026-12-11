@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  Check,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Copy,
   FileText,
+  History,
   Pill,
   RefreshCw,
   ShieldAlert,
@@ -34,12 +37,14 @@ import {
   fetchMdtTickets,
   fetchPatientAssessment,
   fetchPatientProfile,
+  fetchReviewAudit,
   fetchSessionWaveforms,
   isProfessionalReviewer,
   paginateItems,
   type MdtTicketItem,
   type PatientAssessment,
   type PatientProfile,
+  type ReviewAuditItem,
   type TriagePatient,
   type WaveformPayload,
 } from "@/lib/clinical-data"
@@ -104,12 +109,16 @@ export function ClinicalPatientChart({
 }: ClinicalPatientChartProps) {
   const [section, setSection] = useState<ChartSection>("summary")
   const [reloadSeq, setReloadSeq] = useState(0)
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [profile, setProfile] = useState<PatientProfile | null>(null)
   const [assessment, setAssessment] = useState<PatientAssessment | null>(null)
   const [waveforms, setWaveforms] = useState<WaveformPayload | null>(null)
+  const [reviewAudit, setReviewAudit] = useState<ReviewAuditItem[]>([])
   const [tickets, setTickets] = useState<MdtTicketItem[]>([])
+  const [copiedField, setCopiedField] = useState<"code" | "device" | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
 
   const [scalePages, setScalePages] = useState<Record<string, number>>({})
   const [rxPage, setRxPage] = useState(1)
@@ -121,31 +130,48 @@ export function ClinicalPatientChart({
   const [activeTicket, setActiveTicket] = useState<MdtTicketItem | null>(null)
 
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
     let cancelled = false
     const professional = isProfessionalReviewer(role)
     void (async () => {
       try {
         const [nextProfile, nextAssessment, allTickets] = await Promise.all([
           fetchPatientProfile(token, patientId),
-          fetchPatientAssessment(token, patientId),
+          fetchPatientAssessment(
+            token,
+            patientId,
+            professional ? selectedSessionId : null
+          ),
           fetchMdtTickets(token),
         ])
         if (cancelled) return
         const patientTickets = allTickets.tickets.filter(
           (item) => item.patientId === patientId
         )
+        const targetSessionId =
+          selectedSessionId ?? nextAssessment?.sessionId ?? null
         let nextWaveforms: WaveformPayload | null = null
-        if (nextAssessment?.sessionId) {
-          nextWaveforms = await fetchSessionWaveforms(
-            token,
-            nextAssessment.sessionId,
-            professional
-          )
+        let nextAudit: ReviewAuditItem[] = []
+        if (targetSessionId) {
+          const [wf, auditList] = await Promise.all([
+            fetchSessionWaveforms(token, targetSessionId, professional),
+            fetchReviewAudit(token, targetSessionId, professional).catch(
+              () => [] as ReviewAuditItem[]
+            ),
+          ])
           if (cancelled) return
+          nextWaveforms = wf
+          nextAudit = auditList
         }
         setProfile(nextProfile)
         setAssessment(nextAssessment)
         setWaveforms(nextWaveforms)
+        setReviewAudit(nextAudit)
         setTickets(patientTickets)
         setError(null)
       } catch (reason) {
@@ -164,7 +190,15 @@ export function ClinicalPatientChart({
     return () => {
       cancelled = true
     }
-  }, [onAuthExpired, patientId, reloadSeq, role, token])
+  }, [onAuthExpired, patientId, reloadSeq, role, selectedSessionId, token])
+
+  function copyValue(field: "code" | "device", value: string) {
+    if (!value) return
+    void navigator.clipboard?.writeText(value).catch(() => {})
+    setCopiedField(field)
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => setCopiedField(null), 1500)
+  }
 
   const openTicket =
     tickets.find(
@@ -314,9 +348,20 @@ export function ClinicalPatientChart({
                 <h2 className="text-base font-semibold tracking-tight">
                   {p.maskedName}
                 </h2>
-                <Badge className="font-mono" variant="outline">
-                  {p.patientCode}
-                </Badge>
+                <button
+                  aria-label="复制患者编号"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-sm border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-accent"
+                  onClick={() => copyValue("code", p.patientCode)}
+                  title="点击复制患者编号"
+                  type="button"
+                >
+                  <span>{p.patientCode}</span>
+                  {copiedField === "code" ? (
+                    <Check className="size-3 text-success-foreground" />
+                  ) : (
+                    <Copy className="size-3 text-muted-foreground" />
+                  )}
+                </button>
                 <span className="text-xs text-muted-foreground">
                   {p.gender} · {formatAge(p.age)}
                 </span>
@@ -344,14 +389,29 @@ export function ClinicalPatientChart({
                 <summary className="cursor-pointer select-none hover:text-foreground">
                   {p.diagnosis} · 设备 {p.deviceSn || "未绑定"}（展开更多临床元数据）
                 </summary>
-                <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+                  {p.deviceSn && (
+                    <button
+                      aria-label="复制设备编号"
+                      className="inline-flex items-center gap-1 font-mono text-foreground hover:underline"
+                      onClick={() => copyValue("device", p.deviceSn)}
+                      type="button"
+                    >
+                      <span>SN {p.deviceSn}</span>
+                      {copiedField === "device" ? (
+                        <Check className="size-3 text-success-foreground" />
+                      ) : (
+                        <Copy className="size-3 text-muted-foreground" />
+                      )}
+                    </button>
+                  )}
                   <span>近 14 日记录：{profile.homeAdherence.daysTracked} 天</span>
                   <span>
                     CTAR 依从率：{profile.homeAdherence.ctarAdherencePct}%
                   </span>
                   {assessment && (
                     <>
-                      <span>最新会话：{assessment.sessionCode}</span>
+                      <span>当前会话：{waveforms?.sessionCode ?? assessment.sessionCode}</span>
                       <span>接收时间：{assessment.serverReceivedAt}</span>
                       <span>复核状态：{assessment.aiReviewBadge}</span>
                     </>
@@ -419,6 +479,41 @@ export function ClinicalPatientChart({
             >
               切回所选诊区队列
             </Button>
+          </div>
+        )}
+
+        {selectedSessionId !== null && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/6 px-3.5 py-2 text-xs text-foreground"
+            role="status"
+          >
+            <span className="flex items-center gap-2">
+              <History className="size-4 shrink-0 text-primary" />
+              正在查阅历史监测会话{" "}
+              <span className="font-mono font-semibold">
+                {waveforms?.sessionCode ?? `#${selectedSessionId}`}
+              </span>
+              {!isProfessionalReviewer(role) &&
+                "（当前账号显示历史四通道波形，客观摘要仍保留最新会话）"}
+            </span>
+            <div className="flex items-center gap-1.5">
+              {section !== "waveforms" && (
+                <Button
+                  onClick={() => setSection("waveforms")}
+                  size="xs"
+                  variant="outline"
+                >
+                  查看四通道示波
+                </Button>
+              )}
+              <Button
+                onClick={() => setSelectedSessionId(null)}
+                size="xs"
+                variant="outline"
+              >
+                返回最新会话
+              </Button>
+            </div>
           </div>
         )}
 
@@ -670,7 +765,19 @@ export function ClinicalPatientChart({
                 </>
               )}
 
-              <ClinicalSessionHistoryCard sessions={profile.sessionHistory} />
+              <ClinicalSessionHistoryCard
+                activeSessionId={waveforms?.sessionId ?? assessment?.sessionId ?? null}
+                onSelectSession={(nextSessionId) => {
+                  const latestId = profile.sessionHistory[0]?.sessionId ?? null
+                  setSelectedSessionId(
+                    nextSessionId === latestId ? null : nextSessionId
+                  )
+                  if (!isProfessionalReviewer(role)) {
+                    setSection("waveforms")
+                  }
+                }}
+                sessions={profile.sessionHistory}
+              />
             </>
           )}
 
@@ -678,8 +785,15 @@ export function ClinicalPatientChart({
             <>
               {waveforms ? (
                 <ClinicalWaveformCanvas
+                  key={waveforms.sessionId}
+                  auditEntries={reviewAudit}
+                  canFinalize={isProfessionalReviewer(role)}
                   canReview={canReviewWaveform(role)}
-                  finalized={Boolean(assessment?.finalReport)}
+                  finalReport={assessment?.finalReport ?? null}
+                  finalized={Boolean(
+                    assessment?.finalReport &&
+                      assessment.finalReport.sessionId === waveforms.sessionId
+                  )}
                   onAuthExpired={onAuthExpired}
                   onError={(msg) => onNotice(msg, "error")}
                   onReviewed={handleSaved}

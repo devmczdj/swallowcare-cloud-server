@@ -13,8 +13,11 @@ import {
 import { AccountMenu } from "@/components/account-menu"
 import { GuideDialog, LoginDialog } from "@/components/app-dialogs"
 import {
+  AppSwitcherMenu,
   GlobalPatientSearchDialog,
-  LocationPickerPopover,
+  LocationPickerDialog,
+  LocationTriggerButton,
+  ResearchExportDialog,
 } from "@/components/clinical-command-bar"
 import { ClinicalPatientChart } from "@/components/clinical-patient-chart"
 import {
@@ -72,6 +75,7 @@ import {
   fetchTriage,
   filterPatientsByLocation,
   filterTicketsByLocation,
+  isLocationRemembered,
   readRecentPatientIds,
   readStoredLocation,
   recordRecentPatient,
@@ -165,6 +169,9 @@ export function App() {
   )
   const [scopeId, setScopeId] = useState(initialScope)
   const [locationId, setLocationId] = useState(readStoredLocation)
+  const [locationRemembered, setLocationRemembered] = useState(isLocationRemembered)
+  const [locationDialogOpen, setLocationDialogOpen] = useState(false)
+  const [researchExportOpen, setResearchExportOpen] = useState(false)
   const [recentPatientIds, setRecentPatientIds] = useState<number[]>(() =>
     readRecentPatientIds(5)
   )
@@ -315,6 +322,8 @@ export function App() {
     setSyncState("signed-out")
     setSyncError(null)
     setScopeId("all")
+    setLocationDialogOpen(false)
+    setResearchExportOpen(false)
     setSelectedReportId(null)
     setSelectedPatientId(null)
     setFocusRawId(null)
@@ -450,11 +459,13 @@ export function App() {
     navigate("triage", true)
   }
 
-  function handleSelectLocation(nextLocationId: string) {
+  function handleSelectLocation(nextLocationId: string, remember?: boolean) {
     setLocationId(nextLocationId)
-    storeLocation(nextLocationId)
+    if (remember !== undefined) setLocationRemembered(remember)
+    storeLocation(nextLocationId, remember)
     const option = locationOptions.find((item) => item.id === nextLocationId)
-    showNotice(`当前执业上下文已切换为「${option?.label ?? "全部诊区"}」。`)
+    const suffix = remember === true ? "（已记住为默认诊区）" : ""
+    showNotice(`当前执业上下文已切换为「${option?.label ?? "全部诊区"}」${suffix}。`)
   }
 
   function handleLogin(session: AuthSession) {
@@ -625,17 +636,17 @@ export function App() {
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-30 border-b bg-background/92 backdrop-blur-md">
-            <div className="flex min-h-16 items-center gap-2 px-4 lg:px-7">
-              <Button
-                aria-label="打开目录"
-                className={auth ? "lg:hidden" : "hidden"}
-                onClick={() => setMobileNavOpen(true)}
-                size="icon-sm"
-                variant="ghost"
-              >
-                <MenuIcon />
-              </Button>
+            <div className="flex min-h-16 items-center justify-between gap-3 px-4 lg:px-7">
               <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Button
+                  aria-label="打开目录"
+                  className={auth ? "lg:hidden" : "hidden"}
+                  onClick={() => setMobileNavOpen(true)}
+                  size="icon-sm"
+                  variant="ghost"
+                >
+                  <MenuIcon />
+                </Button>
                 <h1 className="truncate text-lg font-semibold tracking-[-0.025em] sm:text-xl">
                   {auth
                     ? activeView === "triage" && selectedPatientId !== null
@@ -644,93 +655,97 @@ export function App() {
                     : "咽安护工作台"}
                 </h1>
                 {auth && triage && (
-                  <div className="flex items-center gap-1.5">
-                    {locationOptions.length > 1 && (
-                      <LocationPickerPopover
-                        activeId={resolvedLocationId}
-                        onSelect={(nextLoc) =>
-                          requestSafeAction(() => handleSelectLocation(nextLoc))
-                        }
-                        options={locationOptions}
-                      />
-                    )}
-                    <GlobalPatientSearchDialog
-                      activeLocationId={resolvedLocationId}
-                      activeLocationLabel={activeLocationOption?.label ?? "全部诊区"}
-                      activePatientId={selectedPatientId}
-                      allPatients={allPatients}
-                      locationPatients={locationPatients}
-                      onSelectPatient={(nextPid) =>
-                        requestSafeAction(() => openPatientChart(nextPid))
-                      }
-                      recentPatientIds={recentPatientIds}
-                    />
-                  </div>
-                )}
-                {auth &&
-                  isAdmin &&
-                  !isClinicalView &&
-                  data.isLive &&
-                  data.departments.length > 0 && (
-                    <div className="hidden md:block">{scopeSelector()}</div>
-                  )}
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        aria-label={`同步状态：${syncCopy}`}
-                        size="icon-xs"
-                        variant="ghost"
-                      />
-                    }
-                  >
+                  <>
                     <span
-                      className={cn(
-                        "size-2 rounded-full",
-                        syncState === "live" && "bg-success",
-                        syncState === "syncing" && "animate-pulse bg-primary",
-                        syncState === "error" && "bg-destructive",
-                        syncState === "signed-out" && "bg-muted-foreground/35"
-                      )}
+                      aria-hidden="true"
+                      className="hidden h-4 w-px bg-border sm:inline-block"
                     />
-                  </TooltipTrigger>
-                  <TooltipPopup>{syncCopy}</TooltipPopup>
-                </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        aria-label="使用引导"
-                        onClick={() => setGuideOpen(true)}
-                        size="icon-xs"
-                        variant="ghost"
-                      />
-                    }
-                  >
-                    <CircleHelp />
-                  </TooltipTrigger>
-                  <TooltipPopup>使用引导</TooltipPopup>
-                </Tooltip>
-                <Button
-                  className="hidden 2xl:inline-flex"
-                  render={<a href="/console/" />}
-                  size="sm"
-                  variant="ghost"
-                >
-                  <Stethoscope />
-                  旧版控制台
-                </Button>
+                    <LocationTriggerButton
+                      activeOption={activeLocationOption}
+                      onClick={() => setLocationDialogOpen(true)}
+                    />
+                  </>
+                )}
               </div>
-              <AccountMenu
-                auth={auth}
-                onGuide={() => setGuideOpen(true)}
-                onLogin={() => setLoginOpen(true)}
-                onLogout={() => requestSafeAction(handleLogout)}
-                onRefresh={() => {
-                  if (auth) void loadLive(auth)
-                }}
-                syncing={syncState === "syncing"}
-              />
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {auth && triage && (
+                  <GlobalPatientSearchDialog
+                    activeLocationId={resolvedLocationId}
+                    activeLocationLabel={activeLocationOption?.label ?? "全部诊区"}
+                    activePatientId={selectedPatientId}
+                    allPatients={allPatients}
+                    locationPatients={locationPatients}
+                    onSelectPatient={(nextPid) =>
+                      requestSafeAction(() => openPatientChart(nextPid))
+                    }
+                    recentPatientIds={recentPatientIds}
+                  />
+                )}
+                {auth && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          aria-label={`${syncCopy}，点击立即刷新`}
+                          className="relative"
+                          onClick={() => void loadLive(auth)}
+                          size="icon-sm"
+                          variant="ghost"
+                        />
+                      }
+                    >
+                      <RefreshCw
+                        className={cn(
+                          "size-4",
+                          syncState === "syncing" && "animate-spin"
+                        )}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "absolute end-1 bottom-1 size-1.5 rounded-full ring-2 ring-background",
+                          syncState === "live" && "bg-success",
+                          syncState === "syncing" && "bg-primary",
+                          syncState === "error" && "bg-destructive",
+                          syncState === "signed-out" && "bg-muted-foreground/40"
+                        )}
+                      />
+                    </TooltipTrigger>
+                    <TooltipPopup>{syncCopy} · 点击刷新</TooltipPopup>
+                  </Tooltip>
+                )}
+                {auth && (
+                  <AppSwitcherMenu
+                    activeView={activeView}
+                    canChangeLocation={Boolean(triage)}
+                    canExportResearch={Boolean(triage)}
+                    isAdmin={isAdmin}
+                    onOpenGuide={() => setGuideOpen(true)}
+                    onOpenLocationPicker={() => setLocationDialogOpen(true)}
+                    onOpenResearchExport={() => setResearchExportOpen(true)}
+                    onSelectView={(nextView) =>
+                      requestSafeAction(() => navigate(nextView))
+                    }
+                  />
+                )}
+                <AccountMenu
+                  activeLocationLabel={
+                    triage ? (activeLocationOption?.label ?? "全部诊区") : undefined
+                  }
+                  auth={auth}
+                  onGuide={() => setGuideOpen(true)}
+                  onLogin={() => setLoginOpen(true)}
+                  onLogout={() => requestSafeAction(handleLogout)}
+                  onOpenLocationPicker={
+                    triage ? () => setLocationDialogOpen(true) : undefined
+                  }
+                  onRefresh={() => {
+                    if (auth) void loadLive(auth)
+                  }}
+                  syncing={syncState === "syncing"}
+                />
+              </div>
             </div>
           </header>
 
@@ -741,11 +756,25 @@ export function App() {
                 !isClinicalView &&
                 data.isLive &&
                 data.departments.length > 0 && (
-                  <div className="mb-5 flex items-center gap-2 md:hidden">
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      统计范围
-                    </span>
-                    <div className="min-w-0 flex-1">{scopeSelector()}</div>
+                  <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card/70 px-3.5 py-2.5">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">
+                        协作科室统计范围
+                      </span>
+                      <span>· 按授权组织架构过滤只读台账与设备</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {scopeSelector()}
+                      {scopeId !== "all" && (
+                        <Button
+                          onClick={() => setScopeId("all")}
+                          size="xs"
+                          variant="ghost"
+                        >
+                          查看全部
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 )}
               {!auth ? (
@@ -795,6 +824,7 @@ export function App() {
                           }
                           locationFiltered={resolvedLocationId !== "all"}
                           locationPatients={locationPatients}
+                          onOpenResearchExport={() => setResearchExportOpen(true)}
                           onResetLocation={() => handleSelectLocation("all")}
                           onSelectPatient={openPatientChart}
                           triage={triage}
@@ -829,6 +859,9 @@ export function App() {
                       onNavigate={(next) => navigate(next)}
                       onSelectReport={(report) =>
                         setSelectedReportId(report.id)
+                      }
+                      onSelectScope={(nextScope) =>
+                        setScopeId((prev) => (prev === nextScope ? "all" : nextScope))
                       }
                       scopeId={scopeId}
                     />
@@ -959,6 +992,29 @@ export function App() {
         open={loginOpen}
       />
       <GuideDialog onOpenChange={setGuideOpen} open={guideOpen} />
+      {auth && triage && (
+        <>
+          <LocationPickerDialog
+            activeId={resolvedLocationId}
+            displayName={auth.user.displayName}
+            initialRemember={locationRemembered}
+            onConfirm={(nextLoc, remember) =>
+              requestSafeAction(() => handleSelectLocation(nextLoc, remember))
+            }
+            onOpenChange={setLocationDialogOpen}
+            open={locationDialogOpen}
+            options={locationOptions}
+          />
+          <ResearchExportDialog
+            onAuthExpired={handleAuthExpired}
+            onNotice={showNotice}
+            onOpenChange={setResearchExportOpen}
+            open={researchExportOpen}
+            role={auth.user.role}
+            token={auth.token}
+          />
+        </>
+      )}
 
       {notice && (
         <div

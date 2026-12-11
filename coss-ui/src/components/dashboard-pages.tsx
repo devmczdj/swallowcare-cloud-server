@@ -58,6 +58,7 @@ type PageProps = {
   scopeId: string
   onSelectReport: (report: Report) => void
   onNavigate: (view: ViewId) => void
+  onSelectScope?: (scopeId: string) => void
 }
 
 export function OverviewPage({
@@ -65,6 +66,7 @@ export function OverviewPage({
   scopeId,
   onSelectReport,
   onNavigate,
+  onSelectScope,
 }: PageProps) {
   const departments = scopedDepartments(data, scopeId)
   const reports = scopedReports(data, scopeId)
@@ -206,7 +208,7 @@ export function OverviewPage({
               <Badge variant="outline">只读</Badge>
             </div>
             {data.departments.length ? (
-              <ul className="mt-4 space-y-3">
+              <ul className="mt-4 space-y-2">
                 {data.departments.map((department) => {
                   const percent = globalReportTotal
                     ? Math.round(
@@ -214,39 +216,58 @@ export function OverviewPage({
                       )
                     : 0
                   const active = department.id === scopeId
+                  const inner = (
+                    <>
+                      <span className="flex items-center justify-between gap-3 text-[13px]">
+                        <span className="truncate font-medium">
+                          {department.shortName}
+                        </span>
+                        <span className="shrink-0 text-muted-foreground tabular-nums">
+                          {department.reportCount} 份 · {percent}%
+                        </span>
+                      </span>
+                      <span
+                        aria-label={`${department.shortName}占 ${percent}%`}
+                        aria-valuemax={100}
+                        aria-valuemin={0}
+                        aria-valuenow={percent}
+                        className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted"
+                        role="progressbar"
+                      >
+                        <span
+                          className={cn(
+                            "block h-full rounded-full bg-primary/35",
+                            active && "bg-primary"
+                          )}
+                          style={{ width: `${Math.max(percent, 2)}%` }}
+                        />
+                      </span>
+                    </>
+                  )
                   return (
                     <li key={department.id}>
-                      <div
-                        className={cn(
-                          "w-full rounded-lg px-2.5 py-2",
-                          active && "bg-accent text-accent-foreground"
-                        )}
-                      >
-                        <span className="flex items-center justify-between gap-3 text-[13px]">
-                          <span className="truncate font-medium">
-                            {department.shortName}
-                          </span>
-                          <span className="shrink-0 text-muted-foreground tabular-nums">
-                            {department.reportCount} 份 · {percent}%
-                          </span>
-                        </span>
-                        <span
-                          aria-label={`${department.shortName}占 ${percent}%`}
-                          aria-valuemax={100}
-                          aria-valuemin={0}
-                          aria-valuenow={percent}
-                          className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted"
-                          role="progressbar"
+                      {onSelectScope ? (
+                        <button
+                          className={cn(
+                            "w-full cursor-pointer rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent/70",
+                            active && "bg-accent text-accent-foreground ring-1 ring-primary/25"
+                          )}
+                          onClick={() => onSelectScope(department.id)}
+                          title="点击筛选或取消筛选该协作科室"
+                          type="button"
                         >
-                          <span
-                            className={cn(
-                              "block h-full rounded-full bg-primary/35",
-                              active && "bg-primary"
-                            )}
-                            style={{ width: `${Math.max(percent, 2)}%` }}
-                          />
-                        </span>
-                      </div>
+                          {inner}
+                        </button>
+                      ) : (
+                        <div
+                          className={cn(
+                            "w-full rounded-lg px-2.5 py-2",
+                            active && "bg-accent text-accent-foreground"
+                          )}
+                        >
+                          {inner}
+                        </div>
+                      )}
                     </li>
                   )
                 })}
@@ -414,19 +435,72 @@ export function DevicesPage({
   data,
   scopeId,
 }: Pick<PageProps, "data" | "scopeId">) {
-  const devices = scopedDevices(data, scopeId)
-  const active = devices.filter((device) => device.status === "active").length
+  const [query, setQuery] = useState("")
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "active" | "idle" | "disabled"
+  >("all")
+  const allDevices = scopedDevices(data, scopeId)
+  const active = allDevices.filter((device) => device.status === "active").length
+  const normalizedQuery = query.trim().toLowerCase()
+  const devices = allDevices.filter((device) => {
+    const matchesStatus =
+      statusFilter === "all" || device.status === statusFilter
+    const matchesQuery =
+      !normalizedQuery ||
+      [device.id, device.deptName, device.station, device.firmware].some((field) =>
+        field.toLowerCase().includes(normalizedQuery)
+      )
+    return matchesStatus && matchesQuery
+  })
 
   return (
     <div className="space-y-6">
       <PageIntro description="设备归属、工位与同步状态。设备密钥和原始字节不在浏览器端保存。" />
       <div className="grid gap-3 sm:grid-cols-3">
-        <MiniStat label="当前列出" value={`${devices.length} 台`} />
+        <MiniStat label="当前列出" value={`${devices.length} / ${allDevices.length} 台`} />
         <MiniStat label="运行中" value={`${active} 台`} />
         <MiniStat
           label="最近心跳"
-          value={latestDeviceHeartbeat(devices)}
+          value={latestDeviceHeartbeat(allDevices)}
         />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-56 flex-1 sm:max-w-80">
+          <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            aria-label="搜索采集设备"
+            className="ps-9"
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索设备编号、所在工位或科室"
+            size="sm"
+            value={query}
+          />
+        </div>
+        <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
+          {(
+            [
+              ["all", "全部"],
+              ["active", "运行中"],
+              ["idle", "空闲"],
+              ["disabled", "已停用"],
+            ] as const
+          ).map(([value, label]) => (
+            <Button
+              aria-pressed={statusFilter === value}
+              className={cn(
+                "h-7 px-2.5 text-xs",
+                statusFilter === value &&
+                  "bg-background text-foreground shadow-xs hover:bg-background"
+              )}
+              key={value}
+              onClick={() => setStatusFilter(value)}
+              size="xs"
+              variant="ghost"
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
       </div>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {devices.length ? (
@@ -484,10 +558,25 @@ export function DevicesPage({
             <CardPanel className="grid min-h-40 place-items-center text-center">
               <div>
                 <Monitor className="mx-auto size-7 text-muted-foreground/60" />
-                <p className="mt-3 text-sm font-medium">当前范围暂无设备</p>
+                <p className="mt-3 text-sm font-medium">没有匹配的设备</p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  切换协作科室范围后再试。
+                  {(query || statusFilter !== "all")
+                    ? "调整搜索词或设备状态后再试。"
+                    : "切换协作科室范围后再试。"}
                 </p>
+                {(query || statusFilter !== "all") && (
+                  <Button
+                    className="mt-3"
+                    onClick={() => {
+                      setQuery("")
+                      setStatusFilter("all")
+                    }}
+                    size="xs"
+                    variant="outline"
+                  >
+                    清空设备筛选
+                  </Button>
+                )}
               </div>
             </CardPanel>
           </Card>
@@ -502,11 +591,30 @@ export function RawFilesPage({
   focusRawId,
   scopeId,
 }: Pick<PageProps, "data" | "scopeId"> & { focusRawId?: string | null }) {
-  const files = scopedRawFiles(data, scopeId)
+  const [query, setQuery] = useState("")
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "archived" | "reupload_pending" | "verification_failed"
+  >("all")
+  const allFiles = scopedRawFiles(data, scopeId)
+  const normalizedQuery = query.trim().toLowerCase()
+  const files = allFiles.filter((file) => {
+    const matchesStatus =
+      statusFilter === "all" || file.status === statusFilter
+    const matchesQuery =
+      !normalizedQuery ||
+      [
+        file.fileName,
+        file.subjectName,
+        file.deptName,
+        file.checksumTail,
+        file.collectedAt,
+      ].some((field) => field.toLowerCase().includes(normalizedQuery))
+    return matchesStatus && matchesQuery
+  })
   const pending = files.filter(
     (file) => file.status !== "archived"
   ).length
-  const focusKey = `${scopeId}:${focusRawId ?? ""}`
+  const focusKey = `${scopeId}:${focusRawId ?? ""}:${statusFilter}:${query}`
   const [pageState, setPageState] = useState<{
     key: string
     page: number
@@ -556,6 +664,49 @@ export function RawFilesPage({
             </Badge>
           </CardFrameAction>
         </CardFrameHeader>
+        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
+          <div className="relative min-w-56 flex-1 sm:max-w-80">
+            <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label="搜索原始文件"
+              className="ps-9"
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setPageState(null)
+              }}
+              placeholder="搜索文件名、受试者、科室或校验尾号"
+              value={query}
+            />
+          </div>
+          <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
+            {(
+              [
+                ["all", "全部"],
+                ["archived", "已归档"],
+                ["reupload_pending", "待重传"],
+                ["verification_failed", "校验失败"],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                aria-pressed={statusFilter === value}
+                className={cn(
+                  "h-7 px-2.5 text-xs",
+                  statusFilter === value &&
+                    "bg-background text-foreground shadow-xs hover:bg-background"
+                )}
+                key={value}
+                onClick={() => {
+                  setStatusFilter(value)
+                  setPageState(null)
+                }}
+                size="xs"
+                variant="ghost"
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </div>
         {files.length ? (
           <>
             <Table variant="card">
@@ -648,8 +799,30 @@ export function MembersPage({
   data,
   scopeId,
 }: Pick<PageProps, "data" | "scopeId">) {
-  const members = scopedMembers(data, scopeId)
-  const auditEntries = scopedAuditEntries(data, scopeId)
+  const [memberQuery, setMemberQuery] = useState("")
+  const [auditQuery, setAuditQuery] = useState("")
+  const normMemberQuery = memberQuery.trim().toLowerCase()
+  const normAuditQuery = auditQuery.trim().toLowerCase()
+  const members = scopedMembers(data, scopeId).filter(
+    (member) =>
+      !normMemberQuery ||
+      [
+        member.displayName,
+        member.username,
+        member.roleLabel,
+        member.deptName,
+        member.badgeNo,
+      ].some((field) => field.toLowerCase().includes(normMemberQuery))
+  )
+  const auditEntries = scopedAuditEntries(data, scopeId).filter(
+    (entry) =>
+      !normAuditQuery ||
+      [entry.actor, entry.role, entry.action, entry.detail, entry.time].some(
+        (field) => field.toLowerCase().includes(normAuditQuery)
+      )
+  )
+  const memberKey = `${scopeId}:${memberQuery}`
+  const auditKey = `${scopeId}:${auditQuery}`
   const [memberPageState, setMemberPageState] = useState<{
     scope: string
     page: number
@@ -660,7 +833,7 @@ export function MembersPage({
   } | null>(null)
   const memberTotalPages = Math.max(1, Math.ceil(members.length / PAGE_SIZE))
   const memberPage = Math.min(
-    memberPageState?.scope === scopeId ? memberPageState.page : 1,
+    memberPageState?.scope === memberKey ? memberPageState.page : 1,
     memberTotalPages
   )
   const pageMembers = members.slice(
@@ -669,7 +842,7 @@ export function MembersPage({
   )
   const auditTotalPages = Math.max(1, Math.ceil(auditEntries.length / PAGE_SIZE))
   const auditPage = Math.min(
-    auditPageState?.scope === scopeId ? auditPageState.page : 1,
+    auditPageState?.scope === auditKey ? auditPageState.page : 1,
     auditTotalPages
   )
   const pageAuditEntries = auditEntries.slice(
@@ -728,6 +901,21 @@ export function MembersPage({
             <Badge variant="outline">{members.length} 人</Badge>
           </CardFrameAction>
         </CardFrameHeader>
+        <div className="border-t px-4 py-3">
+          <div className="relative max-w-sm">
+            <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label="搜索协作成员"
+              className="ps-9"
+              onChange={(event) => {
+                setMemberQuery(event.target.value)
+                setMemberPageState(null)
+              }}
+              placeholder="搜索成员姓名、账号、角色或工牌"
+              value={memberQuery}
+            />
+          </div>
+        </div>
         {members.length ? (
           <>
             <Table variant="card">
@@ -782,7 +970,7 @@ export function MembersPage({
             <PaginationBar
               currentPage={memberPage}
               noun="位成员"
-              onPageChange={(page) => setMemberPageState({ scope: scopeId, page })}
+              onPageChange={(page) => setMemberPageState({ scope: memberKey, page })}
               totalItems={members.length}
               totalPages={memberTotalPages}
             />
@@ -801,6 +989,21 @@ export function MembersPage({
             <Badge variant="outline">审计只读 · {auditEntries.length} 条</Badge>
           </CardFrameAction>
         </CardFrameHeader>
+        <div className="border-t px-4 py-3">
+          <div className="relative max-w-sm">
+            <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label="搜索操作记录"
+              className="ps-9"
+              onChange={(event) => {
+                setAuditQuery(event.target.value)
+                setAuditPageState(null)
+              }}
+              placeholder="搜索操作人、动作或对象详情"
+              value={auditQuery}
+            />
+          </div>
+        </div>
         {auditEntries.length ? (
           <>
             <Table variant="card">
@@ -835,7 +1038,7 @@ export function MembersPage({
             <PaginationBar
               currentPage={auditPage}
               noun="条记录"
-              onPageChange={(page) => setAuditPageState({ scope: scopeId, page })}
+              onPageChange={(page) => setAuditPageState({ scope: auditKey, page })}
               totalItems={auditEntries.length}
               totalPages={auditTotalPages}
             />

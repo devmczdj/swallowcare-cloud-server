@@ -1,10 +1,12 @@
-import { useRef, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import {
   ArrowRight,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Maximize2,
+  Minimize2,
   Pill,
   Search,
   Ticket,
@@ -954,10 +956,30 @@ function DrawerBody({
 
 export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
   const isWide = useMediaQuery("xl")
+  const [expanded, setExpanded] = useState(false)
   const meta = MODE_META[props.mode]
   const formKey = `${props.patientId}-${props.mode}-${props.ticket?.alertId ?? "none"}-${props.prescriptionPrefill?.iddsiLiquidLevel ?? "d"}-${props.prescriptionPrefill?.bolusLimitMl ?? "d"}`
+  const { onClose, open } = props
 
-  if (!props.open) return null
+  useEffect(() => {
+    if (!open || !isWide) return
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      const activeEl = document.activeElement
+      if (
+        activeEl instanceof HTMLElement &&
+        activeEl.closest('[role="dialog"], [role="alertdialog"], [role="listbox"]')
+      ) {
+        return
+      }
+      event.preventDefault()
+      onClose()
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [isWide, onClose, open])
+
+  if (!open) return null
 
   const bodyProps = {
     activeLocationLabel: props.activeLocationLabel,
@@ -978,7 +1000,10 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
     return (
       <aside
         aria-label={meta.title}
-        className="sticky top-20 max-h-[calc(100svh-6rem)] w-[360px] shrink-0 overflow-y-auto rounded-xl border bg-card p-4 shadow-xs 2xl:w-[390px]"
+        className={cn(
+          "sticky top-20 max-h-[calc(100svh-6rem)] shrink-0 overflow-y-auto rounded-xl border bg-card p-4 shadow-xs transition-[width] duration-200",
+          expanded ? "w-[540px] 2xl:w-[620px]" : "w-[360px] 2xl:w-[390px]"
+        )}
       >
         <div className="flex items-start justify-between gap-2 border-b pb-3">
           <div>
@@ -990,14 +1015,26 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
               {meta.subtitle}
             </p>
           </div>
-          <Button
-            aria-label="关闭临床工作区"
-            onClick={props.onClose}
-            size="icon-xs"
-            variant="ghost"
-          >
-            <X />
-          </Button>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Button
+              aria-label={expanded ? "恢复标准宽度" : "展开宽屏工作区"}
+              onClick={() => setExpanded((prev) => !prev)}
+              size="icon-xs"
+              title={expanded ? "恢复标准宽度" : "展开宽屏工作区"}
+              variant="ghost"
+            >
+              {expanded ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+            <Button
+              aria-label="关闭临床工作区"
+              onClick={onClose}
+              size="icon-xs"
+              title="关闭 (Esc)"
+              variant="ghost"
+            >
+              <X />
+            </Button>
+          </div>
         </div>
         <div className="pt-4">
           <DrawerBody key={formKey} {...bodyProps} />

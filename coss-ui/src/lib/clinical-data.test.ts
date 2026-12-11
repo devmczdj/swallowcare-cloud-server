@@ -2,20 +2,29 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  applyTriageQuickFilters,
   buildClinicalLocations,
   canReviewWaveform,
   classifyTriageBucket,
   clinicalQueueCounts,
   fetchPatientAssessment,
+  fetchResearchExport,
+  fetchReviewAudit,
   fetchSessionWaveforms,
+  filterLocationsByQuery,
   filterPatientsByLocation,
   filterTicketsByLocation,
   filterTriagePatients,
+  isLocationRemembered,
   isProfessionalReviewer,
   paginateItems,
   readRecentPatientIds,
+  readStoredLocation,
   recordRecentPatient,
   searchClinicalPatients,
+  sortTriagePatients,
+  storeLocation,
+  submitSessionFinalSignoff,
   waveformSamples,
   type MdtTicketItem,
   type TriagePatient,
@@ -291,4 +300,249 @@ test("location picker, multi-token search, recent patients, and pagination helpe
     end: 7,
     total: 7,
   })
+})
+
+function mockStorage(): Storage {
+  const map = new Map<string, string>()
+  return {
+    get length() {
+      return map.size
+    },
+    clear: () => map.clear(),
+    key: (i: number) => [...map.keys()][i] ?? null,
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v)
+    },
+    removeItem: (k: string) => {
+      map.delete(k)
+    },
+  }
+}
+
+test("remembered location preference, mdt fallback, and query filtering", () => {
+  Object.defineProperty(globalThis, "sessionStorage", {
+    value: mockStorage(),
+    configurable: true,
+  })
+  Object.defineProperty(globalThis, "localStorage", {
+    value: mockStorage(),
+    configurable: true,
+  })
+
+  assert.equal(readStoredLocation(), "all")
+  assert.equal(isLocationRemembered(), false)
+
+  storeLocation("ws:PC-WS-REHAB-01", true)
+  assert.equal(isLocationRemembered(), true)
+  assert.equal(readStoredLocation(), "ws:PC-WS-REHAB-01")
+
+  // New tab clears sessionStorage but keeps localStorage preference.
+  sessionStorage.clear()
+  assert.equal(readStoredLocation(), "ws:PC-WS-REHAB-01")
+
+  storeLocation("all", false)
+  assert.equal(isLocationRemembered(), false)
+  sessionStorage.clear()
+  assert.equal(readStoredLocation(), "all")
+
+  const pNoWsA = makePatient({
+    patientId: 11,
+    workstationId: "",
+    hospitalName: "华南康复随访中心",
+    mdtGroup: "吞咽一组",
+  })
+  const pNoWsB = makePatient({
+    patientId: 12,
+    workstationId: "",
+    hospitalName: "华南康复随访中心",
+    mdtGroup: "吞咽二组",
+  })
+  const mdtLocs = buildClinicalLocations([pNoWsA, pNoWsB])
+  assert.deepEqual(
+    mdtLocs.map((l) => l.id),
+    ["all", "mdt:吞咽一组", "mdt:吞咽二组"]
+  )
+  assert.deepEqual(
+    filterPatientsByLocation([pNoWsA, pNoWsB], "mdt:吞咽二组").map((p) => p.patientId),
+    [12]
+  )
+  assert.deepEqual(
+    filterLocationsByQuery(mdtLocs, "二组").map((l) => l.id),
+    ["mdt:吞咽二组"]
+  )
+})
+
+test("triage sorting and clinical quick filters handle nulls and status flags", () => {
+  const p1 = makePatient({
+    patientId: 1,
+    currentGrade: "II",
+    latestSmoothPct: 91.5,
+    latestSuspectedCount: 1,
+    pendingTickets: 0,
+    electrodeDetached: false,
+    latestAbnormalShutdown: false,
+    deviceOnline: "online",
+  })
+  const p2 = makePatient({
+    patientId: 2,
+    currentGrade: "IV",
+    latestSmoothPct: 62.0,
+    latestSuspectedCount: 4,
+    pendingTickets: 2,
+    electrodeDetached: true,
+    latestAbnormalShutdown: true,
+    deviceOnline: "offline",
+  })
+  const p3 = makePatient({
+    patientId: 3,
+    currentGrade: "I",
+    latestSmoothPct: null,
+    latestSuspectedCount: null,
+    pendingTickets: 1,
+    electrodeDetached: false,
+    latestAbnormalShutdown: false,
+    pendingSyncCount: 2,
+  })
+
+  assert.deepEqual(
+    applyTriageQuickFilters([p1, p2, p3], new Set(["electrode", "shutdown"])).map((p) => p.patientId),
+    [2]
+  )
+  assert.deepEqual(
+    applyTriageQuickFilters([p1, p2, p3], new Set(["offline"])).map((p) => p.patientId),
+    [2, 3]
+  )
+  assert.deepEqual(
+    applyTriageQuickFilters([p1, p2, p3], new Set(["tickets"])).map((p) => p.patientId),
+    [2, 3]
+  )
+
+  assert.deepEqual(
+    sortTriagePatients([p1, p2, p3], "grade", "desc").map((p) => p.patientId),
+    [2, 1, 3]
+  )
+  assert.deepEqual(
+    sortTriagePatients([p1, p2, p3], "smoothRate", "asc").map((p) => p.patientId),
+    [2, 1, 3]
+  )
+  assert.deepEqual(
+    sortTriagePatients([p1, p2, p3], "suspected", "desc").map((p) => p.patientId),
+    [2, 1, 3]
+  )
+  assert.deepEqual(
+    sortTriagePatients([p1, p2, p3], "tickets", "desc").map((p) => p.patientId),
+    [2, 3, 1]
+  )
+})
+
+test("session_id assessment query, review audit, final signoff, and research export helpers", async () => {
+  const originalFetch = globalThis.fetch
+  const calls: Array<{ url: string; method: string; body?: string }> = []
+  try {
+    globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? "GET"
+      const body = typeof init?.body === "string" ? init.body : undefined
+      calls.push({ url, method, body })
+
+      if (url.includes("/assessment")) {
+        return new Response(
+          JSON.stringify({ session_id: 55, session_code: "SC-55", biomarkers: [] }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      if (url.includes("/review-audit")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 9,
+              reviewer_name: "李哲康",
+              created_at: "2026-12-11T10:00:00Z",
+              clip_code: "CLIP-1",
+              from_status: "pending",
+              to_status: "confirmed_high_risk",
+              reviewer_note: "湿音明显",
+              recomputed_ptt_s: 0.42,
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      if (url.includes("/final")) {
+        return new Response(
+          JSON.stringify({
+            audit_id: 88,
+            session_id: 55,
+            recompute_version: 2,
+            signed_at: "2026-12-11T11:00:00Z",
+            signed_by: "李哲康",
+            signed_by_role: "doctor",
+            opinion: "维持IDDSI 2",
+            archive_status: "archived",
+            filename: "SwallowCare_1003_SC-55_v2.pdf",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      if (url.includes("fmt=csv")) {
+        return new Response("patient_uuid,swallow_grade\nu1,II\nu2,III\n", {
+          status: 200,
+          headers: { "Content-Type": "text/csv" },
+        })
+      }
+      if (url.includes("fmt=json") && url.includes("exclude_simulated=true")) {
+        return new Response(
+          JSON.stringify({ record_count: 0, records: [] }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      }
+      return new Response("", { status: 401 })
+    }
+
+    await fetchPatientAssessment("tok", 3, 55)
+    assert.equal(calls.at(-1)?.url, "/api/v1/hospital/patients/3/assessment?session_id=55")
+
+    const audit = await fetchReviewAudit("tok", 55, true)
+    assert.equal(calls.at(-1)?.url, "/api/v1/hospital/sessions/55/review-audit?professional=true")
+    assert.equal(audit[0]?.clipCode, "CLIP-1")
+    assert.equal(audit[0]?.recomputedPttS, 0.42)
+
+    const signed = await submitSessionFinalSignoff("tok", 55, {
+      opinion: "维持IDDSI 2",
+      resolutions: [{ clip_id: 101, decision: "accept" }],
+    })
+    assert.equal(calls.at(-1)?.url, "/api/v1/hospital/sessions/55/final")
+    assert.equal(calls.at(-1)?.method, "POST")
+    assert.equal(signed.auditId, 88)
+    assert.equal(signed.signedBy, "李哲康")
+
+    const csvRes = await fetchResearchExport("tok", {
+      fmt: "csv",
+      excludeSimulated: false,
+      professional: true,
+    })
+    assert.equal(csvRes.recordCount, 2)
+    assert.equal(csvRes.filename, "swallowcare-research-all.csv")
+
+    const emptyJson = await fetchResearchExport("tok", {
+      fmt: "json",
+      excludeSimulated: true,
+      professional: false,
+    })
+    assert.equal(emptyJson.recordCount, 0)
+    assert.equal(emptyJson.filename, "swallowcare-research-real.json")
+
+    await assert.rejects(
+      () =>
+        fetchResearchExport("tok", {
+          fmt: "json",
+          excludeSimulated: false,
+          professional: false,
+        }),
+      (err) => err instanceof AuthExpiredError
+    )
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })

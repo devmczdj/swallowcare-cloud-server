@@ -1,5 +1,16 @@
 import { useState } from "react"
-import { ArrowRight, ChevronLeft, ChevronRight, Search, ShieldCheck, Ticket } from "lucide-react"
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Search,
+  ShieldCheck,
+  Ticket,
+} from "lucide-react"
 
 import { ClinicalWorkspaceDrawer } from "@/components/clinical-workspace-drawer"
 import { Badge } from "@/components/ui/badge"
@@ -16,16 +27,21 @@ import {
 } from "@/components/ui/table"
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import {
+  applyTriageQuickFilters,
   classifyTriageBucket,
   clinicalQueueCounts,
   filterTriagePatients,
   paginateItems,
+  sortTriagePatients,
   type MdtStageFilter,
   type MdtTicketItem,
   type MdtTicketsPayload,
+  type SortDirection,
   type TriagePatient,
   type TriagePayload,
   type TriageQueueTab,
+  type TriageQuickFilter,
+  type TriageSortKey,
 } from "@/lib/clinical-data"
 import { formatAge } from "@/lib/dashboard-data"
 import { cn } from "@/lib/utils"
@@ -36,11 +52,19 @@ type ClinicalTriagePageProps = {
   locationFiltered: boolean
   activeLocationLabel: string
   onResetLocation?: () => void
+  onOpenResearchExport?: () => void
   onSelectPatient: (patientId: number) => void
 }
 
-const TRIAGE_PAGE_SIZE = 8
+const PAGE_SIZE_OPTIONS = [8, 20, 50] as const
 const TICKETS_PAGE_SIZE = 6
+
+const QUICK_FILTER_ITEMS: Array<{ key: TriageQuickFilter; label: string }> = [
+  { key: "electrode", label: "电极脱落" },
+  { key: "shutdown", label: "异常断电" },
+  { key: "offline", label: "离线 / 待传" },
+  { key: "tickets", label: "有待办工单" },
+]
 
 function alertLevelMeta(patient: TriagePatient): {
   label: string
@@ -60,21 +84,85 @@ function gradeVariant(grade: string): "error" | "warning" | "info" | "success" |
   return "outline"
 }
 
+function SortIndicator({
+  active,
+  dir,
+}: {
+  active: boolean
+  dir: SortDirection
+}) {
+  if (!active) return <ArrowUpDown className="size-3 text-muted-foreground/70" />
+  return dir === "asc" ? (
+    <ArrowUp className="size-3 text-primary" />
+  ) : (
+    <ArrowDown className="size-3 text-primary" />
+  )
+}
+
 export function ClinicalTriagePage({
   triage,
   locationPatients,
   locationFiltered,
   activeLocationLabel,
   onResetLocation,
+  onOpenResearchExport,
   onSelectPatient,
 }: ClinicalTriagePageProps) {
   const [queueTab, setQueueTab] = useState<TriageQueueTab>("all")
   const [query, setQuery] = useState("")
+  const [quickFilters, setQuickFilters] = useState<Set<TriageQuickFilter>>(
+    () => new Set()
+  )
+  const [sortKey, setSortKey] = useState<TriageSortKey>("default")
+  const [sortDir, setSortDir] = useState<SortDirection>("desc")
+  const [pageSize, setPageSize] = useState<number>(8)
   const [page, setPage] = useState(1)
 
   const counts = clinicalQueueCounts(locationPatients)
-  const visiblePatients = filterTriagePatients(locationPatients, queueTab, query)
-  const paged = paginateItems(visiblePatients, page, TRIAGE_PAGE_SIZE)
+  const quickFiltered = applyTriageQuickFilters(locationPatients, quickFilters)
+  const tabAndSearched = filterTriagePatients(quickFiltered, queueTab, query)
+  const visiblePatients = sortTriagePatients(tabAndSearched, sortKey, sortDir)
+  const paged = paginateItems(visiblePatients, page, pageSize)
+
+  function toggleSort(targetKey: Exclude<TriageSortKey, "default">) {
+    if (sortKey !== targetKey) {
+      setSortKey(targetKey)
+      setSortDir(targetKey === "smoothRate" ? "asc" : "desc")
+    } else if (sortDir === "desc") {
+      setSortDir("asc")
+    } else {
+      setSortKey("default")
+    }
+    setPage(1)
+  }
+
+  function toggleQuickFilter(key: TriageQuickFilter) {
+    setQuickFilters((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+    setPage(1)
+  }
+
+  function clearFilters() {
+    setQuery("")
+    setQuickFilters(new Set())
+    setQueueTab("all")
+    setSortKey("default")
+    setPage(1)
+  }
+
+  const quickCounts: Record<TriageQuickFilter, number> = {
+    electrode: applyTriageQuickFilters(locationPatients, new Set(["electrode"])).length,
+    shutdown: applyTriageQuickFilters(locationPatients, new Set(["shutdown"])).length,
+    offline: applyTriageQuickFilters(locationPatients, new Set(["offline"])).length,
+    tickets: applyTriageQuickFilters(locationPatients, new Set(["tickets"])).length,
+  }
+  const hasActiveControls = Boolean(
+    query.trim() || quickFilters.size > 0 || queueTab !== "all" || sortKey !== "default"
+  )
 
   const highRiskKpi = locationFiltered ? counts.high_risk : triage.kpi.highRiskPending
   const ticketKpi = locationFiltered
@@ -108,11 +196,19 @@ export function ClinicalTriagePage({
             )}
           </div>
         </div>
-        {triage.monitoringDate && (
-          <span className="font-mono text-xs text-muted-foreground">
-            随访窗口：{triage.monitoringDate}
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {triage.monitoringDate && (
+            <span className="font-mono text-xs text-muted-foreground">
+              随访窗口：{triage.monitoringDate}
+            </span>
+          )}
+          {onOpenResearchExport && (
+            <Button onClick={onOpenResearchExport} size="sm" variant="outline">
+              <Download />
+              科研脱敏导出
+            </Button>
+          )}
+        </div>
       </section>
 
       <section
@@ -189,20 +285,134 @@ export function ClinicalTriagePage({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-muted-foreground">
+              质控与设备快筛：
+            </span>
+            {QUICK_FILTER_ITEMS.map((item) => {
+              const active = quickFilters.has(item.key)
+              return (
+                <Button
+                  key={item.key}
+                  aria-pressed={active}
+                  onClick={() => toggleQuickFilter(item.key)}
+                  size="xs"
+                  variant={active ? "default" : "outline"}
+                >
+                  <span>{item.label}</span>
+                  <span className="font-mono text-[10px] opacity-80">
+                    {quickCounts[item.key]}
+                  </span>
+                </Button>
+              )
+            })}
+            {hasActiveControls && (
+              <Button onClick={clearFilters} size="xs" variant="ghost">
+                重置筛选
+              </Button>
+            )}
+          </div>
+
           {paged.pageItems.length === 0 ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">
-              当前筛选条件下没有匹配的患者记录。
-            </p>
+            <div className="py-10 text-center">
+              <p className="text-sm text-muted-foreground">
+                当前筛选条件下没有匹配的患者记录。
+              </p>
+              {hasActiveControls && (
+                <Button
+                  className="mt-3"
+                  onClick={clearFilters}
+                  size="xs"
+                  variant="outline"
+                >
+                  重置队列筛选条件
+                </Button>
+              )}
+            </div>
           ) : (
             <>
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>患者</TableHead>
-                    <TableHead>临床分级与诊断</TableHead>
-                    <TableHead>最近监测与质量</TableHead>
+                    <TableHead
+                      aria-sort={
+                        sortKey === "grade"
+                          ? sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : "none"
+                      }
+                    >
+                      <button
+                        className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+                        onClick={() => toggleSort("grade")}
+                        type="button"
+                      >
+                        <span>临床分级与诊断</span>
+                        <SortIndicator
+                          active={sortKey === "grade"}
+                          dir={sortDir}
+                        />
+                      </button>
+                    </TableHead>
+                    <TableHead
+                      aria-sort={
+                        sortKey === "smoothRate" || sortKey === "suspected"
+                          ? sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : "none"
+                      }
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+                          onClick={() => toggleSort("smoothRate")}
+                          type="button"
+                        >
+                          <span>顺畅率</span>
+                          <SortIndicator
+                            active={sortKey === "smoothRate"}
+                            dir={sortDir}
+                          />
+                        </button>
+                        <span className="text-border">/</span>
+                        <button
+                          className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+                          onClick={() => toggleSort("suspected")}
+                          type="button"
+                        >
+                          <span>疑似</span>
+                          <SortIndicator
+                            active={sortKey === "suspected"}
+                            dir={sortDir}
+                          />
+                        </button>
+                      </div>
+                    </TableHead>
                     <TableHead>设备与同步</TableHead>
-                    <TableHead>工单</TableHead>
+                    <TableHead
+                      aria-sort={
+                        sortKey === "tickets"
+                          ? sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : "none"
+                      }
+                    >
+                      <button
+                        className="inline-flex items-center gap-1 font-medium hover:text-foreground"
+                        onClick={() => toggleSort("tickets")}
+                        type="button"
+                      >
+                        <span>工单</span>
+                        <SortIndicator
+                          active={sortKey === "tickets"}
+                          dir={sortDir}
+                        />
+                      </button>
+                    </TableHead>
                     <TableHead className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -337,33 +547,53 @@ export function ClinicalTriagePage({
                   显示第 <span className="font-mono">{paged.start}–{paged.end}</span> 位，共{" "}
                   <span className="font-mono">{paged.total}</span> 位患者
                 </span>
-                {paged.totalPages > 1 && (
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      disabled={paged.page <= 1}
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      size="xs"
-                      variant="outline"
-                    >
-                      <ChevronLeft />
-                      上一页
-                    </Button>
-                    <span className="font-mono">
-                      {paged.page} / {paged.totalPages}
-                    </span>
-                    <Button
-                      disabled={paged.page >= paged.totalPages}
-                      onClick={() =>
-                        setPage((p) => Math.min(paged.totalPages, p + 1))
-                      }
-                      size="xs"
-                      variant="outline"
-                    >
-                      下一页
-                      <ChevronRight />
-                    </Button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex items-center gap-1">
+                    <span>每页</span>
+                    {PAGE_SIZE_OPTIONS.map((size) => (
+                      <Button
+                        key={size}
+                        aria-pressed={pageSize === size}
+                        className="px-1.5 font-mono tabular-nums"
+                        onClick={() => {
+                          setPageSize(size)
+                          setPage(1)
+                        }}
+                        size="xs"
+                        variant={pageSize === size ? "secondary" : "ghost"}
+                      >
+                        {size}
+                      </Button>
+                    ))}
                   </div>
-                )}
+                  {paged.totalPages > 1 && (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        disabled={paged.page <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        size="xs"
+                        variant="outline"
+                      >
+                        <ChevronLeft />
+                        上一页
+                      </Button>
+                      <span className="font-mono">
+                        {paged.page} / {paged.totalPages}
+                      </span>
+                      <Button
+                        disabled={paged.page >= paged.totalPages}
+                        onClick={() =>
+                          setPage((p) => Math.min(paged.totalPages, p + 1))
+                        }
+                        size="xs"
+                        variant="outline"
+                      >
+                        下一页
+                        <ChevronRight />
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </div>
             </>
           )}
