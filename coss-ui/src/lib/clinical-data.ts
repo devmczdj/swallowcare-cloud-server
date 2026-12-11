@@ -20,10 +20,12 @@ export type TriagePatient = {
   gender: string
   age: number | null
   diagnosis: string
+  hospitalName: string
   mdtGroup: string
   currentGrade: string
   currentFois: number | null
   deviceSn: string
+  workstationId: string
   deviceOnline: string
   pendingTickets: number
   latestSessionId: number | null
@@ -211,6 +213,39 @@ export type PrescriptionHistoryItem = {
   createdAt: string
 }
 
+export type SessionHistoryItem = {
+  sessionId: number
+  sessionCode: string
+  mealLabel: string
+  startedAt: string
+  swallowGrade: string
+  safetyScore: number | null
+  smoothRatePct: number | null
+  totalSwallows: number
+  suspectedCount: number
+  latencyMs: number | null
+  wetVoiceHfr: number | null
+  isSimulated: boolean
+  dataOrigin: string
+  watermarkLabel: string
+}
+
+export type ClinicalLocationOption = {
+  id: string
+  label: string
+  subtitle: string
+  count: number
+}
+
+export type PaginationSlice<T> = {
+  pageItems: T[]
+  page: number
+  totalPages: number
+  start: number
+  end: number
+  total: number
+}
+
 export type PatientProfile = {
   patient: {
     patientId: number
@@ -236,6 +271,7 @@ export type PatientProfile = {
     oralHygieneRatePct: number
   }
   prescriptionHistory: PrescriptionHistoryItem[]
+  sessionHistory: SessionHistoryItem[]
 }
 
 export type MdtTicketItem = {
@@ -416,26 +452,205 @@ export function clinicalQueueCounts(patients: TriagePatient[]) {
   return counts
 }
 
-export function filterTriagePatients(
+const LOCATION_STORAGE_KEY = "swallowcare.cossUi.location"
+const RECENT_PATIENTS_KEY = "swallowcare.cossUi.recentPatients"
+
+export function searchClinicalPatients(
   patients: TriagePatient[],
-  tab: TriageQueueTab,
   query: string
 ): TriagePatient[] {
-  const normalized = query.trim().toLowerCase()
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!tokens.length) return patients
   return patients.filter((patient) => {
-    if (tab !== "all" && classifyTriageBucket(patient) !== tab) return false
-    if (!normalized) return true
     const haystack = [
       patient.patientCode,
       patient.maskedName,
       patient.diagnosis,
       patient.deviceSn,
+      patient.hospitalName,
       patient.mdtGroup,
+      patient.workstationId,
+      patient.currentGrade,
     ]
       .join(" ")
       .toLowerCase()
-    return haystack.includes(normalized)
+    return tokens.every((token) => haystack.includes(token))
   })
+}
+
+export function filterTriagePatients(
+  patients: TriagePatient[],
+  tab: TriageQueueTab,
+  query: string
+): TriagePatient[] {
+  const bucketed =
+    tab === "all"
+      ? patients
+      : patients.filter((patient) => classifyTriageBucket(patient) === tab)
+  return searchClinicalPatients(bucketed, query)
+}
+
+export function buildClinicalLocations(
+  patients: TriagePatient[]
+): ClinicalLocationOption[] {
+  const options: ClinicalLocationOption[] = [
+    {
+      id: "all",
+      label: "全部诊区",
+      subtitle: "当前账号权限内全部随访患者",
+      count: patients.length,
+    },
+  ]
+  const hospitalCounts = new Map<string, number>()
+  const wsMeta = new Map<
+    string,
+    { count: number; hospitalName: string; mdtGroup: string }
+  >()
+  for (const patient of patients) {
+    if (patient.hospitalName) {
+      hospitalCounts.set(
+        patient.hospitalName,
+        (hospitalCounts.get(patient.hospitalName) ?? 0) + 1
+      )
+    }
+    if (patient.workstationId) {
+      const existing = wsMeta.get(patient.workstationId)
+      if (existing) {
+        existing.count += 1
+      } else {
+        wsMeta.set(patient.workstationId, {
+          count: 1,
+          hospitalName: patient.hospitalName,
+          mdtGroup: patient.mdtGroup,
+        })
+      }
+    }
+  }
+  if (hospitalCounts.size > 1) {
+    for (const [name, count] of hospitalCounts.entries()) {
+      options.push({
+        id: `hospital:${name}`,
+        label: name,
+        subtitle: "协作院区 / 机构",
+        count,
+      })
+    }
+  }
+  for (const [wsId, meta] of [...wsMeta.entries()].sort((a, b) =>
+    a[0].localeCompare(b[0])
+  )) {
+    const subtitle = meta.hospitalName
+      ? meta.mdtGroup
+        ? `${meta.hospitalName} · ${meta.mdtGroup}`
+        : meta.hospitalName
+      : meta.mdtGroup || "科室评估工作站"
+    options.push({
+      id: `ws:${wsId}`,
+      label: hospitalCounts.size > 1 ? `诊位 · ${wsId}` : `评估诊位 · ${wsId}`,
+      subtitle,
+      count: meta.count,
+    })
+  }
+  return options
+}
+
+export function filterPatientsByLocation(
+  patients: TriagePatient[],
+  locationId: string
+): TriagePatient[] {
+  if (!locationId || locationId === "all") return patients
+  if (locationId.startsWith("hospital:")) {
+    const target = locationId.slice("hospital:".length)
+    return patients.filter((patient) => patient.hospitalName === target)
+  }
+  if (locationId.startsWith("ws:")) {
+    const target = locationId.slice("ws:".length)
+    return patients.filter((patient) => patient.workstationId === target)
+  }
+  return patients
+}
+
+export function filterTicketsByLocation(
+  tickets: MdtTicketItem[],
+  scopedPatients: TriagePatient[],
+  locationId: string
+): MdtTicketItem[] {
+  if (!locationId || locationId === "all") return tickets
+  const allowedIds = new Set(scopedPatients.map((patient) => patient.patientId))
+  return tickets.filter((ticket) => allowedIds.has(ticket.patientId))
+}
+
+export function readStoredLocation(): string {
+  if (typeof sessionStorage === "undefined") return "all"
+  try {
+    return sessionStorage.getItem(LOCATION_STORAGE_KEY) || "all"
+  } catch {
+    return "all"
+  }
+}
+
+export function storeLocation(locationId: string): void {
+  if (typeof sessionStorage === "undefined") return
+  try {
+    sessionStorage.setItem(LOCATION_STORAGE_KEY, locationId || "all")
+  } catch {
+    // Ignore storage quota or private browsing errors.
+  }
+}
+
+export function readRecentPatientIds(max = 5): number[] {
+  if (typeof sessionStorage === "undefined") return []
+  try {
+    const raw = sessionStorage.getItem(RECENT_PATIENTS_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((id): id is number => Number.isInteger(id) && id > 0)
+      .slice(0, max)
+  } catch {
+    return []
+  }
+}
+
+export function recordRecentPatient(patientId: number, max = 5): number[] {
+  if (!Number.isInteger(patientId) || patientId <= 0) {
+    return readRecentPatientIds(max)
+  }
+  const next = [
+    patientId,
+    ...readRecentPatientIds(max).filter((id) => id !== patientId),
+  ].slice(0, max)
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      sessionStorage.setItem(RECENT_PATIENTS_KEY, JSON.stringify(next))
+    } catch {
+      // Ignore storage quota or private browsing errors.
+    }
+  }
+  return next
+}
+
+export function paginateItems<T>(
+  items: T[],
+  requestedPage: number,
+  pageSize: number
+): PaginationSlice<T> {
+  const safeSize = Math.max(1, Math.floor(pageSize))
+  const total = items.length
+  const totalPages = Math.max(1, Math.ceil(total / safeSize))
+  const safeReq = Number.isFinite(requestedPage) ? Math.floor(requestedPage) : 1
+  const page = Math.min(Math.max(1, safeReq), totalPages)
+  const offset = (page - 1) * safeSize
+  const pageItems = items.slice(offset, offset + safeSize)
+  return {
+    pageItems,
+    page,
+    totalPages,
+    start: total === 0 ? 0 : offset + 1,
+    end: total === 0 ? 0 : offset + pageItems.length,
+    total,
+  }
 }
 
 export function waveformSamples(
@@ -485,10 +700,12 @@ function normalizeTriagePatient(item: Record<string, unknown>): TriagePatient | 
     gender: text(item.gender, "—"),
     age: numberOrNull(item.age),
     diagnosis: text(item.diagnosis, "待补充诊断"),
+    hospitalName: text(item.hospital_name ?? item.hospitalName),
     mdtGroup: text(item.mdt_group ?? item.mdtGroup),
     currentGrade: text(item.current_grade ?? item.currentGrade, "—"),
     currentFois: numberOrNull(item.current_fois ?? item.currentFois),
     deviceSn: text(item.device_sn ?? item.deviceSn),
+    workstationId: text(item.workstation_id ?? item.workstationId),
     deviceOnline: text(item.device_online ?? item.deviceOnline, "offline"),
     pendingTickets: Math.round(number(item.pending_tickets ?? item.pendingTickets)),
     latestSessionId: numberOrNull(item.latest_session_id ?? item.latestSessionId),
@@ -679,6 +896,9 @@ export async function fetchPatientProfile(
   const rxListRaw = Array.isArray(payload.prescription_history)
     ? payload.prescription_history
     : []
+  const sessionListRaw = Array.isArray(payload.session_history)
+    ? payload.session_history
+    : []
   return {
     patient: {
       patientId: Math.round(number(p.patient_id, patientId)),
@@ -712,6 +932,22 @@ export async function fetchPatientProfile(
       signedBy: text(rx.signed_by, "待医师签名"),
       isActive: boolean(rx.is_active),
       createdAt: formatBeijingDateTime(text(rx.created_at, "—")),
+    })),
+    sessionHistory: sessionListRaw.filter(isRecord).map((row) => ({
+      sessionId: Math.round(number(row.session_id)),
+      sessionCode: text(row.session_code, "—"),
+      mealLabel: text(row.meal_label, "常规评估"),
+      startedAt: formatBeijingDateTime(text(row.started_at, "—")),
+      swallowGrade: text(row.swallow_grade, "—"),
+      safetyScore: numberOrNull(row.safety_score),
+      smoothRatePct: numberOrNull(row.smooth_rate_pct),
+      totalSwallows: Math.round(number(row.total_swallows)),
+      suspectedCount: Math.round(number(row.suspected_count)),
+      latencyMs: numberOrNull(row.latency_ms),
+      wetVoiceHfr: numberOrNull(row.wet_voice_hfr),
+      isSimulated: boolean(row.is_simulated),
+      dataOrigin: text(row.data_origin),
+      watermarkLabel: text(row.watermark_label),
     })),
   }
 }

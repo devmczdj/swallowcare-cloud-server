@@ -3,14 +3,19 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   FileText,
   Pill,
   RefreshCw,
   ShieldAlert,
+  SlidersHorizontal,
   Ticket,
+  Users,
 } from "lucide-react"
 
+import { ClinicalSessionHistoryCard } from "@/components/clinical-session-history-card"
 import { ClinicalWaveformCanvas } from "@/components/clinical-waveform-canvas"
 import {
   ClinicalWorkspaceDrawer,
@@ -23,6 +28,7 @@ import { Card, CardPanel } from "@/components/ui/card"
 import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   canReviewWaveform,
   fetchMdtTickets,
@@ -30,9 +36,11 @@ import {
   fetchPatientProfile,
   fetchSessionWaveforms,
   isProfessionalReviewer,
+  paginateItems,
   type MdtTicketItem,
   type PatientAssessment,
   type PatientProfile,
+  type TriagePatient,
   type WaveformPayload,
 } from "@/lib/clinical-data"
 import { formatAge } from "@/lib/dashboard-data"
@@ -45,7 +53,14 @@ type ClinicalPatientChartProps = {
   token: string
   role: string
   patientId: number
+  locationPatients: TriagePatient[]
+  activeLocationLabel: string
+  isOutOfLocation: boolean
   onBack: () => void
+  onSwitchPatient: (patientId: number) => void
+  onReturnToLocationQueue: () => void
+  onDirtyChange: (dirty: boolean) => void
+  requestSafeAction: (action: () => void) => void
   onAuthExpired: (message: string) => void
   onNotice: (message: string, tone?: "default" | "error") => void
 }
@@ -61,6 +76,9 @@ const SECTION_ITEMS: Array<{
   { id: "orders", label: "处方与工单", icon: Pill },
 ]
 
+const SCALE_PAGE_SIZE = 5
+const ORDER_PAGE_SIZE = 5
+
 function gradeBadgeVariant(grade: string): "error" | "warning" | "info" | "success" | "outline" {
   if (grade === "IV") return "error"
   if (grade === "III") return "warning"
@@ -73,7 +91,14 @@ export function ClinicalPatientChart({
   token,
   role,
   patientId,
+  locationPatients,
+  activeLocationLabel,
+  isOutOfLocation,
   onBack,
+  onSwitchPatient,
+  onReturnToLocationQueue,
+  onDirtyChange,
+  requestSafeAction,
   onAuthExpired,
   onNotice,
 }: ClinicalPatientChartProps) {
@@ -85,6 +110,10 @@ export function ClinicalPatientChart({
   const [assessment, setAssessment] = useState<PatientAssessment | null>(null)
   const [waveforms, setWaveforms] = useState<WaveformPayload | null>(null)
   const [tickets, setTickets] = useState<MdtTicketItem[]>([])
+
+  const [scalePages, setScalePages] = useState<Record<string, number>>({})
+  const [rxPage, setRxPage] = useState(1)
+  const [ticketPage, setTicketPage] = useState(1)
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerMode, setDrawerMode] = useState<WorkspaceMode>("wst")
@@ -137,21 +166,49 @@ export function ClinicalPatientChart({
     }
   }, [onAuthExpired, patientId, reloadSeq, role, token])
 
-  function openWorkspace(
-    mode: WorkspaceMode,
+  const openTicket =
+    tickets.find(
+      (item) => item.workflowStage !== "CLOSED" && item.status !== "RESOLVED"
+    ) ?? null
+
+  function toggleWorkspace(
+    targetMode: WorkspaceMode,
     options: { prefill?: PrescriptionPrefill; ticket?: MdtTicketItem | null } = {}
   ) {
-    setDrawerMode(mode)
-    setRxPrefill(options.prefill ?? null)
-    if (options.ticket !== undefined) {
-      setActiveTicket(options.ticket)
-    } else if (mode === "ticket") {
-      setActiveTicket(openTicket ?? tickets[0] ?? null)
+    if (drawerOpen && drawerMode === targetMode && options.ticket === undefined) {
+      requestSafeAction(() => {
+        onDirtyChange(false)
+        setDrawerOpen(false)
+      })
+      return
     }
-    setDrawerOpen(true)
+    const openNext = () => {
+      onDirtyChange(false)
+      setDrawerMode(targetMode)
+      setRxPrefill(options.prefill ?? null)
+      if (options.ticket !== undefined) {
+        setActiveTicket(options.ticket)
+      } else if (targetMode === "ticket") {
+        setActiveTicket(openTicket ?? tickets[0] ?? null)
+      }
+      setDrawerOpen(true)
+    }
+    if (drawerOpen) {
+      requestSafeAction(openNext)
+    } else {
+      openNext()
+    }
+  }
+
+  function handleDrawerClose() {
+    requestSafeAction(() => {
+      onDirtyChange(false)
+      setDrawerOpen(false)
+    })
   }
 
   function handleSaved(message: string) {
+    onDirtyChange(false)
     onNotice(message)
     setReloadSeq((seq) => seq + 1)
   }
@@ -175,7 +232,7 @@ export function ClinicalPatientChart({
         <CardPanel className="space-y-4 py-8">
           <p className="text-sm font-medium text-destructive-foreground">{error}</p>
           <div className="flex gap-2">
-            <Button onClick={onBack} variant="outline">
+            <Button onClick={() => requestSafeAction(onBack)} variant="outline">
               <ArrowLeft />
               返回分诊队列
             </Button>
@@ -198,10 +255,6 @@ export function ClinicalPatientChart({
 
   const p = profile.patient
   const activeRx = profile.prescriptionHistory.find((item) => item.isActive) ?? null
-  const openTicket =
-    tickets.find(
-      (item) => item.workflowStage !== "CLOSED" && item.status !== "RESOLVED"
-    ) ?? null
   const qualityAlerts: string[] = []
   if (assessment?.qualityGate.electrodeDetached) {
     qualityAlerts.push(
@@ -213,15 +266,43 @@ export function ClinicalPatientChart({
   if (assessment?.qualityGate.unsynced) qualityAlerts.push("存在待同步数据")
   if (assessment?.qualityGate.missingMarker) qualityAlerts.push("部分吞咽缺少人工标定")
 
+  const pagedRx = paginateItems(profile.prescriptionHistory, rxPage, ORDER_PAGE_SIZE)
+  const pagedTickets = paginateItems(tickets, ticketPage, ORDER_PAGE_SIZE)
+
+  const siderailItems: Array<{
+    mode: WorkspaceMode
+    label: string
+    icon: typeof ClipboardCheck
+    badge?: number
+    disabled?: boolean
+  }> = [
+    { mode: "wst", label: "床旁量表 (WST)", icon: ClipboardCheck },
+    { mode: "vvst", label: "V-VST 与 FOIS", icon: SlidersHorizontal },
+    { mode: "prescription", label: "签发 IDDSI 处方", icon: Pill },
+    {
+      mode: "ticket",
+      label: openTicket ? "回访 MDT 工单" : "暂无待办工单",
+      icon: Ticket,
+      badge: tickets.filter((t) => t.workflowStage !== "CLOSED").length,
+      disabled: tickets.length === 0,
+    },
+    { mode: "queue", label: "查房患者列表", icon: Users },
+  ]
+
   return (
-    <div className="space-y-4">
-      <section
-        aria-label="患者常驻信息条"
-        className="sticky top-16 z-20 rounded-xl border bg-card/95 px-4 py-3 shadow-xs backdrop-blur-md"
-      >
+    <div className="flex flex-col gap-4 md:flex-row md:items-start">
+      <div className="min-w-0 flex-1 space-y-4">
+        <section
+          aria-label="患者常驻信息条"
+          className="sticky top-16 z-20 rounded-xl border bg-card/95 px-4 py-3 shadow-xs backdrop-blur-md"
+        >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <Button onClick={onBack} size="sm" variant="ghost">
+            <Button
+              onClick={() => requestSafeAction(onBack)}
+              size="sm"
+              variant="ghost"
+            >
               <ArrowLeft />
               分诊队列
             </Button>
@@ -282,7 +363,7 @@ export function ClinicalPatientChart({
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             <Button
-              onClick={() => openWorkspace("wst")}
+              onClick={() => toggleWorkspace("wst")}
               size="sm"
               variant="outline"
             >
@@ -290,17 +371,26 @@ export function ClinicalPatientChart({
               录量表
             </Button>
             <Button
-              onClick={() => openWorkspace("prescription")}
+              onClick={() => toggleWorkspace("prescription")}
               size="sm"
               variant="outline"
             >
               <Pill />
               开处方
             </Button>
+            <Button
+              className="md:hidden"
+              onClick={() => toggleWorkspace("queue")}
+              size="sm"
+              variant="outline"
+            >
+              <Users />
+              查房队列
+            </Button>
             {(openTicket || tickets.length > 0) && (
               <Button
                 onClick={() =>
-                  openWorkspace("ticket", { ticket: openTicket ?? tickets[0] })
+                  toggleWorkspace("ticket", { ticket: openTicket ?? tickets[0] })
                 }
                 size="sm"
                 variant={openTicket ? "default" : "outline"}
@@ -311,37 +401,56 @@ export function ClinicalPatientChart({
             )}
           </div>
         </div>
-      </section>
+        </section>
 
-      <div className="md:hidden">
-        <Tabs
-          onValueChange={(value) => {
-            if (
-              value === "summary" ||
-              value === "waveforms" ||
-              value === "scales" ||
-              value === "orders"
-            ) {
-              setSection(value)
-            }
-          }}
-          value={section}
-        >
-          <TabsList className="w-full" variant="underline">
-            {SECTION_ITEMS.map((item) => (
-              <TabsTab key={item.id} value={item.id}>
-                {item.label}
-              </TabsTab>
-            ))}
-          </TabsList>
-        </Tabs>
-      </div>
+        {isOutOfLocation && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/8 px-3.5 py-2.5 text-xs text-warning-foreground"
+            role="status"
+          >
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="size-4 shrink-0" />
+              当前患者不属于顶部已切换的诊区「{activeLocationLabel}」，录入前请核对科室归属。
+            </span>
+            <Button
+              onClick={() => requestSafeAction(onReturnToLocationQueue)}
+              size="xs"
+              variant="outline"
+            >
+              切回所选诊区队列
+            </Button>
+          </div>
+        )}
 
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
-        <nav
-          aria-label="患者病历导航"
-          className="hidden w-44 shrink-0 flex-col gap-1 md:flex"
-        >
+        <div className="md:hidden">
+          <Tabs
+            onValueChange={(value) => {
+              if (
+                value === "summary" ||
+                value === "waveforms" ||
+                value === "scales" ||
+                value === "orders"
+              ) {
+                setSection(value)
+              }
+            }}
+            value={section}
+          >
+            <TabsList className="w-full" variant="underline">
+              {SECTION_ITEMS.map((item) => (
+                <TabsTab key={item.id} value={item.id}>
+                  {item.label}
+                </TabsTab>
+              ))}
+            </TabsList>
+          </Tabs>
+        </div>
+
+        <div className="flex flex-col gap-4 md:flex-row md:items-start">
+          <nav
+            aria-label="患者病历导航"
+            className="hidden w-40 shrink-0 flex-col gap-1 md:flex xl:w-44"
+          >
           {SECTION_ITEMS.map((item) => {
             const Icon = item.icon
             const active = section === item.id
@@ -420,7 +529,7 @@ export function ClinicalPatientChart({
                     </CardPanel>
                   </Card>
 
-                  <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2 @3xl:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-3 @xs:grid-cols-2 @3xl:grid-cols-4">
                     {assessment.biomarkers.map((item) => (
                       <div
                         key={item.key}
@@ -560,6 +669,8 @@ export function ClinicalPatientChart({
                   </div>
                 </>
               )}
+
+              <ClinicalSessionHistoryCard sessions={profile.sessionHistory} />
             </>
           )}
 
@@ -592,14 +703,14 @@ export function ClinicalPatientChart({
                   <h3 className="text-sm font-semibold">五大临床量表纵向轨迹</h3>
                   <div className="flex gap-2">
                     <Button
-                      onClick={() => openWorkspace("wst")}
+                      onClick={() => toggleWorkspace("wst")}
                       size="sm"
                       variant="outline"
                     >
                       录入 WST
                     </Button>
                     <Button
-                      onClick={() => openWorkspace("vvst")}
+                      onClick={() => toggleWorkspace("vvst")}
                       size="sm"
                       variant="outline"
                     >
@@ -618,6 +729,11 @@ export function ClinicalPatientChart({
                     ] as const
                   ).map(([key, title]) => {
                     const rows = profile.fiveScales[key]
+                    const paged = paginateItems(
+                      rows,
+                      scalePages[key] ?? 1,
+                      SCALE_PAGE_SIZE
+                    )
                     return (
                       <div key={key} className="rounded-lg border p-3">
                         <div className="flex items-center justify-between">
@@ -629,37 +745,76 @@ export function ClinicalPatientChart({
                         {rows.length === 0 ? (
                           <p className="mt-2 text-xs text-muted-foreground">暂无记录</p>
                         ) : (
-                          <ul className="mt-2 space-y-2 text-xs">
-                            {rows.slice(0, 4).map((item) => (
-                              <li
-                                key={item.id}
-                                className="flex items-start justify-between gap-2 border-t pt-2 first:border-t-0 first:pt-0"
-                              >
-                                <div className="min-w-0">
-                                  <p className="font-medium text-foreground">
-                                    {item.label}
-                                  </p>
-                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                                    <span>{item.date}</span>
-                                    <span>·</span>
-                                    <span>
-                                      {item.recordedByName || item.recordedBy || "系统"}
-                                    </span>
-                                    {item.onBehalf && (
-                                      <Badge size="sm" variant="outline">
-                                        {item.relationLabel || "家属代填"}
-                                      </Badge>
-                                    )}
+                          <>
+                            <ul className="mt-2 space-y-2 text-xs">
+                              {paged.pageItems.map((item) => (
+                                <li
+                                  key={item.id}
+                                  className="flex items-start justify-between gap-2 border-t pt-2 first:border-t-0 first:pt-0"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="font-medium text-foreground">
+                                      {item.label}
+                                    </p>
+                                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                                      <span>{item.date}</span>
+                                      <span>·</span>
+                                      <span>
+                                        {item.recordedByName || item.recordedBy || "系统"}
+                                      </span>
+                                      {item.onBehalf && (
+                                        <Badge size="sm" variant="outline">
+                                          {item.relationLabel || "家属代填"}
+                                        </Badge>
+                                      )}
+                                    </div>
                                   </div>
+                                  {item.score != null && (
+                                    <span className="shrink-0 font-mono font-semibold">
+                                      {item.score}
+                                    </span>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                            {paged.totalPages > 1 && (
+                              <div className="mt-2 flex items-center justify-between border-t pt-2 text-[11px] text-muted-foreground">
+                                <span>
+                                  {paged.start}–{paged.end} / {paged.total}
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <Button
+                                    aria-label={`${title} 上一页`}
+                                    disabled={paged.page <= 1}
+                                    onClick={() =>
+                                      setScalePages((prev) => ({
+                                        ...prev,
+                                        [key]: Math.max(1, paged.page - 1),
+                                      }))
+                                    }
+                                    size="xs"
+                                    variant="outline"
+                                  >
+                                    <ChevronLeft />
+                                  </Button>
+                                  <Button
+                                    aria-label={`${title} 下一页`}
+                                    disabled={paged.page >= paged.totalPages}
+                                    onClick={() =>
+                                      setScalePages((prev) => ({
+                                        ...prev,
+                                        [key]: Math.min(paged.totalPages, paged.page + 1),
+                                      }))
+                                    }
+                                    size="xs"
+                                    variant="outline"
+                                  >
+                                    <ChevronRight />
+                                  </Button>
                                 </div>
-                                {item.score != null && (
-                                  <span className="shrink-0 font-mono font-semibold">
-                                    {item.score}
-                                  </span>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
+                              </div>
+                            )}
+                          </>
                         )}
                       </div>
                     )
@@ -676,7 +831,7 @@ export function ClinicalPatientChart({
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold">IDDSI 饮食与康复处方历史</h3>
                     <Button
-                      onClick={() => openWorkspace("prescription")}
+                      onClick={() => toggleWorkspace("prescription")}
                       size="sm"
                       variant="outline"
                     >
@@ -688,34 +843,63 @@ export function ClinicalPatientChart({
                       该患者尚未签发过历史处方。
                     </p>
                   ) : (
-                    <div className="space-y-2">
-                      {profile.prescriptionHistory.map((rx) => (
-                        <div
-                          key={rx.versionId}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-xs"
-                        >
-                          <div className="space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono font-semibold">
-                                v{rx.versionId}
-                              </span>
-                              <Badge variant={rx.isActive ? "success" : "outline"}>
-                                {rx.isActive ? "生效中" : "历史版本"}
-                              </Badge>
-                              <span className="font-medium">
-                                {rx.iddsiLiquid} / {rx.iddsiFood}
-                              </span>
-                              <span className="text-muted-foreground">
-                                · 单口 ≤{rx.bolusLimitMl}mL · CTAR {rx.ctar}
-                              </span>
+                    <>
+                      <div className="space-y-2">
+                        {pagedRx.pageItems.map((rx) => (
+                          <div
+                            key={rx.versionId}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-xs"
+                          >
+                            <div className="space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono font-semibold">
+                                  v{rx.versionId}
+                                </span>
+                                <Badge variant={rx.isActive ? "success" : "outline"}>
+                                  {rx.isActive ? "生效中" : "历史版本"}
+                                </Badge>
+                                <span className="font-medium">
+                                  {rx.iddsiLiquid} / {rx.iddsiFood}
+                                </span>
+                                <span className="text-muted-foreground">
+                                  · 单口 ≤{rx.bolusLimitMl}mL · CTAR {rx.ctar}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-muted-foreground">
+                                签发：{rx.signedBy || "待签名"} · {rx.createdAt}
+                              </p>
                             </div>
-                            <p className="text-[11px] text-muted-foreground">
-                              签发：{rx.signedBy || "待签名"} · {rx.createdAt}
-                            </p>
+                          </div>
+                        ))}
+                      </div>
+                      {pagedRx.totalPages > 1 && (
+                        <div className="flex items-center justify-between border-t pt-2.5 text-xs text-muted-foreground">
+                          <span>
+                            第 {pagedRx.start}–{pagedRx.end} 条 / 共 {pagedRx.total} 条
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              disabled={pagedRx.page <= 1}
+                              onClick={() => setRxPage((p) => Math.max(1, p - 1))}
+                              size="xs"
+                              variant="outline"
+                            >
+                              上一页
+                            </Button>
+                            <Button
+                              disabled={pagedRx.page >= pagedRx.totalPages}
+                              onClick={() =>
+                                setRxPage((p) => Math.min(pagedRx.totalPages, p + 1))
+                              }
+                              size="xs"
+                              variant="outline"
+                            >
+                              下一页
+                            </Button>
                           </div>
                         </div>
-                      ))}
-                    </div>
+                      )}
+                    </>
                   )}
                 </CardPanel>
               </Card>
@@ -728,65 +912,109 @@ export function ClinicalPatientChart({
                       当前患者名下暂无异常预警工单。
                     </p>
                   ) : (
-                    <div className="space-y-2">
-                      {tickets.map((ticket) => (
-                        <div
-                          key={ticket.alertId}
-                          className="flex flex-col gap-2 rounded-lg border p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
-                        >
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono font-semibold">
-                                {ticket.alertCode}
-                              </span>
-                              <Badge
-                                variant={
-                                  ticket.severity === "high" ? "error" : "warning"
-                                }
-                              >
-                                {ticket.workflowStage}
-                              </Badge>
-                              {ticket.watermarkLabel && (
-                                <Badge variant="outline">
-                                  {ticket.watermarkLabel}
+                    <>
+                      <div className="space-y-2">
+                        {pagedTickets.pageItems.map((ticket) => (
+                          <div
+                            key={ticket.alertId}
+                            className="flex flex-col gap-2 rounded-lg border p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono font-semibold">
+                                  {ticket.alertCode}
+                                </span>
+                                <Badge
+                                  variant={
+                                    ticket.severity === "high" ? "error" : "warning"
+                                  }
+                                >
+                                  {ticket.workflowStage}
                                 </Badge>
+                                {ticket.watermarkLabel && (
+                                  <Badge variant="outline">
+                                    {ticket.watermarkLabel}
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="font-medium">{ticket.titleDoctor}</p>
+                              <p className="text-muted-foreground">{ticket.detailText}</p>
+                              {ticket.resolutionNote && (
+                                <p className="text-[11px] text-foreground">
+                                  最近回访：{ticket.resolutionNote}
+                                </p>
                               )}
                             </div>
-                            <p className="font-medium">{ticket.titleDoctor}</p>
-                            <p className="text-muted-foreground">{ticket.detailText}</p>
-                            {ticket.resolutionNote && (
-                              <p className="text-[11px] text-foreground">
-                                最近回访：{ticket.resolutionNote}
-                              </p>
-                            )}
+                            <Button
+                              className="shrink-0"
+                              onClick={() => toggleWorkspace("ticket", { ticket })}
+                              size="sm"
+                              variant="outline"
+                            >
+                              回访回复
+                            </Button>
                           </div>
-                          <Button
-                            className="shrink-0"
-                            onClick={() => openWorkspace("ticket", { ticket })}
-                            size="sm"
-                            variant="outline"
-                          >
-                            回访回复
-                          </Button>
+                        ))}
+                      </div>
+                      {pagedTickets.totalPages > 1 && (
+                        <div className="flex items-center justify-between border-t pt-2.5 text-xs text-muted-foreground">
+                          <span>
+                            第 {pagedTickets.start}–{pagedTickets.end} 条 / 共{" "}
+                            {pagedTickets.total} 条
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              disabled={pagedTickets.page <= 1}
+                              onClick={() => setTicketPage((p) => Math.max(1, p - 1))}
+                              size="xs"
+                              variant="outline"
+                            >
+                              上一页
+                            </Button>
+                            <Button
+                              disabled={pagedTickets.page >= pagedTickets.totalPages}
+                              onClick={() =>
+                                setTicketPage((p) =>
+                                  Math.min(pagedTickets.totalPages, p + 1)
+                                )
+                              }
+                              size="xs"
+                              variant="outline"
+                            >
+                              下一页
+                            </Button>
+                          </div>
                         </div>
-                      ))}
-                    </div>
+                      )}
+                    </>
                   )}
                 </CardPanel>
               </Card>
             </div>
           )}
+          </div>
         </div>
+      </div>
 
-        <ClinicalWorkspaceDrawer
+      <ClinicalWorkspaceDrawer
+          activeLocationLabel={activeLocationLabel}
+          locationPatients={locationPatients}
           mode={drawerMode}
           onAuthExpired={onAuthExpired}
-          onClose={() => setDrawerOpen(false)}
-          onModeChange={(nextMode, prefill) => {
-            setDrawerMode(nextMode)
-            if (prefill) setRxPrefill(prefill)
-          }}
+          onClose={handleDrawerClose}
+          onDirtyChange={onDirtyChange}
+          onModeChange={(nextMode, prefill) =>
+            toggleWorkspace(nextMode, prefill ? { prefill } : {})
+          }
           onSaved={handleSaved}
+          onSelectPatient={(targetPatientId) => {
+            if (targetPatientId !== patientId) {
+              requestSafeAction(() => {
+                onDirtyChange(false)
+                onSwitchPatient(targetPatientId)
+              })
+            }
+          }}
           open={drawerOpen}
           patientId={patientId}
           patientLabel={`${p.maskedName} (${p.patientCode})`}
@@ -794,7 +1022,39 @@ export function ClinicalPatientChart({
           ticket={activeTicket}
           token={token}
         />
-      </div>
+
+        <aside
+          aria-label="临床快捷工作区工具条"
+          className="sticky top-20 hidden h-fit w-12 shrink-0 flex-col items-center gap-1.5 rounded-xl border bg-card py-2 shadow-xs md:flex"
+        >
+          {siderailItems.map((item) => {
+            const Icon = item.icon
+            const active = drawerOpen && drawerMode === item.mode
+            return (
+              <Tooltip key={item.mode}>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      aria-label={item.label}
+                      aria-pressed={active}
+                      className="relative"
+                      disabled={item.disabled}
+                      onClick={() => toggleWorkspace(item.mode)}
+                      size="icon-sm"
+                      variant={active ? "default" : "ghost"}
+                    />
+                  }
+                >
+                  <Icon />
+                  {item.badge != null && item.badge > 0 && (
+                    <span className="absolute end-1 top-1 size-2 rounded-full bg-destructive" />
+                  )}
+                </TooltipTrigger>
+                <TooltipPopup side="left">{item.label}</TooltipPopup>
+              </Tooltip>
+            )
+          })}
+        </aside>
     </div>
   )
 }

@@ -1,5 +1,15 @@
-import { useState, type FormEvent } from "react"
-import { ArrowRight, CheckCircle2, ClipboardCheck, Pill, Ticket, X } from "lucide-react"
+import { useRef, useState, type FormEvent } from "react"
+import {
+  ArrowRight,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  Pill,
+  Search,
+  Ticket,
+  X,
+} from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -24,19 +34,24 @@ import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import {
+  classifyTriageBucket,
   defaultFollowupDateTime,
   issuePrescription,
+  paginateItems,
   replyMdtTicket,
+  searchClinicalPatients,
   submitVvstFois,
   submitWstScale,
   type MdtTicketItem,
   type PrescriptionIssueResult,
+  type TriagePatient,
   type VvstFoisSubmitResult,
   type WstSubmitResult,
 } from "@/lib/clinical-data"
 import { AuthExpiredError } from "@/lib/live-data"
+import { cn } from "@/lib/utils"
 
-export type WorkspaceMode = "wst" | "vvst" | "prescription" | "ticket"
+export type WorkspaceMode = "wst" | "vvst" | "prescription" | "ticket" | "queue"
 
 export type PrescriptionPrefill = {
   iddsiLiquidLevel?: number
@@ -51,6 +66,10 @@ type ClinicalWorkspaceDrawerProps = {
   patientLabel: string
   ticket: MdtTicketItem | null
   prescriptionPrefill: PrescriptionPrefill | null
+  locationPatients?: TriagePatient[]
+  activeLocationLabel?: string
+  onSelectPatient?: (patientId: number) => void
+  onDirtyChange?: (dirty: boolean) => void
   onModeChange: (mode: WorkspaceMode, prefill?: PrescriptionPrefill) => void
   onClose: () => void
   onSaved: (message: string) => void
@@ -115,6 +134,10 @@ const MODE_META: Record<WorkspaceMode, { title: string; subtitle: string }> = {
     title: "MDT 预警工单回访",
     subtitle: "护师或医师回复将直接同步至家属端留言板并推进闭环。",
   },
+  queue: {
+    title: "查房患者队列",
+    subtitle: "在病历工作区内直接点选下一位患者，无需反复退回分诊页。",
+  },
 }
 
 function DrawerBody({
@@ -123,10 +146,30 @@ function DrawerBody({
   patientId,
   ticket,
   prescriptionPrefill,
+  locationPatients,
+  activeLocationLabel,
+  onSelectPatient,
+  onDirtyChange,
   onModeChange,
   onSaved,
   onAuthExpired,
 }: Omit<ClinicalWorkspaceDrawerProps, "open" | "onClose" | "patientLabel">) {
+  const dirtyRef = useRef(false)
+
+  function markDirty() {
+    if (!dirtyRef.current) {
+      dirtyRef.current = true
+      onDirtyChange?.(true)
+    }
+  }
+
+  function clearDirty() {
+    if (dirtyRef.current) {
+      dirtyRef.current = false
+      onDirtyChange?.(false)
+    }
+  }
+
   const [elapsedSec, setElapsedSec] = useState("6.5")
   const [swallowCount, setSwallowCount] = useState("2")
   const [chokingLevel, setChokingLevel] = useState<
@@ -166,6 +209,9 @@ function DrawerBody({
   )
   const [closeTicket, setCloseTicket] = useState(false)
 
+  const [queueQuery, setQueueQuery] = useState("")
+  const [queuePage, setQueuePage] = useState(1)
+
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState("")
 
@@ -189,6 +235,7 @@ function DrawerBody({
         swallow_count: Number(swallowCount),
         choking_level: chokingLevel,
       })
+      clearDirty()
       setWstResult(result)
       onSaved(`已保存洼田饮水试验：${result.wstGrade} 级（${result.gradeLabel}）。`)
     } catch (reason) {
@@ -210,6 +257,7 @@ function DrawerBody({
         recommended_bolus_ml: Number(vvstBolus),
         fois_level: Number(foisLevel),
       })
+      clearDirty()
       setVvstResult(result)
       onSaved(`已更新 V-VST 与 FOIS ${result.foisLevel} 级评估。`)
     } catch (reason) {
@@ -236,6 +284,7 @@ function DrawerBody({
         followup_date: followupDate.trim() || defaultFollowupDateTime(7),
         doctor_note: doctorNote.trim(),
       })
+      clearDirty()
       setRxResult(result)
       onSaved(`已签发新处方 v${result.versionId}。`)
     } catch (reason) {
@@ -255,6 +304,7 @@ function DrawerBody({
         reply_text: replyText.trim(),
         close_ticket: closeTicket,
       })
+      clearDirty()
       onSaved(
         `工单 ${ticket.alertCode} 已回复（${result.workflowStage === "CLOSED" ? "已闭环" : "跟进中"}）。`
       )
@@ -263,6 +313,129 @@ function DrawerBody({
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (mode === "queue") {
+    const filteredQueue = searchClinicalPatients(
+      locationPatients ?? [],
+      queueQuery
+    )
+    const pagedQueue = paginateItems(filteredQueue, queuePage, 6)
+
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="text-muted-foreground">
+            当前诊区：{activeLocationLabel || "全部诊区"}
+          </span>
+          <Badge size="sm" variant="secondary">
+            {filteredQueue.length} 位患者
+          </Badge>
+        </div>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            aria-label="筛选查房队列"
+            className="ps-8"
+            onChange={(event) => {
+              setQueueQuery(event.target.value)
+              setQueuePage(1)
+            }}
+            placeholder="输入编号、脱敏姓名或诊断"
+            size="sm"
+            type="search"
+            value={queueQuery}
+          />
+        </div>
+
+        {pagedQueue.pageItems.length === 0 ? (
+          <p className="py-8 text-center text-xs text-muted-foreground">
+            当前诊区下无匹配患者。
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            {pagedQueue.pageItems.map((item) => {
+              const current = item.patientId === patientId
+              const highRisk = classifyTriageBucket(item) === "high_risk"
+              return (
+                <button
+                  key={item.patientId}
+                  className={cn(
+                    "flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors hover:bg-accent/65",
+                    current && "border-primary/40 bg-accent"
+                  )}
+                  onClick={() => onSelectPatient?.(item.patientId)}
+                  type="button"
+                >
+                  <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-xs font-semibold text-primary">
+                    {item.surnameBadge}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-xs font-semibold text-foreground">
+                        {item.maskedName}
+                      </span>
+                      <Badge className="font-mono" size="sm" variant="outline">
+                        {item.patientCode}
+                      </Badge>
+                      <Badge
+                        size="sm"
+                        variant={highRisk ? "error" : "secondary"}
+                      >
+                        {item.currentGrade} 级
+                      </Badge>
+                      {current && (
+                        <Badge size="sm" variant="info">
+                          当前
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                      {item.diagnosis} · {item.deviceSn || "未绑"}
+                      {item.pendingTickets > 0 ? ` · 待办 ${item.pendingTickets}` : ""}
+                    </p>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {pagedQueue.totalPages > 1 && (
+          <div className="flex items-center justify-between border-t pt-2.5 text-xs text-muted-foreground">
+            <span>
+              第 {pagedQueue.start}–{pagedQueue.end} / {pagedQueue.total} 位
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                aria-label="上一页查房患者"
+                disabled={pagedQueue.page <= 1}
+                onClick={() => setQueuePage((p) => Math.max(1, p - 1))}
+                size="xs"
+                variant="outline"
+              >
+                <ChevronLeft />
+              </Button>
+              <span className="font-mono">
+                {pagedQueue.page}/{pagedQueue.totalPages}
+              </span>
+              <Button
+                aria-label="下一页查房患者"
+                disabled={pagedQueue.page >= pagedQueue.totalPages}
+                onClick={() =>
+                  setQueuePage((p) => Math.min(pagedQueue.totalPages, p + 1))
+                }
+                size="xs"
+                variant="outline"
+              >
+                <ChevronRight />
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
@@ -317,7 +490,10 @@ function DrawerBody({
               id="wst-elapsed"
               max={120}
               min={0.1}
-              onChange={(event) => setElapsedSec(event.target.value)}
+              onChange={(event) => {
+                markDirty()
+                setElapsedSec(event.target.value)
+              }}
               required
               step="0.1"
               type="number"
@@ -331,7 +507,10 @@ function DrawerBody({
               id="wst-count"
               max={10}
               min={1}
-              onChange={(event) => setSwallowCount(event.target.value)}
+              onChange={(event) => {
+                markDirty()
+                setSwallowCount(event.target.value)
+              }}
               required
               step="1"
               type="number"
@@ -348,6 +527,7 @@ function DrawerBody({
                   value === "mild" ||
                   value === "frequent_incomplete"
                 ) {
+                  markDirty()
                   setChokingLevel(value)
                 }
               }}
@@ -412,6 +592,7 @@ function DrawerBody({
                             <button
                               className="w-full rounded px-1.5 py-1 text-[11px] font-medium transition-colors hover:bg-muted"
                               onClick={() => {
+                                markDirty()
                                 const next =
                                   CELL_STATES[
                                     (CELL_STATES.indexOf(state) + 1) %
@@ -452,7 +633,10 @@ function DrawerBody({
               <Select
                 items={[...IDDSI_LIQUID_ITEMS]}
                 onValueChange={(value) => {
-                  if (typeof value === "string") setVvstLiquid(value)
+                  if (typeof value === "string") {
+                    markDirty()
+                    setVvstLiquid(value)
+                  }
                 }}
                 value={vvstLiquid}
               >
@@ -474,7 +658,10 @@ function DrawerBody({
                 id="vvst-bolus"
                 max={20}
                 min={3}
-                onChange={(event) => setVvstBolus(event.target.value)}
+                onChange={(event) => {
+                  markDirty()
+                  setVvstBolus(event.target.value)
+                }}
                 required
                 type="number"
                 value={vvstBolus}
@@ -488,7 +675,10 @@ function DrawerBody({
               id="vvst-fois"
               max={7}
               min={1}
-              onChange={(event) => setFoisLevel(event.target.value)}
+              onChange={(event) => {
+                markDirty()
+                setFoisLevel(event.target.value)
+              }}
               required
               type="number"
               value={foisLevel}
@@ -533,7 +723,10 @@ function DrawerBody({
               <Select
                 items={[...IDDSI_LIQUID_ITEMS]}
                 onValueChange={(value) => {
-                  if (typeof value === "string") setRxLiquid(value)
+                  if (typeof value === "string") {
+                    markDirty()
+                    setRxLiquid(value)
+                  }
                 }}
                 value={rxLiquid}
               >
@@ -554,7 +747,10 @@ function DrawerBody({
               <Select
                 items={[...IDDSI_FOOD_ITEMS]}
                 onValueChange={(value) => {
-                  if (typeof value === "string") setRxFood(value)
+                  if (typeof value === "string") {
+                    markDirty()
+                    setRxFood(value)
+                  }
                 }}
                 value={rxFood}
               >
@@ -579,7 +775,10 @@ function DrawerBody({
                 id="rx-bolus"
                 max={20}
                 min={3}
-                onChange={(event) => setRxBolus(event.target.value)}
+                onChange={(event) => {
+                  markDirty()
+                  setRxBolus(event.target.value)
+                }}
                 required
                 type="number"
                 value={rxBolus}
@@ -591,6 +790,7 @@ function DrawerBody({
                 items={[...VOICE_PACK_ITEMS]}
                 onValueChange={(value) => {
                   if (value === "cantonese" || value === "mandarin") {
+                    markDirty()
                     setVoicePack(value)
                   }
                 }}
@@ -617,7 +817,10 @@ function DrawerBody({
                 id="rx-sets"
                 max={6}
                 min={1}
-                onChange={(event) => setCtarSets(event.target.value)}
+                onChange={(event) => {
+                  markDirty()
+                  setCtarSets(event.target.value)
+                }}
                 required
                 type="number"
                 value={ctarSets}
@@ -629,7 +832,10 @@ function DrawerBody({
                 id="rx-reps"
                 max={15}
                 min={3}
-                onChange={(event) => setCtarReps(event.target.value)}
+                onChange={(event) => {
+                  markDirty()
+                  setCtarReps(event.target.value)
+                }}
                 required
                 type="number"
                 value={ctarReps}
@@ -641,7 +847,10 @@ function DrawerBody({
                 id="rx-hold"
                 max={15}
                 min={3}
-                onChange={(event) => setCtarHold(event.target.value)}
+                onChange={(event) => {
+                  markDirty()
+                  setCtarHold(event.target.value)
+                }}
                 required
                 type="number"
                 value={ctarHold}
@@ -653,7 +862,10 @@ function DrawerBody({
             <Label htmlFor="rx-followup">计划复诊时间</Label>
             <Input
               id="rx-followup"
-              onChange={(event) => setFollowupDate(event.target.value)}
+              onChange={(event) => {
+                markDirty()
+                setFollowupDate(event.target.value)
+              }}
               required
               value={followupDate}
             />
@@ -663,7 +875,10 @@ function DrawerBody({
             <Label htmlFor="rx-note">临床医嘱说明</Label>
             <Textarea
               id="rx-note"
-              onChange={(event) => setDoctorNote(event.target.value)}
+              onChange={(event) => {
+                markDirty()
+                setDoctorNote(event.target.value)
+              }}
               placeholder="如：餐后保持直立坐位 30 分钟，配合口腔清洁"
               rows={2}
               value={doctorNote}
@@ -707,7 +922,10 @@ function DrawerBody({
             <Textarea
               id="ticket-reply"
               minLength={1}
-              onChange={(event) => setReplyText(event.target.value)}
+              onChange={(event) => {
+                markDirty()
+                setReplyText(event.target.value)
+              }}
               required
               rows={4}
               value={replyText}
@@ -717,7 +935,10 @@ function DrawerBody({
             <input
               checked={closeTicket}
               className="size-4 accent-primary"
-              onChange={(event) => setCloseTicket(event.target.checked)}
+              onChange={(event) => {
+                markDirty()
+                setCloseTicket(event.target.checked)
+              }}
               type="checkbox"
             />
             <span>回复后直接将本工单标记为已闭环（CLOSED）</span>
@@ -738,11 +959,26 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
 
   if (!props.open) return null
 
+  const bodyProps = {
+    activeLocationLabel: props.activeLocationLabel,
+    locationPatients: props.locationPatients,
+    mode: props.mode,
+    onAuthExpired: props.onAuthExpired,
+    onDirtyChange: props.onDirtyChange,
+    onModeChange: props.onModeChange,
+    onSaved: props.onSaved,
+    onSelectPatient: props.onSelectPatient,
+    patientId: props.patientId,
+    prescriptionPrefill: props.prescriptionPrefill,
+    ticket: props.ticket,
+    token: props.token,
+  }
+
   if (isWide) {
     return (
       <aside
         aria-label={meta.title}
-        className="sticky top-20 h-fit w-[380px] shrink-0 rounded-xl border bg-card p-4 shadow-xs"
+        className="sticky top-20 max-h-[calc(100svh-6rem)] w-[360px] shrink-0 overflow-y-auto rounded-xl border bg-card p-4 shadow-xs 2xl:w-[390px]"
       >
         <div className="flex items-start justify-between gap-2 border-b pb-3">
           <div>
@@ -764,17 +1000,7 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
           </Button>
         </div>
         <div className="pt-4">
-          <DrawerBody
-            key={formKey}
-            mode={props.mode}
-            onAuthExpired={props.onAuthExpired}
-            onModeChange={props.onModeChange}
-            onSaved={props.onSaved}
-            patientId={props.patientId}
-            prescriptionPrefill={props.prescriptionPrefill}
-            ticket={props.ticket}
-            token={props.token}
-          />
+          <DrawerBody key={formKey} {...bodyProps} />
         </div>
       </aside>
     )
@@ -795,17 +1021,7 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
           </SheetDescription>
         </SheetHeader>
         <SheetPanel>
-          <DrawerBody
-            key={formKey}
-            mode={props.mode}
-            onAuthExpired={props.onAuthExpired}
-            onModeChange={props.onModeChange}
-            onSaved={props.onSaved}
-            patientId={props.patientId}
-            prescriptionPrefill={props.prescriptionPrefill}
-            ticket={props.ticket}
-            token={props.token}
-          />
+          <DrawerBody key={formKey} {...bodyProps} />
         </SheetPanel>
       </SheetPopup>
     </Sheet>

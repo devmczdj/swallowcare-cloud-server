@@ -2,14 +2,22 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  buildClinicalLocations,
   canReviewWaveform,
   classifyTriageBucket,
   clinicalQueueCounts,
   fetchPatientAssessment,
   fetchSessionWaveforms,
+  filterPatientsByLocation,
+  filterTicketsByLocation,
   filterTriagePatients,
   isProfessionalReviewer,
+  paginateItems,
+  readRecentPatientIds,
+  recordRecentPatient,
+  searchClinicalPatients,
   waveformSamples,
+  type MdtTicketItem,
   type TriagePatient,
   type WaveformClipItem,
 } from "./clinical-data.ts"
@@ -24,10 +32,12 @@ function makePatient(overrides: Partial<TriagePatient> = {}): TriagePatient {
     gender: "男",
     age: 68,
     diagnosis: "脑卒中恢复期",
+    hospitalName: "华南康复随访中心 · 吞咽康复科",
     mdtGroup: "李哲康诊疗组",
     currentGrade: "II",
     currentFois: 6,
     deviceSn: "NS-1001",
+    workstationId: "PC-WS-REHAB-01",
     deviceOnline: "online",
     pendingTickets: 0,
     latestSessionId: 11,
@@ -180,4 +190,105 @@ test("waveformSamples validates window bounds and non-finite entries", () => {
       { time: 0.5, value: 8 },
     ]
   )
+})
+
+test("location picker, multi-token search, recent patients, and pagination helpers", () => {
+  const p1 = makePatient({
+    patientId: 1,
+    patientCode: "#1001",
+    maskedName: "张*国",
+    hospitalName: "华南康复随访中心",
+    workstationId: "PC-WS-REHAB-01",
+    currentGrade: "IV",
+  })
+  const p2 = makePatient({
+    patientId: 2,
+    patientCode: "#1002",
+    maskedName: "林*远",
+    hospitalName: "华南康复随访中心",
+    workstationId: "PC-WS-REHAB-02",
+    diagnosis: "鼻咽癌放疗后",
+    currentGrade: "III",
+  })
+  const p7 = makePatient({
+    patientId: 7,
+    patientCode: "#2001",
+    maskedName: "赵*华",
+    hospitalName: "华南理工康复实验室",
+    workstationId: "PC-WS-LAB-01",
+    currentGrade: "II",
+  })
+
+  const singleHospitalLocs = buildClinicalLocations([p1, p2])
+  assert.deepEqual(
+    singleHospitalLocs.map((loc) => [loc.id, loc.count]),
+    [
+      ["all", 2],
+      ["ws:PC-WS-REHAB-01", 1],
+      ["ws:PC-WS-REHAB-02", 1],
+    ]
+  )
+
+  const multiHospitalLocs = buildClinicalLocations([p1, p2, p7])
+  assert.equal(multiHospitalLocs[1].id, "hospital:华南康复随访中心")
+  assert.equal(multiHospitalLocs[2].id, "hospital:华南理工康复实验室")
+  assert.equal(
+    filterPatientsByLocation([p1, p2, p7], "ws:PC-WS-REHAB-02").map((p) => p.patientId).join(","),
+    "2"
+  )
+
+  const tickets: MdtTicketItem[] = [
+    { alertId: 10, patientId: 1 } as MdtTicketItem,
+    { alertId: 20, patientId: 2 } as MdtTicketItem,
+  ]
+  assert.deepEqual(
+    filterTicketsByLocation(tickets, [p2], "ws:PC-WS-REHAB-02").map((t) => t.alertId),
+    [20]
+  )
+  assert.deepEqual(
+    filterTicketsByLocation(tickets, [p2], "all").map((t) => t.alertId),
+    [10, 20]
+  )
+
+  assert.deepEqual(
+    searchClinicalPatients([p1, p2, p7], "放疗 III").map((p) => p.patientCode),
+    ["#1002"]
+  )
+
+  const store = new Map<string, string>()
+  Object.defineProperty(globalThis, "sessionStorage", {
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v)
+      },
+      removeItem: (k: string) => {
+        store.delete(k)
+      },
+    },
+    configurable: true,
+  })
+  for (const id of [1, 2, 3, 4, 5, 2, 6]) {
+    recordRecentPatient(id, 5)
+  }
+  assert.deepEqual(readRecentPatientIds(5), [6, 2, 5, 4, 3])
+
+  const emptySlice = paginateItems([], 3, 5)
+  assert.deepEqual(emptySlice, {
+    pageItems: [],
+    page: 1,
+    totalPages: 1,
+    start: 0,
+    end: 0,
+    total: 0,
+  })
+  const clamped = paginateItems([1, 2, 3, 4, 5, 6, 7], 9, 5)
+  assert.deepEqual(clamped, {
+    pageItems: [6, 7],
+    page: 2,
+    totalPages: 2,
+    start: 6,
+    end: 7,
+    total: 7,
+  })
 })
