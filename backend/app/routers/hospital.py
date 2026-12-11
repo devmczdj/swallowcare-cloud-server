@@ -247,10 +247,12 @@ def _patient_masked_card(db: Session, p: Patient) -> dict:
         "gender": p.gender,
         "age": age,
         "diagnosis": p.diagnosis,
+        "hospital_name": p.hospital_name,
         "mdt_group": p.mdt_group,
         "current_grade": p.current_grade,
         "current_fois": p.current_fois,
         "device_sn": device.device_sn if device else "",
+        "workstation_id": device.last_workstation_id if device else "",
         "device_online": device.online_status if device else "offline",
         "pending_tickets": pending_alerts,
         "latest_session_id": latest_sess.id if latest_sess else None,
@@ -856,6 +858,13 @@ def get_patient_clinical_profile(
         .limit(14)
         .all()
     )
+    session_rows = (
+        db.query(SwallowSession)
+        .filter(SwallowSession.patient_id == patient.id)
+        .order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc())
+        .limit(14)
+        .all()
+    )
 
     scales_grouped = {"WST": [], "V_VST": [], "FOIS": [], "EAT_10": [], "COMFORT_7PT": []}
     for s in scales:
@@ -911,6 +920,25 @@ def get_patient_clinical_profile(
                 "created_at": utc_iso(rx.created_at),
             }
             for rx in prescriptions
+        ],
+        "session_history": [
+            {
+                "session_id": s.id,
+                "session_code": s.session_code,
+                "meal_label": s.meal_label,
+                "started_at": utc_iso(s.started_at),
+                "swallow_grade": s.swallow_grade,
+                "safety_score": s.safety_score,
+                "smooth_rate_pct": s.smooth_rate_pct,
+                "total_swallows": s.total_swallows,
+                "suspected_count": _suspected_count(db, s),
+                "latency_ms": s.latency_ms,
+                "wet_voice_hfr": s.wet_voice_hfr,
+                "is_simulated": s.is_simulated,
+                "data_origin": s.data_origin,
+                "watermark_label": format_data_watermark(s.is_simulated, s.data_origin),
+            }
+            for s in session_rows
         ],
     }
 

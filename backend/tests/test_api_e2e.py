@@ -2737,10 +2737,26 @@ def test_clinical_seed_builds_isolated_multi_institution_dataset_and_verifiable_
                 "username": "admin", "password": "Admin@2026", "accept_consent": True,
             }).json()["access_token"]
 
-            li_codes = {p["patient_code"] for p in tc.get("/api/v1/hospital/triage", headers=_headers(li_token)).json()["patients"]}
+            li_triage = tc.get("/api/v1/hospital/triage", headers=_headers(li_token)).json()["patients"]
+            li_codes = {p["patient_code"] for p in li_triage}
             zhou_codes = {p["patient_code"] for p in tc.get("/api/v1/hospital/triage", headers=_headers(zhou_token)).json()["patients"]}
             assert li_codes == {"#1001", "#1002", "#1003", "#1004", "#1005", "#1006"}
             assert zhou_codes == {"#2001", "#2002"}
+            assert {p["hospital_name"] for p in li_triage} == {"华南康复随访中心 · 吞咽康复科"}
+            assert {p["workstation_id"] for p in li_triage} == {"PC-WS-REHAB-01", "PC-WS-REHAB-02"}
+
+            p1003_id = next(p["patient_id"] for p in li_triage if p["patient_code"] == "#1003")
+            profile_1003 = tc.get(
+                f"/api/v1/hospital/patients/{p1003_id}/profile",
+                headers=_headers(li_token),
+            ).json()
+            assert len(profile_1003["session_history"]) == 4
+            assert profile_1003["session_history"][0]["session_code"] == "SC-1003-04"
+            assert profile_1003["session_history"][0]["smooth_rate_pct"] == 72.0
+            assert all(
+                item["is_simulated"] is True and item["watermark_label"]
+                for item in profile_1003["session_history"]
+            )
 
             hub = tc.get("/api/v1/cloud-hub/live", headers=_headers(admin_token)).json()
             assert hub["summary"]["department_count"] == 2
