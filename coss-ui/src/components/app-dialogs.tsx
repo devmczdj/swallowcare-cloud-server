@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { loginAdmin, type AuthSession } from "@/lib/live-data"
+import { loginWebUser, type AuthSession } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
 
 type LoginDialogProps = {
@@ -42,6 +42,15 @@ export function LoginDialog({
   const [loading, setLoading] = useState(false)
   const consentRef = useRef<HTMLInputElement>(null)
 
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      setPassword("")
+      setConsent(false)
+      setError("")
+    }
+    onOpenChange(nextOpen)
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError("")
@@ -52,8 +61,10 @@ export function LoginDialog({
     }
     setLoading(true)
     try {
-      const session = await loginAdmin(username, password)
+      const session = await loginWebUser(username, password)
       setPassword("")
+      setConsent(false)
+      setError("")
       onSuccess(session)
       onOpenChange(false)
     } catch (reason) {
@@ -64,12 +75,12 @@ export function LoginDialog({
   }
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
+    <Dialog onOpenChange={handleOpenChange} open={open}>
       <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>管理员登录</DialogTitle>
+          <DialogTitle>医护与管理员登录</DialogTitle>
           <DialogDescription>
-            数据中心包含跨科室归档台账，仅平台系统管理员可查看实时库数据。
+            医生、言语治疗师与护师登录后进入临床工作台，平台管理员同时开放数据中心。
           </DialogDescription>
         </DialogHeader>
         <form id="admin-login-form" onSubmit={handleSubmit}>
@@ -82,7 +93,7 @@ export function LoginDialog({
                   autoFocus
                   id="admin-username"
                   onChange={(event) => setUsername(event.target.value)}
-                  placeholder="请输入管理员账号"
+                  placeholder="请输入医护或管理员账号"
                   required
                   value={username}
                 />

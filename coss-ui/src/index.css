@@ -326,3 +326,13 @@ textarea {
     transform: translateY(0);
   }
 }
+
+.clinical-form :is(input, select, textarea):user-invalid {
+  border-color: var(--destructive);
+  background-color: color-mix(in srgb, var(--destructive) 5%, var(--background));
+}
+
+.clinical-form [data-slot="input-control"]:has(:user-invalid),
+.clinical-form [data-slot="textarea-control"]:has(:user-invalid) {
+  border-color: color-mix(in srgb, var(--destructive) 70%, transparent);
+}

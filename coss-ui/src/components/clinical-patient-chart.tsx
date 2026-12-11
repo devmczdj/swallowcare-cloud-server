@@ -1,0 +1,800 @@
+import { useEffect, useState } from "react"
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  ClipboardCheck,
+  FileText,
+  Pill,
+  RefreshCw,
+  ShieldAlert,
+  Ticket,
+} from "lucide-react"
+
+import { ClinicalWaveformCanvas } from "@/components/clinical-waveform-canvas"
+import {
+  ClinicalWorkspaceDrawer,
+  type PrescriptionPrefill,
+  type WorkspaceMode,
+} from "@/components/clinical-workspace-drawer"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardPanel } from "@/components/ui/card"
+import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress"
+import { Spinner } from "@/components/ui/spinner"
+import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
+import {
+  canReviewWaveform,
+  fetchMdtTickets,
+  fetchPatientAssessment,
+  fetchPatientProfile,
+  fetchSessionWaveforms,
+  isProfessionalReviewer,
+  type MdtTicketItem,
+  type PatientAssessment,
+  type PatientProfile,
+  type WaveformPayload,
+} from "@/lib/clinical-data"
+import { formatAge } from "@/lib/dashboard-data"
+import { AuthExpiredError } from "@/lib/live-data"
+import { cn } from "@/lib/utils"
+
+type ChartSection = "summary" | "waveforms" | "scales" | "orders"
+
+type ClinicalPatientChartProps = {
+  token: string
+  role: string
+  patientId: number
+  onBack: () => void
+  onAuthExpired: (message: string) => void
+  onNotice: (message: string, tone?: "default" | "error") => void
+}
+
+const SECTION_ITEMS: Array<{
+  id: ChartSection
+  label: string
+  icon: typeof FileText
+}> = [
+  { id: "summary", label: "临床摘要", icon: FileText },
+  { id: "waveforms", label: "四通道示波", icon: Activity },
+  { id: "scales", label: "量表与档案", icon: ClipboardCheck },
+  { id: "orders", label: "处方与工单", icon: Pill },
+]
+
+function gradeBadgeVariant(grade: string): "error" | "warning" | "info" | "success" | "outline" {
+  if (grade === "IV") return "error"
+  if (grade === "III") return "warning"
+  if (grade === "II") return "info"
+  if (grade === "I") return "success"
+  return "outline"
+}
+
+export function ClinicalPatientChart({
+  token,
+  role,
+  patientId,
+  onBack,
+  onAuthExpired,
+  onNotice,
+}: ClinicalPatientChartProps) {
+  const [section, setSection] = useState<ChartSection>("summary")
+  const [reloadSeq, setReloadSeq] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [profile, setProfile] = useState<PatientProfile | null>(null)
+  const [assessment, setAssessment] = useState<PatientAssessment | null>(null)
+  const [waveforms, setWaveforms] = useState<WaveformPayload | null>(null)
+  const [tickets, setTickets] = useState<MdtTicketItem[]>([])
+
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerMode, setDrawerMode] = useState<WorkspaceMode>("wst")
+  const [rxPrefill, setRxPrefill] = useState<PrescriptionPrefill | null>(null)
+  const [activeTicket, setActiveTicket] = useState<MdtTicketItem | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    const professional = isProfessionalReviewer(role)
+    void (async () => {
+      try {
+        const [nextProfile, nextAssessment, allTickets] = await Promise.all([
+          fetchPatientProfile(token, patientId),
+          fetchPatientAssessment(token, patientId),
+          fetchMdtTickets(token),
+        ])
+        if (cancelled) return
+        const patientTickets = allTickets.tickets.filter(
+          (item) => item.patientId === patientId
+        )
+        let nextWaveforms: WaveformPayload | null = null
+        if (nextAssessment?.sessionId) {
+          nextWaveforms = await fetchSessionWaveforms(
+            token,
+            nextAssessment.sessionId,
+            professional
+          )
+          if (cancelled) return
+        }
+        setProfile(nextProfile)
+        setAssessment(nextAssessment)
+        setWaveforms(nextWaveforms)
+        setTickets(patientTickets)
+        setError(null)
+      } catch (reason) {
+        if (cancelled) return
+        const message =
+          reason instanceof Error ? reason.message : "患者病历加载失败。"
+        if (reason instanceof AuthExpiredError) {
+          onAuthExpired(message)
+          return
+        }
+        setError(message)
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [onAuthExpired, patientId, reloadSeq, role, token])
+
+  function openWorkspace(
+    mode: WorkspaceMode,
+    options: { prefill?: PrescriptionPrefill; ticket?: MdtTicketItem | null } = {}
+  ) {
+    setDrawerMode(mode)
+    setRxPrefill(options.prefill ?? null)
+    if (options.ticket !== undefined) {
+      setActiveTicket(options.ticket)
+    } else if (mode === "ticket") {
+      setActiveTicket(openTicket ?? tickets[0] ?? null)
+    }
+    setDrawerOpen(true)
+  }
+
+  function handleSaved(message: string) {
+    onNotice(message)
+    setReloadSeq((seq) => seq + 1)
+  }
+
+  if (loading && !profile) {
+    return (
+      <Card>
+        <CardPanel className="flex items-center gap-3 py-10">
+          <Spinner className="size-5 text-primary" />
+          <span className="text-sm text-muted-foreground">
+            正在载入患者全景临床档案与评估摘要...
+          </span>
+        </CardPanel>
+      </Card>
+    )
+  }
+
+  if (error && !profile) {
+    return (
+      <Card>
+        <CardPanel className="space-y-4 py-8">
+          <p className="text-sm font-medium text-destructive-foreground">{error}</p>
+          <div className="flex gap-2">
+            <Button onClick={onBack} variant="outline">
+              <ArrowLeft />
+              返回分诊队列
+            </Button>
+            <Button
+              onClick={() => {
+                setLoading(true)
+                setReloadSeq((seq) => seq + 1)
+              }}
+            >
+              <RefreshCw />
+              重试
+            </Button>
+          </div>
+        </CardPanel>
+      </Card>
+    )
+  }
+
+  if (!profile) return null
+
+  const p = profile.patient
+  const activeRx = profile.prescriptionHistory.find((item) => item.isActive) ?? null
+  const openTicket =
+    tickets.find(
+      (item) => item.workflowStage !== "CLOSED" && item.status !== "RESOLVED"
+    ) ?? null
+  const qualityAlerts: string[] = []
+  if (assessment?.qualityGate.electrodeDetached) {
+    qualityAlerts.push(
+      `电极接触阻抗过高（${assessment.qualityGate.maxImpedanceKohm ?? "≥50"} kΩ）`
+    )
+  }
+  if (assessment?.qualityGate.abnormalShutdown) qualityAlerts.push("存在异常断电标记")
+  if (assessment?.qualityGate.isOfflineCapture) qualityAlerts.push("SD 卡离线补传")
+  if (assessment?.qualityGate.unsynced) qualityAlerts.push("存在待同步数据")
+  if (assessment?.qualityGate.missingMarker) qualityAlerts.push("部分吞咽缺少人工标定")
+
+  return (
+    <div className="space-y-4">
+      <section
+        aria-label="患者常驻信息条"
+        className="sticky top-16 z-20 rounded-xl border bg-card/95 px-4 py-3 shadow-xs backdrop-blur-md"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <Button onClick={onBack} size="sm" variant="ghost">
+              <ArrowLeft />
+              分诊队列
+            </Button>
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">
+              {p.maskedName.slice(0, 1) || "患"}
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-base font-semibold tracking-tight">
+                  {p.maskedName}
+                </h2>
+                <Badge className="font-mono" variant="outline">
+                  {p.patientCode}
+                </Badge>
+                <span className="text-xs text-muted-foreground">
+                  {p.gender} · {formatAge(p.age)}
+                </span>
+                <Badge variant={gradeBadgeVariant(p.currentGrade)}>
+                  {p.currentGrade} 级
+                </Badge>
+                {p.currentFois != null && (
+                  <Badge variant="secondary">FOIS {p.currentFois} 级</Badge>
+                )}
+                {activeRx ? (
+                  <Badge variant="info">
+                    {activeRx.iddsiLiquid} · 单口 ≤{activeRx.bolusLimitMl}mL
+                  </Badge>
+                ) : (
+                  <Badge variant="warning">尚无有效 IDDSI 处方</Badge>
+                )}
+                {assessment?.silentAspirationFlag && (
+                  <Badge variant="error">误吸高危</Badge>
+                )}
+                {assessment?.watermarkLabel && (
+                  <Badge variant="outline">{assessment.watermarkLabel}</Badge>
+                )}
+              </div>
+              <details className="mt-1 text-xs text-muted-foreground">
+                <summary className="cursor-pointer select-none hover:text-foreground">
+                  {p.diagnosis} · 设备 {p.deviceSn || "未绑定"}（展开更多临床元数据）
+                </summary>
+                <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+                  <span>近 14 日记录：{profile.homeAdherence.daysTracked} 天</span>
+                  <span>
+                    CTAR 依从率：{profile.homeAdherence.ctarAdherencePct}%
+                  </span>
+                  {assessment && (
+                    <>
+                      <span>最新会话：{assessment.sessionCode}</span>
+                      <span>接收时间：{assessment.serverReceivedAt}</span>
+                      <span>复核状态：{assessment.aiReviewBadge}</span>
+                    </>
+                  )}
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <Button
+              onClick={() => openWorkspace("wst")}
+              size="sm"
+              variant="outline"
+            >
+              <ClipboardCheck />
+              录量表
+            </Button>
+            <Button
+              onClick={() => openWorkspace("prescription")}
+              size="sm"
+              variant="outline"
+            >
+              <Pill />
+              开处方
+            </Button>
+            {(openTicket || tickets.length > 0) && (
+              <Button
+                onClick={() =>
+                  openWorkspace("ticket", { ticket: openTicket ?? tickets[0] })
+                }
+                size="sm"
+                variant={openTicket ? "default" : "outline"}
+              >
+                <Ticket />
+                {openTicket ? "回访工单" : "工单记录"}
+              </Button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <div className="md:hidden">
+        <Tabs
+          onValueChange={(value) => {
+            if (
+              value === "summary" ||
+              value === "waveforms" ||
+              value === "scales" ||
+              value === "orders"
+            ) {
+              setSection(value)
+            }
+          }}
+          value={section}
+        >
+          <TabsList className="w-full" variant="underline">
+            {SECTION_ITEMS.map((item) => (
+              <TabsTab key={item.id} value={item.id}>
+                {item.label}
+              </TabsTab>
+            ))}
+          </TabsList>
+        </Tabs>
+      </div>
+
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+        <nav
+          aria-label="患者病历导航"
+          className="hidden w-44 shrink-0 flex-col gap-1 md:flex"
+        >
+          {SECTION_ITEMS.map((item) => {
+            const Icon = item.icon
+            const active = section === item.id
+            return (
+              <Button
+                key={item.id}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "h-9 justify-start gap-2 rounded-lg px-2.5 text-[13px]",
+                  active && "bg-accent text-accent-foreground font-semibold"
+                )}
+                onClick={() => setSection(item.id)}
+                variant="ghost"
+              >
+                <Icon className="size-4 shrink-0" />
+                <span>{item.label}</span>
+                {item.id === "waveforms" && assessment && (
+                  <Badge className="ms-auto" size="sm" variant="secondary">
+                    {assessment.waveformClipCount}
+                  </Badge>
+                )}
+                {item.id === "orders" && openTicket && (
+                  <Badge className="ms-auto" size="sm" variant="error">
+                    {tickets.filter((t) => t.workflowStage !== "CLOSED").length}
+                  </Badge>
+                )}
+              </Button>
+            )
+          })}
+        </nav>
+
+        <div className="@container min-w-0 flex-1 space-y-4">
+          {section === "summary" && (
+            <>
+              {!assessment ? (
+                <Card>
+                  <CardPanel className="space-y-3 py-8 text-center">
+                    <p className="text-sm font-medium">该患者暂无上位机客观监测会话</p>
+                    <p className="text-xs text-muted-foreground">
+                      可直接使用右侧工作区录入床旁 WST / V-VST 量表或签发 IDDSI 饮食处方。
+                    </p>
+                  </CardPanel>
+                </Card>
+              ) : (
+                <>
+                  <Card>
+                    <CardPanel className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <ShieldAlert className="size-4 text-primary" />
+                          <h3 className="text-sm font-semibold">客观评估前置结论</h3>
+                          <Badge variant="outline">{assessment.aiReviewBadge}</Badge>
+                          {assessment.finalReport && (
+                            <Badge variant="success">
+                              已定稿（{assessment.finalReport.signedBy}）
+                            </Badge>
+                          )}
+                        </div>
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {assessment.sessionCode}
+                        </span>
+                      </div>
+                      <p className="text-sm font-medium text-foreground">
+                        {assessment.conclusionHeadline}
+                      </p>
+                      <p className="text-[11px] leading-5 text-muted-foreground">
+                        {assessment.nonDiagnosticDisclaimer ||
+                          "仅供筛查与复核参考，疑似信号建议结合 VFSS/FEES 复核。"}
+                      </p>
+                      {qualityAlerts.length > 0 && (
+                        <div className="flex items-start gap-2 rounded-lg border border-warning/35 bg-warning/8 px-3 py-2 text-xs text-warning-foreground">
+                          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                          <span>采集质量提示：{qualityAlerts.join("；")}。</span>
+                        </div>
+                      )}
+                    </CardPanel>
+                  </Card>
+
+                  <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2 @3xl:grid-cols-4">
+                    {assessment.biomarkers.map((item) => (
+                      <div
+                        key={item.key}
+                        className={cn(
+                          "rounded-xl border bg-card p-3.5",
+                          item.abnormal === true &&
+                            "border-destructive/35 bg-destructive/5"
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs text-muted-foreground">{item.label}</p>
+                          {item.abnormal === true ? (
+                            <Badge size="sm" variant="error">
+                              越界 ↑
+                            </Badge>
+                          ) : (
+                            item.abnormal === false && (
+                              <Badge size="sm" variant="success">
+                                正常
+                              </Badge>
+                            )
+                          )}
+                        </div>
+                        <p className="mt-2 font-mono text-xl font-semibold tabular-nums">
+                          {item.value == null ? "—" : item.value}
+                          <span className="ms-1 text-xs font-normal text-muted-foreground">
+                            {item.unit}
+                          </span>
+                        </p>
+                        <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
+                          {item.normalRule}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2">
+                    <Card>
+                      <CardPanel className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-sm font-semibold">会话统计与 PDF 归档</h3>
+                          <Button
+                            onClick={() => setSection("waveforms")}
+                            size="sm"
+                            variant="outline"
+                          >
+                            精读 {assessment.waveformClipCount} 条切片
+                          </Button>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-center">
+                          <div className="rounded-lg border bg-muted/25 p-2.5">
+                            <p className="text-[11px] text-muted-foreground">总吞咽</p>
+                            <p className="mt-1 font-mono text-base font-semibold">
+                              {assessment.totalSwallows}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border bg-muted/25 p-2.5">
+                            <p className="text-[11px] text-muted-foreground">疑似事件</p>
+                            <p className="mt-1 font-mono text-base font-semibold">
+                              {assessment.suspectedCount}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border bg-muted/25 p-2.5">
+                            <p className="text-[11px] text-muted-foreground">顺畅率</p>
+                            <p className="mt-1 font-mono text-base font-semibold">
+                              {assessment.smoothRatePct == null
+                                ? "—"
+                                : `${assessment.smoothRatePct}%`}
+                            </p>
+                          </div>
+                        </div>
+                        {assessment.pdfArchive && (
+                          <p className="text-[11px] text-muted-foreground">
+                            报告归档件：
+                            <span className="font-mono">
+                              {assessment.pdfArchive.filename}
+                            </span>
+                            （
+                            {assessment.pdfArchive.status === "archived"
+                              ? "已归档"
+                              : "待上位机同步"}
+                            ）
+                          </p>
+                        )}
+                      </CardPanel>
+                    </Card>
+
+                    <Card>
+                      <CardPanel className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-sm font-semibold">居家打卡与处方预览</h3>
+                          <Badge variant="outline">
+                            {profile.homeAdherence.daysTracked} 天追踪
+                          </Badge>
+                        </div>
+                        <div className="space-y-2.5">
+                          <div>
+                            <div className="mb-1 flex justify-between text-xs">
+                              <span className="text-muted-foreground">CTAR 训练依从率</span>
+                              <span className="font-mono font-medium">
+                                {profile.homeAdherence.ctarAdherencePct}%
+                              </span>
+                            </div>
+                            <Progress value={profile.homeAdherence.ctarAdherencePct}>
+                              <ProgressTrack>
+                                <ProgressIndicator />
+                              </ProgressTrack>
+                            </Progress>
+                          </div>
+                          <div>
+                            <div className="mb-1 flex justify-between text-xs">
+                              <span className="text-muted-foreground">口腔清洁完成率</span>
+                              <span className="font-mono font-medium">
+                                {profile.homeAdherence.oralHygieneRatePct}%
+                              </span>
+                            </div>
+                            <Progress value={profile.homeAdherence.oralHygieneRatePct}>
+                              <ProgressTrack>
+                                <ProgressIndicator />
+                              </ProgressTrack>
+                            </Progress>
+                          </div>
+                        </div>
+                        {assessment.recommendedPrescriptionPreview ? (
+                          <p className="rounded-lg border bg-muted/25 px-3 py-2 text-xs">
+                            当前医嘱：{assessment.recommendedPrescriptionPreview.iddsiLiquid}
+                            ，单口 ≤{assessment.recommendedPrescriptionPreview.bolusLimitMl}
+                            mL · {assessment.recommendedPrescriptionPreview.ctarSummary}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-warning-foreground">
+                            尚未签发有效 IDDSI 处方，请点击右上角「开处方」。
+                          </p>
+                        )}
+                      </CardPanel>
+                    </Card>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          {section === "waveforms" && (
+            <>
+              {waveforms ? (
+                <ClinicalWaveformCanvas
+                  canReview={canReviewWaveform(role)}
+                  finalized={Boolean(assessment?.finalReport)}
+                  onAuthExpired={onAuthExpired}
+                  onError={(msg) => onNotice(msg, "error")}
+                  onReviewed={handleSaved}
+                  token={token}
+                  waveforms={waveforms}
+                />
+              ) : (
+                <Card>
+                  <CardPanel className="py-10 text-center text-sm text-muted-foreground">
+                    暂无可加载的四通道波形会话。
+                  </CardPanel>
+                </Card>
+              )}
+            </>
+          )}
+
+          {section === "scales" && (
+            <Card>
+              <CardPanel className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold">五大临床量表纵向轨迹</h3>
+                  <div className="flex gap-2">
+                    <Button
+                      onClick={() => openWorkspace("wst")}
+                      size="sm"
+                      variant="outline"
+                    >
+                      录入 WST
+                    </Button>
+                    <Button
+                      onClick={() => openWorkspace("vvst")}
+                      size="sm"
+                      variant="outline"
+                    >
+                      录入 V-VST & FOIS
+                    </Button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2">
+                  {(
+                    [
+                      ["WST", "洼田饮水试验"],
+                      ["V_VST", "V-VST 容积黏度"],
+                      ["FOIS", "FOIS 摄食分级"],
+                      ["EAT_10", "EAT-10 吞咽筛查"],
+                      ["COMFORT_7PT", "颈部舒适度评估"],
+                    ] as const
+                  ).map(([key, title]) => {
+                    const rows = profile.fiveScales[key]
+                    return (
+                      <div key={key} className="rounded-lg border p-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold">{title}</span>
+                          <Badge size="sm" variant="secondary">
+                            {rows.length} 条
+                          </Badge>
+                        </div>
+                        {rows.length === 0 ? (
+                          <p className="mt-2 text-xs text-muted-foreground">暂无记录</p>
+                        ) : (
+                          <ul className="mt-2 space-y-2 text-xs">
+                            {rows.slice(0, 4).map((item) => (
+                              <li
+                                key={item.id}
+                                className="flex items-start justify-between gap-2 border-t pt-2 first:border-t-0 first:pt-0"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-medium text-foreground">
+                                    {item.label}
+                                  </p>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                                    <span>{item.date}</span>
+                                    <span>·</span>
+                                    <span>
+                                      {item.recordedByName || item.recordedBy || "系统"}
+                                    </span>
+                                    {item.onBehalf && (
+                                      <Badge size="sm" variant="outline">
+                                        {item.relationLabel || "家属代填"}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </div>
+                                {item.score != null && (
+                                  <span className="shrink-0 font-mono font-semibold">
+                                    {item.score}
+                                  </span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </CardPanel>
+            </Card>
+          )}
+
+          {section === "orders" && (
+            <div className="space-y-4">
+              <Card>
+                <CardPanel className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold">IDDSI 饮食与康复处方历史</h3>
+                    <Button
+                      onClick={() => openWorkspace("prescription")}
+                      size="sm"
+                      variant="outline"
+                    >
+                      新签处方
+                    </Button>
+                  </div>
+                  {profile.prescriptionHistory.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-muted-foreground">
+                      该患者尚未签发过历史处方。
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {profile.prescriptionHistory.map((rx) => (
+                        <div
+                          key={rx.versionId}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-semibold">
+                                v{rx.versionId}
+                              </span>
+                              <Badge variant={rx.isActive ? "success" : "outline"}>
+                                {rx.isActive ? "生效中" : "历史版本"}
+                              </Badge>
+                              <span className="font-medium">
+                                {rx.iddsiLiquid} / {rx.iddsiFood}
+                              </span>
+                              <span className="text-muted-foreground">
+                                · 单口 ≤{rx.bolusLimitMl}mL · CTAR {rx.ctar}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              签发：{rx.signedBy || "待签名"} · {rx.createdAt}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardPanel>
+              </Card>
+
+              <Card>
+                <CardPanel className="space-y-3">
+                  <h3 className="text-sm font-semibold">关联 MDT 预警工单</h3>
+                  {tickets.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-muted-foreground">
+                      当前患者名下暂无异常预警工单。
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {tickets.map((ticket) => (
+                        <div
+                          key={ticket.alertId}
+                          className="flex flex-col gap-2 rounded-lg border p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-semibold">
+                                {ticket.alertCode}
+                              </span>
+                              <Badge
+                                variant={
+                                  ticket.severity === "high" ? "error" : "warning"
+                                }
+                              >
+                                {ticket.workflowStage}
+                              </Badge>
+                              {ticket.watermarkLabel && (
+                                <Badge variant="outline">
+                                  {ticket.watermarkLabel}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="font-medium">{ticket.titleDoctor}</p>
+                            <p className="text-muted-foreground">{ticket.detailText}</p>
+                            {ticket.resolutionNote && (
+                              <p className="text-[11px] text-foreground">
+                                最近回访：{ticket.resolutionNote}
+                              </p>
+                            )}
+                          </div>
+                          <Button
+                            className="shrink-0"
+                            onClick={() => openWorkspace("ticket", { ticket })}
+                            size="sm"
+                            variant="outline"
+                          >
+                            回访回复
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardPanel>
+              </Card>
+            </div>
+          )}
+        </div>
+
+        <ClinicalWorkspaceDrawer
+          mode={drawerMode}
+          onAuthExpired={onAuthExpired}
+          onClose={() => setDrawerOpen(false)}
+          onModeChange={(nextMode, prefill) => {
+            setDrawerMode(nextMode)
+            if (prefill) setRxPrefill(prefill)
+          }}
+          onSaved={handleSaved}
+          open={drawerOpen}
+          patientId={patientId}
+          patientLabel={`${p.maskedName} (${p.patientCode})`}
+          prescriptionPrefill={rxPrefill}
+          ticket={activeTicket}
+          token={token}
+        />
+      </div>
+    </div>
+  )
+}

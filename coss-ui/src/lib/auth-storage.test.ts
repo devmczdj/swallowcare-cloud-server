@@ -69,7 +69,17 @@ test("admin credentials stay in session storage and clear legacy storage", () =>
   assert.equal(session.getItem(authKey), null)
   assert.equal(legacy.getItem(authKey), null)
 
-  session.setItem(authKey, JSON.stringify({ token: "t", user: { username: "doc", role: "doctor" } }))
+  const docAuth: AuthSession = {
+    token: "t-doc",
+    user: { username: "dr_li", displayName: "李哲康", role: "doctor" },
+  }
+  session.setItem(authKey, JSON.stringify(docAuth))
+  assert.equal(readStoredAuth()?.user.role, "doctor")
+  session.setItem(authKey, JSON.stringify({ token: "t", user: { username: "slp_chen", role: "slp" } }))
+  assert.equal(readStoredAuth()?.user.role, "slp")
+  session.setItem(authKey, JSON.stringify({ token: "t", user: { username: "rn_lin", role: "nurse" } }))
+  assert.equal(readStoredAuth()?.user.role, "nurse")
+  session.setItem(authKey, JSON.stringify({ token: "t", user: { username: "pat_1", role: "patient" } }))
   assert.equal(readStoredAuth(), null)
   session.setItem(authKey, JSON.stringify({ token: "t", user: { username: "doc" } }))
   assert.equal(readStoredAuth(), null)

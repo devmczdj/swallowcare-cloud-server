@@ -23,7 +23,7 @@ export function LoginGate({ onLogin }: { onLogin: () => void }) {
               <LockKeyhole className="size-5" />
             </span>
             <p className="text-[11px] font-semibold tracking-[0.14em] text-primary uppercase">
-              平台管理员访问
+              医护与平台管理入口
             </p>
           </div>
 
@@ -31,39 +31,38 @@ export function LoginGate({ onLogin }: { onLogin: () => void }) {
             className="mt-6 text-2xl font-semibold tracking-[-0.03em] sm:text-[28px]"
             id="login-gate-title"
           >
-            请先登录数据中心
+            请先登录咽安护工作台
           </h2>
           <p className="mt-3 max-w-[30rem] text-[13px] leading-6 text-muted-foreground">
-            登录后读取实时账本，查看各协作科室的评估报告、原始文件、设备与成员记录。未登录时不会展示示例
-            KPI、医院名或缓存账本。
+            康复医师、言语治疗师与延续护师登录后进入临床分诊与患者评估工作台；平台管理员同时可查看跨科室实时账本。
           </p>
 
           <ul className="mt-6 grid gap-3 rounded-xl border bg-muted/35 p-4 text-[12px] leading-5 sm:grid-cols-2">
             <li className="flex items-start gap-2">
               <CloudUpload className="mt-0.5 size-4 shrink-0 text-primary" />
-              <span>登录后读取实时账本</span>
+              <span>登录后按角色载入工作台</span>
             </li>
             <li className="flex items-start gap-2">
               <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
-              <span>云侧只存、校验与归档</span>
+              <span>跨院权限隔离与姓名脱敏</span>
             </li>
             <li className="flex items-start gap-2">
               <LockKeyhole className="mt-0.5 size-4 shrink-0 text-primary" />
-              <span>仅平台系统管理员可访问</span>
+              <span>支持医护 / 管理员账号登录</span>
             </li>
             <li className="flex items-start gap-2">
               <span
                 aria-hidden="true"
                 className="mt-2 size-1.5 shrink-0 rounded-full bg-primary/45"
               />
-              <span>空账本会显示真实空态，不回填示例数据</span>
+              <span>空账本显示真实空态，不伪造示例</span>
             </li>
           </ul>
 
           <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
             <Button className="w-full sm:w-auto" onClick={onLogin} size="lg">
               <LockKeyhole />
-              管理员登录
+              登录工作台
             </Button>
             <p className="text-[11px] leading-5 text-muted-foreground">
               登录时需确认授权范围与隐私承诺。
@@ -91,11 +90,10 @@ export function DashboardLoadingGate() {
             className="mt-6 text-xl font-semibold tracking-[-0.02em]"
             id="dashboard-loading-title"
           >
-            正在读取实时账本
+            正在读取实时数据
           </h2>
           <p className="mt-2 text-[13px] leading-6 text-muted-foreground">
-            管理员身份已验证，正在通过现有实时 API
-            获取真实数据。返回前不会展示示例数据或旧账本。
+            身份已验证，正在通过实时接口获取所属机构的临床工作台与账本数据。
           </p>
         </CardPanel>
       </Card>

@@ -16,6 +16,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "@/components/ui/menu"
+import { formatClinicalRole } from "@/lib/clinical-data"
 import type { AuthSession } from "@/lib/live-data"
 
 type AccountMenuProps = {
@@ -48,7 +49,7 @@ export function AccountMenu({
         variant="outline"
       >
         <LogIn />
-        <span className="hidden sm:inline">管理员登录</span>
+        <span className="hidden sm:inline">登录工作台</span>
         <span className="sm:hidden">登录</span>
       </Button>
     )
@@ -71,7 +72,9 @@ export function AccountMenu({
           <span className="max-w-32 truncate text-[13px] font-medium">
             {auth.user.displayName}
           </span>
-          <span className="text-[11px] text-muted-foreground">平台管理员</span>
+          <span className="text-[11px] text-muted-foreground">
+            {formatClinicalRole(auth.user.role)}
+          </span>
         </span>
         <ChevronDown className="hidden text-muted-foreground sm:block" />
       </MenuTrigger>
@@ -79,13 +82,14 @@ export function AccountMenu({
         <MenuGroup>
           <MenuGroupLabel>当前账号</MenuGroupLabel>
           <div className="px-2 pb-2 text-xs text-muted-foreground">
-            {auth.user.username} · 仅存不管算
+            {auth.user.username}
+            {auth.user.hospitalName ? ` · ${auth.user.hospitalName}` : " · 仅存不管算"}
           </div>
         </MenuGroup>
         <MenuSeparator />
         <MenuItem onClick={onRefresh}>
           <RefreshCw className={syncing ? "animate-spin" : undefined} />
-          同步实时账本
+          同步实时数据
         </MenuItem>
         <MenuItem onClick={onGuide}>
           <ShieldCheck />

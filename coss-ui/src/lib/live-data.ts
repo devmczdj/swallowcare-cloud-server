@@ -16,6 +16,15 @@ export type AuthUser = {
   username: string
   displayName: string
   role: string
+  hospitalName?: string
+  mdtGroup?: string
+  badgeVerified?: boolean
+}
+
+export const WEB_ROLES = new Set(["admin", "doctor", "slp", "nurse"])
+
+export function isWebRole(role: string): boolean {
+  return WEB_ROLES.has(role)
 }
 
 export type AuthSession = {
@@ -34,28 +43,28 @@ type UnknownRecord = Record<string, unknown>
 
 const AUTH_KEY = "swallowcare.cossUi.auth"
 
-function isRecord(value: unknown): value is UnknownRecord {
+export function isRecord(value: unknown): value is UnknownRecord {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value)
 }
 
-function text(value: unknown, fallback = ""): string {
+export function text(value: unknown, fallback = ""): string {
   if (typeof value === "string" && value.trim()) return value.trim()
   if (typeof value === "number" && Number.isFinite(value)) return String(value)
   return fallback
 }
 
-function number(value: unknown, fallback = 0): number {
+export function number(value: unknown, fallback = 0): number {
   const parsed = typeof value === "number" ? value : Number(value)
   return Number.isFinite(parsed) ? parsed : fallback
 }
 
-function numberOrNull(value: unknown): number | null {
+export function numberOrNull(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null
   const parsed = typeof value === "number" ? value : Number(value)
   return Number.isFinite(parsed) ? parsed : null
 }
 
-function boolean(value: unknown): boolean {
+export function boolean(value: unknown): boolean {
   return value === true || value === 1 || value === "1"
 }
 
@@ -336,7 +345,7 @@ export function normalizeLiveDashboard(payload: unknown): DashboardData | null {
   }
 }
 
-function apiErrorMessage(
+export function apiErrorMessage(
   status: number,
   body: unknown,
   rawText: string
@@ -353,14 +362,14 @@ function apiErrorMessage(
     }
   }
   if (status === 401) return "账号或密码不正确。"
-  if (status === 403) return "当前账号没有数据中心访问权限。"
+  if (status === 403) return "当前账号没有访问权限。"
   const trimmed = rawText.trim()
   if (trimmed && !trimmed.startsWith("<")) return trimmed.slice(0, 180)
   if (status >= 500) return `服务暂时不可用（HTTP ${status}），请稍后重试。`
   return `请求失败（HTTP ${status}）`
 }
 
-async function fetchWithTimeout(
+export async function fetchWithTimeout(
   url: string,
   init: RequestInit = {},
   timeoutMs = 10_000
@@ -379,22 +388,39 @@ async function fetchWithTimeout(
   }
 }
 
-export async function loginAdmin(
-  username: string,
-  password: string
-): Promise<AuthSession> {
-  const response = await fetchWithTimeout("/api/v1/auth/login", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      username: username.trim(),
-      password,
-      accept_consent: true,
-    }),
-  })
+export async function requestJson(
+  url: string,
+  options: RequestInit & {
+    token?: string
+    allowNotFound?: boolean
+    expiredOnForbidden?: boolean
+    timeoutMs?: number
+  } = {}
+): Promise<unknown> {
+  const {
+    token,
+    allowNotFound = false,
+    expiredOnForbidden = false,
+    timeoutMs,
+    headers: customHeaders,
+    ...init
+  } = options
+  const headers = new Headers(customHeaders)
+  if (!headers.has("Accept")) headers.set("Accept", "application/json")
+  if (token) headers.set("Authorization", `Bearer ${token}`)
+  if (init.body != null && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json")
+  }
+  const response = await fetchWithTimeout(url, { ...init, headers }, timeoutMs)
+  if (response.status === 401) {
+    throw new AuthExpiredError("登录已失效，请重新登录。")
+  }
+  if (expiredOnForbidden && response.status === 403) {
+    throw new AuthExpiredError("当前账号无管理员权限，已退出登录。")
+  }
+  if (allowNotFound && response.status === 404) {
+    return null
+  }
   const rawText = await response.text()
   let body: unknown
   try {
@@ -405,43 +431,65 @@ export async function loginAdmin(
   if (!response.ok) {
     throw new Error(apiErrorMessage(response.status, body, rawText))
   }
+  return body
+}
+
+export async function loginWebUser(
+  username: string,
+  password: string
+): Promise<AuthSession> {
+  const body = await requestJson("/api/v1/auth/login", {
+    method: "POST",
+    body: JSON.stringify({
+      username: username.trim(),
+      password,
+      accept_consent: true,
+    }),
+  })
   if (!isRecord(body) || !isRecord(body.user)) {
     throw new Error("登录响应格式不正确。")
   }
   const user = body.user
-  if (text(user.role) !== "admin") {
-    throw new Error("数据中心仅限平台系统管理员访问。")
+  const role = text(user.role)
+  if (!isWebRole(role)) {
+    throw new Error("Web 工作台仅限已授权医护人员与平台管理员访问。")
   }
+  const badgeRaw = user.badge_verified ?? user.badgeVerified
+  const hospitalName = text(user.hospital_name ?? user.hospitalName)
+  const mdtGroup = text(user.mdt_group ?? user.mdtGroup)
   return {
     token: text(body.access_token),
     user: {
       username: text(user.username),
-      displayName: text(user.display_name ?? user.displayName, "平台管理员"),
-      role: text(user.role),
+      displayName: text(user.display_name ?? user.displayName, "临床成员"),
+      role,
+      ...(hospitalName ? { hospitalName } : {}),
+      ...(mdtGroup ? { mdtGroup } : {}),
+      ...(typeof badgeRaw === "boolean" ? { badgeVerified: badgeRaw } : {}),
     },
   }
+}
+
+export async function loginAdmin(
+  username: string,
+  password: string
+): Promise<AuthSession> {
+  const session = await loginWebUser(username, password)
+  if (session.user.role !== "admin") {
+    throw new Error("数据中心仅限平台系统管理员访问。")
+  }
+  return session
 }
 
 export async function fetchLiveDashboard(
   token: string
 ): Promise<DashboardData> {
-  const response = await fetchWithTimeout("/api/v1/cloud-hub/live", {
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${token}`,
-    },
+  const payload = await requestJson("/api/v1/cloud-hub/live", {
+    token,
     cache: "no-store",
+    expiredOnForbidden: true,
   })
-  if (response.status === 401) {
-    throw new AuthExpiredError("登录已失效，请重新登录。")
-  }
-  if (response.status === 403) {
-    throw new AuthExpiredError("当前账号无管理员权限，已退出登录。")
-  }
-  if (!response.ok) {
-    throw new Error(`实时账本同步失败（HTTP ${response.status}）。`)
-  }
-  const normalized = normalizeLiveDashboard(await response.json())
+  const normalized = normalizeLiveDashboard(payload)
   if (!normalized) throw new Error("实时账本没有返回可显示的数据。")
   return normalized
 }
@@ -465,13 +513,20 @@ export function readStoredAuth(): AuthSession | null {
     const token = text(parsed.token)
     const username = text(parsed.user.username)
     const role = text(parsed.user.role)
-    if (!token || !username || role !== "admin") return null
+    if (!token || !username || !isWebRole(role)) return null
+    const hospitalName = text(parsed.user.hospitalName)
+    const mdtGroup = text(parsed.user.mdtGroup)
     return {
       token,
       user: {
         username,
-        displayName: text(parsed.user.displayName, "平台管理员"),
+        displayName: text(parsed.user.displayName, "临床成员"),
         role,
+        ...(hospitalName ? { hospitalName } : {}),
+        ...(mdtGroup ? { mdtGroup } : {}),
+        ...(typeof parsed.user.badgeVerified === "boolean"
+          ? { badgeVerified: parsed.user.badgeVerified }
+          : {}),
       },
     }
   } catch {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   ChevronLeft,
   ChevronRight,
@@ -12,6 +12,11 @@ import {
 
 import { AccountMenu } from "@/components/account-menu"
 import { GuideDialog, LoginDialog } from "@/components/app-dialogs"
+import { ClinicalPatientChart } from "@/components/clinical-patient-chart"
+import {
+  ClinicalTriagePage,
+  MdtTicketsPage,
+} from "@/components/clinical-triage"
 import {
   DashboardErrorGate,
   DashboardLoadingGate,
@@ -49,6 +54,12 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import {
+  fetchMdtTickets,
+  fetchTriage,
+  type MdtTicketsPayload,
+  type TriagePayload,
+} from "@/lib/clinical-data"
+import {
   EMPTY_DASHBOARD,
   type DashboardData,
   type Report,
@@ -64,6 +75,8 @@ import {
 import { cn } from "@/lib/utils"
 
 const VIEW_TITLES: Record<ViewId, string> = {
+  triage: "临床分诊",
+  tickets: "MDT 工单",
   overview: "数据总览",
   devices: "设备管理",
   reports: "评估报告",
@@ -72,14 +85,30 @@ const VIEW_TITLES: Record<ViewId, string> = {
 }
 
 const SIDEBAR_KEY = "swallowcare.cossUi.sidebarCollapsed"
-const VIEW_IDS: ViewId[] = ["overview", "devices", "reports", "raw", "members"]
+const VIEW_IDS: ViewId[] = [
+  "triage",
+  "tickets",
+  "overview",
+  "devices",
+  "reports",
+  "raw",
+  "members",
+]
+const CLINICAL_VIEWS = new Set<ViewId>(["triage", "tickets"])
 
 type SyncState = "signed-out" | "syncing" | "live" | "error"
 type Notice = { message: string; tone: "default" | "error" }
 
-function initialView(): ViewId {
+function requestedViewFromUrl(): ViewId | null {
   const value = new URLSearchParams(window.location.search).get("view")
-  return VIEW_IDS.includes(value as ViewId) ? (value as ViewId) : "overview"
+  return VIEW_IDS.includes(value as ViewId) ? (value as ViewId) : null
+}
+
+function resolveViewForRole(role: string | null, preferred: ViewId | null): ViewId {
+  if (!role) return preferred ?? "overview"
+  if (role === "admin") return preferred ?? "overview"
+  if (preferred && CLINICAL_VIEWS.has(preferred)) return preferred
+  return "triage"
 }
 
 function initialScope(): string {
@@ -88,6 +117,13 @@ function initialScope(): string {
 
 function initialReportId(): string | null {
   return new URLSearchParams(window.location.search).get("report")
+}
+
+function initialPatientId(): number | null {
+  const raw = new URLSearchParams(window.location.search).get("patient")
+  if (!raw) return null
+  const parsed = Number(raw)
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
 }
 
 function initialSidebarState(): boolean {
@@ -102,18 +138,26 @@ function initialSidebarState(): boolean {
 }
 
 export function App() {
-  const [view, setView] = useState<ViewId>(initialView)
+  const [initialAuth] = useState<AuthSession | null>(() => readStoredAuth())
+  const [auth, setAuth] = useState<AuthSession | null>(initialAuth)
+  const [view, setView] = useState<ViewId>(() =>
+    resolveViewForRole(initialAuth?.user.role ?? null, requestedViewFromUrl())
+  )
   const [scopeId, setScopeId] = useState(initialScope)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(initialSidebarState)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
-  const [auth, setAuth] = useState<AuthSession | null>(() => readStoredAuth())
   const [data, setData] = useState<DashboardData>(EMPTY_DASHBOARD)
+  const [triage, setTriage] = useState<TriagePayload | null>(null)
+  const [tickets, setTickets] = useState<MdtTicketsPayload | null>(null)
   const [syncState, setSyncState] = useState<SyncState>(
-    auth ? "syncing" : "signed-out"
+    initialAuth ? "syncing" : "signed-out"
   )
   const [syncError, setSyncError] = useState<string | null>(null)
   const [selectedReportId, setSelectedReportId] = useState<string | null>(
     initialReportId
+  )
+  const [selectedPatientId, setSelectedPatientId] = useState<number | null>(
+    initialPatientId
   )
   const [focusRawId, setFocusRawId] = useState<string | null>(null)
   const [loginOpen, setLoginOpen] = useState(false)
@@ -121,6 +165,10 @@ export function App() {
   const [notice, setNotice] = useState<Notice | null>(null)
   const noticeTimer = useRef<number | null>(null)
   const loadGeneration = useRef(0)
+
+  const isAdmin = auth?.user.role === "admin"
+  const activeView = resolveViewForRole(auth?.user.role ?? null, view)
+  const isClinicalView = CLINICAL_VIEWS.has(activeView)
   const selectedReport =
     data.reports.find((report) => report.id === selectedReportId) ?? null
 
@@ -133,94 +181,187 @@ export function App() {
   }, [sidebarCollapsed])
 
   useEffect(() => {
+    if (!auth) return
     const params = new URLSearchParams()
-    if (view !== "overview") params.set("view", view)
-    if (scopeId !== "all") params.set("dept", scopeId)
-    if (selectedReportId) params.set("report", selectedReportId)
+    if (activeView !== (isAdmin ? "overview" : "triage")) {
+      params.set("view", activeView)
+    }
+    if (isAdmin && !isClinicalView && scopeId !== "all") {
+      params.set("dept", scopeId)
+    }
+    if (isAdmin && selectedReportId) params.set("report", selectedReportId)
+    if (activeView === "triage" && selectedPatientId !== null) {
+      params.set("patient", String(selectedPatientId))
+    }
     const search = params.toString()
     window.history.replaceState(
       null,
       "",
       `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`
     )
-  }, [scopeId, selectedReportId, view])
+  }, [
+    activeView,
+    auth,
+    isAdmin,
+    isClinicalView,
+    scopeId,
+    selectedPatientId,
+    selectedReportId,
+  ])
 
   useEffect(() => {
     function handlePopState() {
-      setView(initialView())
+      setView(resolveViewForRole(auth?.user.role ?? null, requestedViewFromUrl()))
       setScopeId(initialScope())
       setSelectedReportId(initialReportId())
+      setSelectedPatientId(initialPatientId())
     }
     window.addEventListener("popstate", handlePopState)
     return () => window.removeEventListener("popstate", handlePopState)
+  }, [auth?.user.role])
+
+  useEffect(() => {
+    const label = !auth
+      ? "工作台登录"
+      : activeView === "triage" && selectedPatientId !== null
+        ? "患者临床工作区"
+        : VIEW_TITLES[activeView]
+    document.title = `${label} · 咽安护`
+  }, [activeView, auth, selectedPatientId])
+
+  const showNotice = useCallback(
+    (message: string, tone: Notice["tone"] = "default") => {
+      setNotice({ message, tone })
+      if (noticeTimer.current) window.clearTimeout(noticeTimer.current)
+      noticeTimer.current =
+        tone === "error" ? null : window.setTimeout(() => setNotice(null), 3600)
+    },
+    []
+  )
+
+  const clearSession = useCallback(() => {
+    loadGeneration.current += 1
+    clearStoredAuth()
+    setAuth(null)
+    setData(EMPTY_DASHBOARD)
+    setTriage(null)
+    setTickets(null)
+    setSyncState("signed-out")
+    setSyncError(null)
+    setScopeId("all")
+    setSelectedReportId(null)
+    setSelectedPatientId(null)
+    setFocusRawId(null)
+    setMobileNavOpen(false)
+    window.history.replaceState(null, "", window.location.pathname)
   }, [])
 
-  useEffect(() => {
-    document.title = `${
-      auth ? VIEW_TITLES[view] : "管理员登录"
-    } · 咽安护数据中心`
-  }, [auth, view])
+  const handleAuthExpired = useCallback(
+    (message: string) => {
+      clearSession()
+      showNotice(message, "error")
+    },
+    [clearSession, showNotice]
+  )
+
+  const fetchRoleData = useCallback(
+    async (
+      session: AuthSession,
+      generation: number,
+      silent: boolean,
+      activeScopeId: string
+    ) => {
+      try {
+        if (session.user.role === "admin") {
+          const [liveResult, triageResult, ticketsResult] =
+            await Promise.allSettled([
+              fetchLiveDashboard(session.token),
+              fetchTriage(session.token),
+              fetchMdtTickets(session.token),
+            ])
+          if (generation !== loadGeneration.current) return
+          if (liveResult.status === "rejected") {
+            throw liveResult.reason
+          }
+          setData(liveResult.value)
+          if (
+            activeScopeId !== "all" &&
+            !liveResult.value.departments.some((d) => d.id === activeScopeId)
+          ) {
+            setScopeId("all")
+          }
+          if (triageResult.status === "fulfilled") {
+            setTriage(triageResult.value)
+          }
+          if (ticketsResult.status === "fulfilled") {
+            setTickets(ticketsResult.value)
+          }
+        } else {
+          const [nextTriage, nextTickets] = await Promise.all([
+            fetchTriage(session.token),
+            fetchMdtTickets(session.token),
+          ])
+          if (generation !== loadGeneration.current) return
+          setTriage(nextTriage)
+          setTickets(nextTickets)
+        }
+        setSyncState("live")
+        setSyncError(null)
+        if (!silent) {
+          showNotice(
+            session.user.role === "admin"
+              ? "实时账本与临床队列已同步。"
+              : "临床队列已同步。"
+          )
+        }
+      } catch (reason) {
+        if (generation !== loadGeneration.current) return
+        const message =
+          reason instanceof Error ? reason.message : "实时数据同步失败。"
+        if (
+          reason instanceof AuthExpiredError ||
+          message.includes("登录已失效")
+        ) {
+          handleAuthExpired(message)
+          return
+        }
+        setSyncError(message)
+        setSyncState("error")
+        showNotice(message, "error")
+      }
+    },
+    [handleAuthExpired, showNotice]
+  )
+
+  function loadLive(session: AuthSession, silent = false) {
+    const generation = loadGeneration.current + 1
+    loadGeneration.current = generation
+    if (!silent) {
+      setSyncState("syncing")
+      setSyncError(null)
+    }
+    void fetchRoleData(session, generation, silent, scopeId)
+  }
 
   useEffect(() => {
-    const session = readStoredAuth()
-    if (session) {
-      void loadLive(session)
+    if (initialAuth) {
+      const generation = loadGeneration.current + 1
+      loadGeneration.current = generation
+      void fetchRoleData(initialAuth, generation, false, scopeId)
     }
     return () => {
       if (noticeTimer.current) window.clearTimeout(noticeTimer.current)
     }
-    // Run once on mount; credentials restored from storage are intentionally
-    // refreshed only after the first paint.
+    // Run once on mount; stored credentials refresh once after initial paint.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  function showNotice(message: string, tone: Notice["tone"] = "default") {
-    setNotice({ message, tone })
-    if (noticeTimer.current) window.clearTimeout(noticeTimer.current)
-    noticeTimer.current =
-      tone === "error" ? null : window.setTimeout(() => setNotice(null), 3600)
-  }
-
-  async function loadLive(session: AuthSession) {
-    const generation = loadGeneration.current + 1
-    loadGeneration.current = generation
-    setSyncState("syncing")
-    setSyncError(null)
-    try {
-      const live = await fetchLiveDashboard(session.token)
-      if (generation !== loadGeneration.current) return
-      setData(live)
-      if (
-        scopeId !== "all" &&
-        !live.departments.some((department) => department.id === scopeId)
-      ) {
-        setScopeId("all")
-      }
-      setSyncState("live")
-      setSyncError(null)
-      showNotice("实时账本已同步。")
-    } catch (reason) {
-      if (generation !== loadGeneration.current) return
-      const message =
-        reason instanceof Error ? reason.message : "实时账本同步失败。"
-      setSyncError(message)
-      setSyncState("error")
-      if (
-        reason instanceof AuthExpiredError ||
-        message.includes("登录已失效")
-      ) {
-        clearSession()
-        showNotice(message, "error")
-        return
-      }
-      showNotice(message, "error")
-    }
-  }
-
-  function navigate(nextView: ViewId) {
-    setView(nextView)
+  function navigate(nextView: ViewId, preservePatient = false) {
+    const resolved = resolveViewForRole(auth?.user.role ?? null, nextView)
+    setView(resolved)
     setMobileNavOpen(false)
-    if (nextView !== "raw") setFocusRawId(null)
+    if (resolved !== "raw") setFocusRawId(null)
+    if (!preservePatient) setSelectedPatientId(null)
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
 
@@ -228,26 +369,17 @@ export function App() {
     setAuth(session)
     storeAuth(session)
     setData(EMPTY_DASHBOARD)
+    setTriage(null)
+    setTickets(null)
     setSyncError(null)
-    void loadLive(session)
-  }
-
-  function clearSession() {
-    loadGeneration.current += 1
-    clearStoredAuth()
-    setAuth(null)
-    setData(EMPTY_DASHBOARD)
-    setSyncState("signed-out")
-    setSyncError(null)
-    setScopeId("all")
-    setSelectedReportId(null)
-    setFocusRawId(null)
-    setMobileNavOpen(false)
+    setSelectedPatientId(null)
+    setView(resolveViewForRole(session.user.role, requestedViewFromUrl()))
+    loadLive(session)
   }
 
   function handleLogout() {
     clearSession()
-    showNotice("已退出管理员账号。")
+    showNotice("已退出工作台账号。")
   }
 
   function handleViewRaw(report: Report) {
@@ -300,14 +432,14 @@ export function App() {
 
   const syncCopy =
     syncState === "live"
-      ? "已连接实时账本"
+      ? "已连接实时接口"
       : syncState === "syncing"
-        ? "正在同步实时账本"
+        ? "正在同步实时数据"
         : syncState === "error"
-          ? data.isLive
-            ? "实时同步失败，保留最近一次实时数据"
-            : "实时账本同步失败"
-          : "登录后读取实时账本"
+          ? "实时同步失败"
+          : "登录后读取实时数据"
+
+  const activeDataReady = isClinicalView ? Boolean(triage && tickets) : data.isLive
 
   return (
     <TooltipProvider>
@@ -332,10 +464,10 @@ export function App() {
             {!sidebarCollapsed && (
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[14px] font-semibold tracking-tight">
-                  咽安护数据中心
+                  咽安护工作台
                 </p>
                 <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                  云端数据管理平台
+                  临床 MDT 与数据中心
                 </p>
               </div>
             )}
@@ -354,11 +486,14 @@ export function App() {
           </div>
           <div className="flex-1 overflow-y-auto px-2.5 py-4">
             <NavigationList
-              activeView={view}
+              activeView={activeView}
               collapsed={sidebarCollapsed}
               data={data}
-              onSelect={navigate}
-              showCounts={Boolean(auth && data.isLive)}
+              onSelect={(next) => navigate(next)}
+              role={auth?.user.role ?? null}
+              showCounts={Boolean(auth && (data.isLive || triage))}
+              ticketPendingCount={tickets?.pendingTotal}
+              triageCount={triage?.patients.length}
             />
           </div>
           <div className="border-t p-2.5">
@@ -406,11 +541,19 @@ export function App() {
               </Button>
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <h1 className="truncate text-xl font-semibold tracking-[-0.025em]">
-                  {auth ? VIEW_TITLES[view] : "数据中心"}
+                  {auth
+                    ? activeView === "triage" && selectedPatientId !== null
+                      ? "患者临床工作区"
+                      : VIEW_TITLES[activeView]
+                    : "咽安护工作台"}
                 </h1>
-                {auth && data.isLive && data.departments.length > 0 && (
-                  <div className="hidden md:block">{scopeSelector()}</div>
-                )}
+                {auth &&
+                  isAdmin &&
+                  !isClinicalView &&
+                  data.isLive &&
+                  data.departments.length > 0 && (
+                    <div className="hidden md:block">{scopeSelector()}</div>
+                  )}
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -455,7 +598,7 @@ export function App() {
                   variant="ghost"
                 >
                   <Stethoscope />
-                  临床控制台
+                  旧版控制台
                 </Button>
               </div>
               <AccountMenu
@@ -473,17 +616,21 @@ export function App() {
 
           <main className="min-w-0 flex-1">
             <div className="mx-auto w-full max-w-[1440px] px-4 py-6 lg:px-7 lg:py-7">
-              {auth && data.isLive && data.departments.length > 0 && (
-                <div className="mb-5 flex items-center gap-2 md:hidden">
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    统计范围
-                  </span>
-                  <div className="min-w-0 flex-1">{scopeSelector()}</div>
-                </div>
-              )}
+              {auth &&
+                isAdmin &&
+                !isClinicalView &&
+                data.isLive &&
+                data.departments.length > 0 && (
+                  <div className="mb-5 flex items-center gap-2 md:hidden">
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      统计范围
+                    </span>
+                    <div className="min-w-0 flex-1">{scopeSelector()}</div>
+                  </div>
+                )}
               {!auth ? (
                 <LoginGate onLogin={() => setLoginOpen(true)} />
-              ) : !data.isLive ? (
+              ) : !activeDataReady ? (
                 syncState === "error" ? (
                   <DashboardErrorGate
                     message={syncError}
@@ -495,17 +642,55 @@ export function App() {
                 )
               ) : (
                 <>
-                  {view === "overview" && (
+                  {activeView === "triage" && triage && (
+                    <>
+                      {selectedPatientId !== null ? (
+                        <ClinicalPatientChart
+                          key={selectedPatientId}
+                          onAuthExpired={handleAuthExpired}
+                          onBack={() => setSelectedPatientId(null)}
+                          onNotice={(message, tone) => {
+                            showNotice(message, tone)
+                            if (tone !== "error") void loadLive(auth, true)
+                          }}
+                          patientId={selectedPatientId}
+                          role={auth.user.role}
+                          token={auth.token}
+                        />
+                      ) : (
+                        <ClinicalTriagePage
+                          onSelectPatient={(id) => setSelectedPatientId(id)}
+                          triage={triage}
+                        />
+                      )}
+                    </>
+                  )}
+                  {activeView === "tickets" && tickets && (
+                    <MdtTicketsPage
+                      onAuthExpired={handleAuthExpired}
+                      onOpenPatient={(id) => {
+                        setSelectedPatientId(id)
+                        navigate("triage", true)
+                      }}
+                      onUpdated={(message) => {
+                        showNotice(message)
+                        void loadLive(auth, true)
+                      }}
+                      payload={tickets}
+                      token={auth.token}
+                    />
+                  )}
+                  {isAdmin && activeView === "overview" && (
                     <OverviewPage
                       data={data}
-                      onNavigate={navigate}
+                      onNavigate={(next) => navigate(next)}
                       onSelectReport={(report) =>
                         setSelectedReportId(report.id)
                       }
                       scopeId={scopeId}
                     />
                   )}
-                  {view === "reports" && (
+                  {isAdmin && activeView === "reports" && (
                     <ReportsPage
                       data={data}
                       onSelectReport={(report) =>
@@ -514,17 +699,17 @@ export function App() {
                       scopeId={scopeId}
                     />
                   )}
-                  {view === "devices" && (
+                  {isAdmin && activeView === "devices" && (
                     <DevicesPage data={data} scopeId={scopeId} />
                   )}
-                  {view === "raw" && (
+                  {isAdmin && activeView === "raw" && (
                     <RawFilesPage
                       data={data}
                       focusRawId={focusRawId}
                       scopeId={scopeId}
                     />
                   )}
-                  {view === "members" && (
+                  {isAdmin && activeView === "members" && (
                     <MembersPage data={data} scopeId={scopeId} />
                   )}
 
@@ -537,7 +722,7 @@ export function App() {
                       仅供筛查与复核参考，疑似信号建议结合 VFSS / FEES 复核。
                     </p>
                     <p className="mt-1">
-                      咽安护 SwallowCare · 云端数据管理与安全中间层 · 只存不管算
+                      咽安护 SwallowCare · 临床 MDT 与云端安全中间层 · 只存不管算
                     </p>
                   </footer>
                 </>
@@ -550,15 +735,18 @@ export function App() {
       <Sheet onOpenChange={setMobileNavOpen} open={mobileNavOpen}>
         <SheetPopup className="w-[19rem] max-w-[86vw]" side="left">
           <SheetHeader>
-            <SheetTitle>咽安护数据中心</SheetTitle>
-            <SheetDescription>多科室数据管理与安全归档平台</SheetDescription>
+            <SheetTitle>咽安护工作台</SheetTitle>
+            <SheetDescription>临床 MDT 与数据归档平台</SheetDescription>
           </SheetHeader>
           <SheetPanel>
             <NavigationList
-              activeView={view}
+              activeView={activeView}
               data={data}
-              onSelect={navigate}
-              showCounts={Boolean(auth && data.isLive)}
+              onSelect={(next) => navigate(next)}
+              role={auth?.user.role ?? null}
+              showCounts={Boolean(auth && (data.isLive || triage))}
+              ticketPendingCount={tickets?.pendingTotal}
+              triageCount={triage?.patients.length}
             />
             <div className="mt-5 border-t pt-4">
               <Button
@@ -567,7 +755,7 @@ export function App() {
                 variant="ghost"
               >
                 <Stethoscope />
-                前往临床控制台
+                旧版控制台
               </Button>
               <Button
                 className="mt-1 w-full justify-start"
