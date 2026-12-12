@@ -1,5 +1,14 @@
 import { useState } from "react"
-import { ChevronLeft, ChevronRight, LineChart, Table2, TrendingDown, TrendingUp } from "lucide-react"
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Info,
+  LineChart,
+  Table2,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -22,6 +31,81 @@ type ClinicalSessionHistoryCardProps = {
 }
 
 const PAGE_SIZE = 5
+type TrendMetricKey = "smoothRatePct" | "safetyScore" | "latencyMs" | "wetVoiceHfr"
+type TrendMetric = {
+  key: TrendMetricKey
+  label: string
+  shortLabel: string
+  min: number
+  max: number
+  threshold: number
+  thresholdLabel: string
+  digits: number
+  color: string
+}
+
+const TREND_METRICS: TrendMetric[] = [
+  {
+    key: "smoothRatePct",
+    label: "吞咽顺畅率",
+    shortLabel: "顺畅率",
+    min: 0,
+    max: 100,
+    threshold: 80,
+    thresholdLabel: "临床参考 ≥80%",
+    digits: 0,
+    color: "#2e535e",
+  },
+  {
+    key: "safetyScore",
+    label: "探索性安全分",
+    shortLabel: "安全分",
+    min: 0,
+    max: 100,
+    threshold: 70,
+    thresholdLabel: "探索性参考 ≥70 分（未验证）",
+    digits: 0,
+    color: "#b9791f",
+  },
+  {
+    key: "latencyMs",
+    label: "咽期启动潜伏期",
+    shortLabel: "潜伏期",
+    min: 0,
+    max: 800,
+    threshold: 380,
+    thresholdLabel: "关注阈值 ≥380 ms",
+    digits: 0,
+    color: "#2f6f62",
+  },
+  {
+    key: "wetVoiceHfr",
+    label: "吞咽后湿音比",
+    shortLabel: "湿音 HFR",
+    min: 0,
+    max: 1,
+    threshold: 0.45,
+    thresholdLabel: "关注阈值 ≥0.45",
+    digits: 2,
+    color: "#8e3b2e",
+  },
+]
+
+function metricValue(item: SessionHistoryItem, key: TrendMetricKey): number | null {
+  return item[key] ?? null
+}
+
+function metricText(value: number | null, metric: TrendMetric): string {
+  if (value == null) return "—"
+  const formatted = value.toFixed(metric.digits)
+  return metric.key === "wetVoiceHfr" ? formatted : `${formatted}${metric.key === "latencyMs" ? " ms" : ""}`
+}
+
+function sessionTimestamp(value: string): number | null {
+  const match = value.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}))?$/)
+  if (!match) return null
+  return Date.parse(`${match[1]}T${match[2]}:${match[3] ?? "00"}+08:00`)
+}
 
 function gradeVariant(grade: string): "error" | "warning" | "info" | "success" | "outline" {
   if (grade === "IV") return "error"
@@ -53,7 +137,10 @@ export function ClinicalSessionHistoryCard({
   onSelectSession,
 }: ClinicalSessionHistoryCardProps) {
   const [viewMode, setViewMode] = useState<"table" | "chart">("table")
+  const [chartMetricKey, setChartMetricKey] =
+    useState<TrendMetricKey>("smoothRatePct")
   const [page, setPage] = useState(1)
+  const [nowMs] = useState(() => Date.now())
 
   if (!sessions.length) {
     return (
@@ -67,10 +154,13 @@ export function ClinicalSessionHistoryCard({
 
   const paged = paginateItems(sessions, page, PAGE_SIZE)
   const chronological = [...sessions].reverse()
+  const chartMetric =
+    TREND_METRICS.find((metric) => metric.key === chartMetricKey) ??
+    TREND_METRICS[0]
 
   const chartWidth = 640
   const chartHeight = 200
-  const padLeft = 36
+  const padLeft = 52
   const padRight = 24
   const padTop = 18
   const padBottom = 34
@@ -82,19 +172,15 @@ export function ClinicalSessionHistoryCard({
       ? padLeft + plotW / 2
       : padLeft + (index / (chronological.length - 1)) * plotW
   const yAt = (value: number) => {
-    const clamped = Math.min(100, Math.max(0, value))
-    return padTop + ((100 - clamped) / 100) * plotH
+    const clamped = Math.min(chartMetric.max, Math.max(chartMetric.min, value))
+    return (
+      padTop +
+      ((chartMetric.max - clamped) / (chartMetric.max - chartMetric.min)) * plotH
+    )
   }
-
-  const smoothLine = buildPolylinePoints(
+  const metricLine = buildPolylinePoints(
     chronological,
-    (item) => item.smoothRatePct,
-    xAt,
-    yAt
-  )
-  const scoreLine = buildPolylinePoints(
-    chronological,
-    (item) => item.safetyScore,
+    (item) => metricValue(item, chartMetric.key),
     xAt,
     yAt
   )
@@ -106,6 +192,13 @@ export function ClinicalSessionHistoryCard({
     smoothValues.length >= 2
       ? Number((smoothValues[smoothValues.length - 1] - smoothValues[0]).toFixed(1))
       : null
+  const latestTimestamp = sessionTimestamp(
+    chronological[chronological.length - 1]?.startedAt ?? ""
+  )
+  const daysSinceLast =
+    latestTimestamp == null
+      ? null
+      : Math.max(0, Math.floor((nowMs - latestTimestamp) / 86_400_000))
 
   return (
     <Card>
@@ -123,6 +216,12 @@ export function ClinicalSessionHistoryCard({
               >
                 {smoothDelta >= 0 ? <TrendingUp /> : <TrendingDown />}
                 顺畅率 {smoothValues[0]}% → {smoothValues[smoothValues.length - 1]}%
+              </Badge>
+            )}
+            {daysSinceLast != null && daysSinceLast > 7 && (
+              <Badge size="sm" variant="warning">
+                <AlertTriangle />
+                距上次监测已 {daysSinceLast} 天
               </Badge>
             )}
           </div>
@@ -308,29 +407,51 @@ export function ClinicalSessionHistoryCard({
           </>
         ) : (
           <div className="space-y-3 rounded-xl border bg-muted/20 p-3">
-            <div className="flex flex-wrap items-center gap-4 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                <span className="size-2.5 rounded-full bg-[#2e535e]" />
-                顺畅率 (%)
-              </span>
-              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                <span className="size-2.5 rounded-full bg-[#b9791f]" />
-                探索安全分 (0–100)
-              </span>
-              <span className="text-[11px] text-muted-foreground">
-                虚线：80% 临床参考基线（时间从左向右）
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                aria-label="趋势指标切换"
+                className="inline-flex flex-wrap rounded-lg border bg-muted/40 p-0.5"
+                role="group"
+              >
+                {TREND_METRICS.map((metric) => (
+                  <Button
+                    aria-pressed={chartMetric.key === metric.key}
+                    key={metric.key}
+                    onClick={() => setChartMetricKey(metric.key)}
+                    size="xs"
+                    variant={chartMetric.key === metric.key ? "default" : "ghost"}
+                  >
+                    {metric.shortLabel}
+                  </Button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                <span>
+                  虚线：{chartMetric.thresholdLabel}（时间从左向右）
+                </span>
+                <Button
+                  aria-label={`查看${chartMetric.label}参考阈值`}
+                  size="icon-xs"
+                  title={chartMetric.thresholdLabel}
+                  variant="ghost"
+                >
+                  <Info />
+                </Button>
+              </div>
             </div>
 
             <svg
-              aria-label="吞咽顺畅率与安全分纵向趋势图"
+              aria-label={`${chartMetric.label}纵向趋势图`}
               className="block h-auto w-full"
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
             >
-              {[0, 25, 50, 75, 100].map((tick) => {
-                const y = yAt(tick)
+              {[0, 25, 50, 75, 100].map((tickPct) => {
+                const tickValue =
+                  chartMetric.max -
+                  ((chartMetric.max - chartMetric.min) * tickPct) / 100
+                const y = padTop + (tickPct / 100) * plotH
                 return (
-                  <g key={tick}>
+                  <g key={tickPct}>
                     <line
                       stroke="#e2ddd3"
                       strokeWidth="1"
@@ -346,7 +467,7 @@ export function ClinicalSessionHistoryCard({
                       x={padLeft - 6}
                       y={y + 3}
                     >
-                      {tick}
+                      {metricText(tickValue, chartMetric)}
                     </text>
                   </g>
                 )
@@ -359,28 +480,18 @@ export function ClinicalSessionHistoryCard({
                 strokeWidth="1.2"
                 x1={padLeft}
                 x2={chartWidth - padRight}
-                y1={yAt(80)}
-                y2={yAt(80)}
+                y1={yAt(chartMetric.threshold)}
+                y2={yAt(chartMetric.threshold)}
               />
 
-              {smoothLine && (
+              {metricLine && (
                 <polyline
                   fill="none"
-                  stroke="#2e535e"
+                  stroke={chartMetric.color}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth="2.2"
-                  points={smoothLine}
-                />
-              )}
-              {scoreLine && (
-                <polyline
-                  fill="none"
-                  stroke="#b9791f"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  points={scoreLine}
+                  points={metricLine}
                 />
               )}
 
@@ -389,34 +500,23 @@ export function ClinicalSessionHistoryCard({
                 const labelText = item.startedAt.slice(5, 10) || item.sessionCode
                 const isActive = activeSessionId === item.sessionId
                 const clickHint = onSelectSession ? " · 点击切换到该会话" : ""
+                const value = metricValue(item, chartMetric.key)
                 return (
                   <g
                     key={item.sessionId}
                     className={onSelectSession ? "cursor-pointer" : undefined}
                     onClick={() => onSelectSession?.(item.sessionId)}
                   >
-                    {item.smoothRatePct != null && (
+                    {value != null && (
                       <circle
                         cx={x}
-                        cy={yAt(item.smoothRatePct)}
-                        fill="#2e535e"
+                        cy={yAt(value)}
+                        fill={chartMetric.color}
                         r={isActive ? "5.2" : "3.8"}
-                        stroke={isActive ? "#b9791f" : "#ffffff"}
+                        stroke={isActive ? "#1e293b" : "#ffffff"}
                         strokeWidth={isActive ? "2" : "1.5"}
                       >
-                        <title>{`${item.startedAt} ${item.mealLabel} · 顺畅率 ${item.smoothRatePct}%${clickHint}`}</title>
-                      </circle>
-                    )}
-                    {item.safetyScore != null && (
-                      <circle
-                        cx={x}
-                        cy={yAt(item.safetyScore)}
-                        fill="#b9791f"
-                        r={isActive ? "4.8" : "3.5"}
-                        stroke="#ffffff"
-                        strokeWidth="1.5"
-                      >
-                        <title>{`${item.startedAt} ${item.mealLabel} · 安全分 ${item.safetyScore}${clickHint}`}</title>
+                        <title>{`${item.startedAt} ${item.mealLabel} · ${chartMetric.label} ${metricText(value, chartMetric)}${clickHint}`}</title>
                       </circle>
                     )}
                     <text
