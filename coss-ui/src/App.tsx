@@ -39,7 +39,13 @@ import {
   RawFilesPage,
   ReportsPage,
 } from "@/components/dashboard-pages"
-import { NavigationList, type ViewId } from "@/components/navigation-list"
+import {
+  NavigationList,
+  PATIENT_CHART_SECTIONS,
+  PatientChartNav,
+  type ChartSection,
+  type ViewId,
+} from "@/components/navigation-list"
 import { ReportSheet } from "@/components/report-sheet"
 import {
   AlertDialog,
@@ -161,6 +167,15 @@ function initialPatientId(
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null
 }
 
+function initialChartSection(
+  params = new URLSearchParams(window.location.search)
+): ChartSection {
+  const value = params.get("section")
+  return PATIENT_CHART_SECTIONS.some((item) => item.id === value)
+    ? (value as ChartSection)
+    : "summary"
+}
+
 function initialSidebarState(): boolean {
   try {
     const saved = localStorage.getItem(SIDEBAR_KEY)
@@ -205,6 +220,12 @@ export function App() {
   )
   const [selectedPatientId, setSelectedPatientId] = useState<number | null>(
     initialPatientId
+  )
+  const [patientSection, setPatientSection] = useState<ChartSection>(
+    initialChartSection
+  )
+  const [chartWaveformCount, setChartWaveformCount] = useState<number | null>(
+    null
   )
   const [patientInitialView, setPatientInitialView] =
     useState<ClinicalPatientInitialView | null>(null)
@@ -271,6 +292,22 @@ export function App() {
     resolvedLocationId !== "all" &&
     selectedPatientId !== null &&
     !locationPatients.some((p) => p.patientId === selectedPatientId)
+  const inPatientChart = Boolean(
+    auth && activeView === "triage" && selectedPatientId !== null
+  )
+  const activePatientSummary =
+    selectedPatientId !== null
+      ? allPatients.find((patient) => patient.patientId === selectedPatientId) ??
+        null
+      : null
+  const activePatientOpenTickets =
+    selectedPatientId !== null
+      ? (tickets?.tickets.filter(
+          (ticket) =>
+            ticket.patientId === selectedPatientId &&
+            ticket.workflowStage !== "CLOSED"
+        ).length ?? 0)
+      : 0
 
   useEffect(() => {
     try {
@@ -292,6 +329,7 @@ export function App() {
     if (isAdmin && selectedReportId) params.set("report", selectedReportId)
     if (activeView === "triage" && selectedPatientId !== null) {
       params.set("patient", String(selectedPatientId))
+      if (patientSection !== "summary") params.set("section", patientSection)
     }
     const search = params.toString()
     const nextUrl = `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`
@@ -307,6 +345,7 @@ export function App() {
     auth,
     isAdmin,
     isClinicalView,
+    patientSection,
     scopeId,
     selectedPatientId,
     selectedReportId,
@@ -332,6 +371,8 @@ export function App() {
       setScopeId(initialScope(params))
       setSelectedReportId(initialReportId(params))
       setSelectedPatientId(initialPatientId(params))
+      setPatientSection(initialChartSection(params))
+      setChartWaveformCount(null)
     }
 
     function handlePopState() {
@@ -391,6 +432,8 @@ export function App() {
     setSelectedReportId(null)
     setSelectedPatientId(null)
     setPatientInitialView(null)
+    setPatientSection("summary")
+    setChartWaveformCount(null)
     setFocusRawId(null)
     setRecentPatientIds([])
     setLocationId("all")
@@ -540,6 +583,8 @@ export function App() {
     if (!preservePatient) {
       setPatientInitialView(null)
       setSelectedPatientId(null)
+      setPatientSection("summary")
+      setChartWaveformCount(null)
     }
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
@@ -549,7 +594,11 @@ export function App() {
     initialView?: ClinicalPatientInitialView
   ) {
     setRecentPatientIds(recordRecentPatient(patientId, 5))
-    setPatientInitialView(initialView ?? null)
+    setPatientInitialView(
+      initialView ? { drawerMode: initialView.drawerMode } : null
+    )
+    setPatientSection(initialView?.section ?? "summary")
+    setChartWaveformCount(null)
     setSelectedPatientId(patientId)
     navigate("triage", true)
   }
@@ -557,8 +606,22 @@ export function App() {
   function closePatientChart() {
     navModeRef.current = "push"
     setPatientInitialView(null)
+    setPatientSection("summary")
+    setChartWaveformCount(null)
     setSelectedPatientId(null)
   }
+
+  const selectChartSection = useCallback(
+    (next: ChartSection, options?: { replace?: boolean }) => {
+      if (next === patientSection) return
+      navModeRef.current = options?.replace ? "replace" : "push"
+      setPatientSection(next)
+      if (!options?.replace) {
+        window.scrollTo({ top: 0, behavior: "smooth" })
+      }
+    },
+    [patientSection]
+  )
 
   function handleSelectLocation(nextLocationId: string, remember?: boolean) {
     setLocationId(nextLocationId)
@@ -580,6 +643,8 @@ export function App() {
     setSyncError(null)
     setSelectedPatientId(null)
     setPatientInitialView(null)
+    setPatientSection("summary")
+    setChartWaveformCount(null)
     setRecentPatientIds([])
     setLocationId(readStoredLocation(session.user.username))
     setLocationRemembered(isLocationRemembered(session.user.username))
@@ -704,16 +769,32 @@ export function App() {
             </Button>
           </div>
           <div className="flex-1 overflow-y-auto px-2.5 py-4">
-            <NavigationList
-              activeView={activeView}
-              collapsed={sidebarCollapsed}
-              data={data}
-              onSelect={(next) => requestSafeAction(() => navigate(next))}
-              role={auth?.user.role ?? null}
-              showCounts={Boolean(auth && (data.isLive || triage))}
-              ticketPendingCount={scopedTickets?.pendingTotal}
-              triageCount={locationPatients.length}
-            />
+            {inPatientChart ? (
+              <PatientChartNav
+                activeSection={patientSection}
+                collapsed={sidebarCollapsed}
+                onBack={() => requestSafeAction(closePatientChart)}
+                onSelectSection={selectChartSection}
+                openTicketCount={activePatientOpenTickets}
+                patientLabel={
+                  activePatientSummary
+                    ? `${activePatientSummary.maskedName} · ${activePatientSummary.patientCode}`
+                    : undefined
+                }
+                waveformCount={chartWaveformCount}
+              />
+            ) : (
+              <NavigationList
+                activeView={activeView}
+                collapsed={sidebarCollapsed}
+                data={data}
+                onSelect={(next) => requestSafeAction(() => navigate(next))}
+                role={auth?.user.role ?? null}
+                showCounts={Boolean(auth && (data.isLive || triage))}
+                ticketPendingCount={scopedTickets?.pendingTotal}
+                triageCount={locationPatients.length}
+              />
+            )}
           </div>
           <div className="border-t p-2.5">
             {sidebarCollapsed ? (
@@ -905,6 +986,8 @@ export function App() {
                           isOutOfLocation={isOutOfLocation}
                           initialView={patientInitialView}
                           locationPatients={locationPatients}
+                          onSectionChange={selectChartSection}
+                          onWaveformCountChange={setChartWaveformCount}
                           onAuthExpired={handleAuthExpired}
                           onBack={closePatientChart}
                           onDirtyChange={handleWorkspaceDirty}
@@ -918,6 +1001,7 @@ export function App() {
                           printedBy={auth.user.displayName}
                           requestSafeAction={requestSafeAction}
                           role={auth.user.role}
+                          section={patientSection}
                           token={auth.token}
                         />
                       ) : (

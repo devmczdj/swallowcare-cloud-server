@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react"
 import {
-  Activity,
   AlertTriangle,
   ArrowLeft,
   Check,
@@ -8,7 +7,6 @@ import {
   ChevronRight,
   ClipboardCheck,
   Copy,
-  FileText,
   History,
   Pill,
   Printer,
@@ -21,6 +19,10 @@ import {
 
 import { ClinicalSessionHistoryCard } from "@/components/clinical-session-history-card"
 import { ClinicalWaveformCanvas } from "@/components/clinical-waveform-canvas"
+import {
+  PATIENT_CHART_SECTIONS,
+  type ChartSection,
+} from "@/components/navigation-list"
 import {
   ClinicalWorkspaceDrawer,
   type PrescriptionPrefill,
@@ -54,8 +56,6 @@ import { formatAge } from "@/lib/dashboard-data"
 import { AuthExpiredError } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
 
-export type ChartSection = "summary" | "waveforms" | "scales" | "orders"
-
 export type ClinicalPatientInitialView = {
   section?: ChartSection
   drawerMode?: WorkspaceMode
@@ -70,6 +70,12 @@ type ClinicalPatientChartProps = {
   activeLocationLabel: string
   isOutOfLocation: boolean
   initialView?: ClinicalPatientInitialView | null
+  section: ChartSection
+  onSectionChange: (
+    section: ChartSection,
+    options?: { replace?: boolean }
+  ) => void
+  onWaveformCountChange?: (count: number | null) => void
   onBack: () => void
   onSwitchPatient: (patientId: number) => void
   onReturnToLocationQueue: () => void
@@ -78,17 +84,6 @@ type ClinicalPatientChartProps = {
   onAuthExpired: (message: string) => void
   onNotice: (message: string, tone?: "default" | "error") => void
 }
-
-const SECTION_ITEMS: Array<{
-  id: ChartSection
-  label: string
-  icon: typeof FileText
-}> = [
-  { id: "summary", label: "临床摘要", icon: FileText },
-  { id: "waveforms", label: "四通道示波", icon: Activity },
-  { id: "scales", label: "量表与档案", icon: ClipboardCheck },
-  { id: "orders", label: "处方与工单", icon: Pill },
-]
 
 const SCALE_PAGE_SIZE = 5
 const ORDER_PAGE_SIZE = 5
@@ -110,6 +105,9 @@ export function ClinicalPatientChart({
   activeLocationLabel,
   isOutOfLocation,
   initialView,
+  section,
+  onSectionChange,
+  onWaveformCountChange,
   onBack,
   onSwitchPatient,
   onReturnToLocationQueue,
@@ -118,9 +116,6 @@ export function ClinicalPatientChart({
   onAuthExpired,
   onNotice,
 }: ClinicalPatientChartProps) {
-  const [section, setSection] = useState<ChartSection>(
-    initialView?.section ?? "summary"
-  )
   const [reloadSeq, setReloadSeq] = useState(0)
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
@@ -154,10 +149,19 @@ export function ClinicalPatientChart({
   }, [])
 
   useEffect(() => {
-    const handleBeforePrint = () => setSection("summary")
+    const handleBeforePrint = () =>
+      onSectionChange("summary", { replace: true })
     window.addEventListener("beforeprint", handleBeforePrint)
     return () => window.removeEventListener("beforeprint", handleBeforePrint)
-  }, [])
+  }, [onSectionChange])
+
+  useEffect(() => {
+    onWaveformCountChange?.(assessment?.waveformClipCount ?? null)
+  }, [assessment?.waveformClipCount, onWaveformCountChange])
+
+  useEffect(() => {
+    return () => onWaveformCountChange?.(null)
+  }, [onWaveformCountChange])
 
   useEffect(() => {
     let cancelled = false
@@ -283,7 +287,7 @@ export function ClinicalPatientChart({
   }
 
   function handlePrint() {
-    setSection("summary")
+    onSectionChange("summary", { replace: true })
     setPrintTime(
       new Date().toLocaleString("zh-CN", {
         timeZone: "Asia/Shanghai",
@@ -392,6 +396,7 @@ export function ClinicalPatientChart({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <Button
+              className="lg:hidden"
               onClick={() => requestSafeAction(onBack)}
               size="sm"
               variant="ghost"
@@ -446,7 +451,7 @@ export function ClinicalPatientChart({
                 )}
                 {assessment?.silentAspirationFlag && (
                   <Badge
-                    onClick={() => setSection("waveforms")}
+                    onClick={() => onSectionChange("waveforms")}
                     render={<button type="button" />}
                     title="点击查看四通道波形与事件复核"
                     variant="error"
@@ -494,54 +499,56 @@ export function ClinicalPatientChart({
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 md:hidden">
-            <Button
-              onClick={() => toggleWorkspace("wst")}
-              size="sm"
-              variant="outline"
-            >
-              <ClipboardCheck />
-              录量表
-            </Button>
-            <Button
-              onClick={() => toggleWorkspace("prescription")}
-              size="sm"
-              variant="outline"
-            >
-              <Pill />
-              开处方
-            </Button>
-            <Button
-              className="md:hidden"
-              onClick={() => toggleWorkspace("queue")}
-              size="sm"
-              variant="outline"
-            >
-              <Users />
-              查房队列
-            </Button>
-            {(openTicket || tickets.length > 0) && (
+          <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 md:hidden">
               <Button
-                onClick={() =>
-                  toggleWorkspace("ticket", { ticket: openTicket ?? tickets[0] })
-                }
+                onClick={() => toggleWorkspace("wst")}
                 size="sm"
-                variant={openTicket ? "default" : "outline"}
+                variant="outline"
               >
-                <Ticket />
-                {openTicket ? "回访工单" : "工单记录"}
+                <ClipboardCheck />
+                录量表
               </Button>
-            )}
+              <Button
+                onClick={() => toggleWorkspace("prescription")}
+                size="sm"
+                variant="outline"
+              >
+                <Pill />
+                开处方
+              </Button>
+              <Button
+                className="md:hidden"
+                onClick={() => toggleWorkspace("queue")}
+                size="sm"
+                variant="outline"
+              >
+                <Users />
+                查房队列
+              </Button>
+              {(openTicket || tickets.length > 0) && (
+                <Button
+                  onClick={() =>
+                    toggleWorkspace("ticket", { ticket: openTicket ?? tickets[0] })
+                  }
+                  size="sm"
+                  variant={openTicket ? "default" : "outline"}
+                >
+                  <Ticket />
+                  {openTicket ? "回访工单" : "工单记录"}
+                </Button>
+              )}
+            </div>
+            <Button
+              className="print:hidden"
+              onClick={handlePrint}
+              size="sm"
+              variant="outline"
+            >
+              <Printer />
+              打印评估单
+            </Button>
           </div>
-          <Button
-            className="print:hidden"
-            onClick={handlePrint}
-            size="sm"
-            variant="outline"
-          >
-            <Printer />
-            打印评估单
-          </Button>
         </div>
         </section>
 
@@ -581,7 +588,7 @@ export function ClinicalPatientChart({
             <div className="flex items-center gap-1.5">
               {section !== "waveforms" && (
                 <Button
-                  onClick={() => setSection("waveforms")}
+                  onClick={() => onSectionChange("waveforms")}
                   size="xs"
                   variant="outline"
                 >
@@ -599,7 +606,7 @@ export function ClinicalPatientChart({
           </div>
         )}
 
-        <div className="md:hidden">
+        <div className="lg:hidden">
           <Tabs
             onValueChange={(value) => {
               if (
@@ -608,13 +615,13 @@ export function ClinicalPatientChart({
                 value === "scales" ||
                 value === "orders"
               ) {
-                setSection(value)
+                onSectionChange(value)
               }
             }}
             value={section}
           >
             <TabsList className="w-full" variant="underline">
-              {SECTION_ITEMS.map((item) => (
+              {PATIENT_CHART_SECTIONS.map((item) => (
                 <TabsTab key={item.id} value={item.id}>
                   {item.label}
                 </TabsTab>
@@ -622,42 +629,6 @@ export function ClinicalPatientChart({
             </TabsList>
           </Tabs>
         </div>
-
-        <div className="flex flex-col gap-4 md:flex-row md:items-start">
-          <nav
-            aria-label="患者病历导航"
-            className="hidden w-40 shrink-0 flex-col gap-1 md:flex xl:w-44"
-          >
-          {SECTION_ITEMS.map((item) => {
-            const Icon = item.icon
-            const active = section === item.id
-            return (
-              <Button
-                key={item.id}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "h-9 justify-start gap-2 rounded-lg px-2.5 text-[13px]",
-                  active && "bg-accent text-accent-foreground font-semibold"
-                )}
-                onClick={() => setSection(item.id)}
-                variant="ghost"
-              >
-                <Icon className="size-4 shrink-0" />
-                <span>{item.label}</span>
-                {item.id === "waveforms" && assessment && (
-                  <Badge className="ms-auto" size="sm" variant="secondary">
-                    {assessment.waveformClipCount}
-                  </Badge>
-                )}
-                {item.id === "orders" && openTicket && (
-                  <Badge className="ms-auto" size="sm" variant="error">
-                    {tickets.filter((t) => t.workflowStage !== "CLOSED").length}
-                  </Badge>
-                )}
-              </Button>
-            )
-          })}
-        </nav>
 
         <div className="@container min-w-0 flex-1 space-y-4">
           {section === "summary" && (
@@ -749,7 +720,7 @@ export function ClinicalPatientChart({
                         <div className="flex items-center justify-between">
                           <h3 className="text-sm font-semibold">会话统计与 PDF 归档</h3>
                           <Button
-                            onClick={() => setSection("waveforms")}
+                            onClick={() => onSectionChange("waveforms")}
                             size="sm"
                             variant="outline"
                           >
@@ -863,7 +834,7 @@ export function ClinicalPatientChart({
                     nextSessionId === latestId ? null : nextSessionId
                   )
                   if (!isProfessionalReviewer(role)) {
-                    setSection("waveforms")
+                    onSectionChange("waveforms")
                   }
                 }}
                 sessions={profile.sessionHistory}
@@ -1196,7 +1167,6 @@ export function ClinicalPatientChart({
               </Card>
             </div>
           )}
-          </div>
         </div>
       </div>
 

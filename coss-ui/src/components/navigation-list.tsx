@@ -1,8 +1,12 @@
 import {
+  Activity,
+  ArrowLeft,
+  ClipboardCheck,
   FileText,
   FolderOpen,
   LayoutDashboard,
   Monitor,
+  Pill,
   Stethoscope,
   Ticket,
   Users,
@@ -24,6 +28,19 @@ export type ViewId =
   | "reports"
   | "raw"
   | "members"
+
+export type ChartSection = "summary" | "waveforms" | "scales" | "orders"
+
+export const PATIENT_CHART_SECTIONS: Array<{
+  id: ChartSection
+  label: string
+  icon: LucideIcon
+}> = [
+  { id: "summary", label: "临床摘要", icon: FileText },
+  { id: "waveforms", label: "四通道示波", icon: Activity },
+  { id: "scales", label: "量表与档案", icon: ClipboardCheck },
+  { id: "orders", label: "处方与工单", icon: Pill },
+]
 
 type NavigationListProps = {
   activeView: ViewId
@@ -161,6 +178,127 @@ export function NavigationList({
           </ul>
         </div>
       ))}
+    </nav>
+  )
+}
+
+type PatientChartNavProps = {
+  collapsed?: boolean
+  patientLabel?: string
+  activeSection: ChartSection
+  waveformCount?: number | null
+  openTicketCount?: number
+  onBack: () => void
+  onSelectSection: (section: ChartSection) => void
+}
+
+export function PatientChartNav({
+  collapsed = false,
+  patientLabel,
+  activeSection,
+  waveformCount,
+  openTicketCount = 0,
+  onBack,
+  onSelectSection,
+}: PatientChartNavProps) {
+  const backButton = (
+    <Button
+      aria-label="返回分诊队列"
+      className={cn(
+        "h-10 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
+        collapsed && "justify-center px-0"
+      )}
+      onClick={onBack}
+      variant="ghost"
+    >
+      <ArrowLeft className="size-4.5 shrink-0" />
+      <span className={cn("truncate", collapsed && "sr-only")}>
+        返回分诊队列
+      </span>
+    </Button>
+  )
+
+  return (
+    <nav aria-label="患者病历目录" className="space-y-3">
+      {collapsed ? (
+        <Tooltip>
+          <TooltipTrigger render={backButton} />
+          <TooltipPopup side="right">返回分诊队列</TooltipPopup>
+        </Tooltip>
+      ) : (
+        backButton
+      )}
+
+      {!collapsed && (
+        <p className="truncate px-2.5 text-[11px] font-medium text-muted-foreground">
+          {patientLabel || "患者病历"}
+        </p>
+      )}
+
+      <ul className="flex flex-col gap-1">
+        {PATIENT_CHART_SECTIONS.map((item) => {
+          const Icon = item.icon
+          const active = item.id === activeSection
+          const count =
+            item.id === "waveforms"
+              ? waveformCount
+              : item.id === "orders"
+                ? openTicketCount
+                : null
+          const button = (
+            <Button
+              aria-current={active ? "page" : undefined}
+              aria-label={collapsed ? item.label : undefined}
+              className={cn(
+                "group relative h-10 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
+                active &&
+                  "bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent",
+                collapsed && "justify-center px-0"
+              )}
+              onClick={() => onSelectSection(item.id)}
+              variant="ghost"
+            >
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-y-2 start-0 w-0.5 rounded-full bg-primary"
+                />
+              )}
+              <Icon
+                className={cn(
+                  "size-4.5 shrink-0",
+                  active ? "text-primary" : "text-muted-foreground"
+                )}
+              />
+              <span className={cn("truncate", collapsed && "sr-only")}>
+                {item.label}
+              </span>
+              {!collapsed && count != null && count > 0 && (
+                <Badge
+                  className="ms-auto min-w-5 px-1.5 tabular-nums"
+                  size="sm"
+                  variant={item.id === "orders" ? "error" : "secondary"}
+                >
+                  {count}
+                </Badge>
+              )}
+            </Button>
+          )
+
+          return (
+            <li key={item.id}>
+              {collapsed ? (
+                <Tooltip>
+                  <TooltipTrigger render={button} />
+                  <TooltipPopup side="right">{item.label}</TooltipPopup>
+                </Tooltip>
+              ) : (
+                button
+              )}
+            </li>
+          )
+        })}
+      </ul>
     </nav>
   )
 }
