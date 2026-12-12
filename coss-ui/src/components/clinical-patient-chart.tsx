@@ -128,6 +128,8 @@ export function ClinicalPatientChart({
   const [drawerMode, setDrawerMode] = useState<WorkspaceMode>("wst")
   const [rxPrefill, setRxPrefill] = useState<PrescriptionPrefill | null>(null)
   const [activeTicket, setActiveTicket] = useState<MdtTicketItem | null>(null)
+  const [drawerDirty, setDrawerDirty] = useState(false)
+  const [drawerInstance, setDrawerInstance] = useState(0)
 
   useEffect(() => {
     return () => {
@@ -210,14 +212,14 @@ export function ClinicalPatientChart({
     options: { prefill?: PrescriptionPrefill; ticket?: MdtTicketItem | null } = {}
   ) {
     if (drawerOpen && drawerMode === targetMode && options.ticket === undefined) {
-      requestSafeAction(() => {
-        onDirtyChange(false)
-        setDrawerOpen(false)
-      })
+      setDrawerOpen(false)
+      return
+    }
+    if (!drawerOpen && drawerMode === targetMode && options.ticket === undefined) {
+      setDrawerOpen(true)
       return
     }
     const openNext = () => {
-      onDirtyChange(false)
       setDrawerMode(targetMode)
       setRxPrefill(options.prefill ?? null)
       if (options.ticket !== undefined) {
@@ -227,22 +229,33 @@ export function ClinicalPatientChart({
       }
       setDrawerOpen(true)
     }
-    if (drawerOpen) {
-      requestSafeAction(openNext)
+    if (drawerOpen || drawerDirty) {
+      requestSafeAction(() => {
+        onDirtyChange(false)
+        setDrawerDirty(false)
+        openNext()
+      })
     } else {
       openNext()
     }
   }
 
+  function handleDrawerHide() {
+    setDrawerOpen(false)
+  }
+
   function handleDrawerClose() {
     requestSafeAction(() => {
       onDirtyChange(false)
+      setDrawerDirty(false)
       setDrawerOpen(false)
+      setDrawerInstance((value) => value + 1)
     })
   }
 
   function handleSaved(message: string) {
     onDirtyChange(false)
+    setDrawerDirty(false)
     onNotice(message)
     setReloadSeq((seq) => seq + 1)
   }
@@ -376,10 +389,24 @@ export function ClinicalPatientChart({
                     {activeRx.iddsiLiquid} · 单口 ≤{activeRx.bolusLimitMl}mL
                   </Badge>
                 ) : (
-                  <Badge variant="warning">尚无有效 IDDSI 处方</Badge>
+                  <Badge
+                    onClick={() => toggleWorkspace("prescription")}
+                    render={<button type="button" />}
+                    title="点击签发 IDDSI 处方"
+                    variant="warning"
+                  >
+                    尚无有效 IDDSI 处方
+                  </Badge>
                 )}
                 {assessment?.silentAspirationFlag && (
-                  <Badge variant="error">误吸高危</Badge>
+                  <Badge
+                    onClick={() => setSection("waveforms")}
+                    render={<button type="button" />}
+                    title="点击查看四通道波形与事件复核"
+                    variant="error"
+                  >
+                    误吸高危
+                  </Badge>
                 )}
                 {assessment?.watermarkLabel && (
                   <Badge variant="outline">{assessment.watermarkLabel}</Badge>
@@ -1112,11 +1139,16 @@ export function ClinicalPatientChart({
 
       <ClinicalWorkspaceDrawer
           activeLocationLabel={activeLocationLabel}
+          instanceKey={drawerInstance}
           locationPatients={locationPatients}
           mode={drawerMode}
           onAuthExpired={onAuthExpired}
           onClose={handleDrawerClose}
-          onDirtyChange={onDirtyChange}
+          onDirtyChange={(dirty) => {
+            setDrawerDirty(dirty)
+            onDirtyChange(dirty)
+          }}
+          onHide={handleDrawerHide}
           onModeChange={(nextMode, prefill) =>
             toggleWorkspace(nextMode, prefill ? { prefill } : {})
           }
@@ -1163,6 +1195,15 @@ export function ClinicalPatientChart({
                   {item.badge != null && item.badge > 0 && (
                     <span className="absolute end-1 top-1 size-2 rounded-full bg-destructive" />
                   )}
+                  {!drawerOpen &&
+                    drawerDirty &&
+                    drawerMode === item.mode && (
+                      <span
+                        aria-label="有未保存草稿"
+                        className="absolute end-1 bottom-1 size-1.5 rounded-full bg-warning-foreground"
+                        title="有未保存草稿，点击恢复"
+                      />
+                    )}
                 </TooltipTrigger>
                 <TooltipPopup side="left">{item.label}</TooltipPopup>
               </Tooltip>

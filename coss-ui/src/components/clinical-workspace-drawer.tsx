@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type FormEvent,
+} from "react"
 import {
   ArrowRight,
   CheckCircle2,
@@ -71,8 +77,10 @@ type ClinicalWorkspaceDrawerProps = {
   locationPatients?: TriagePatient[]
   activeLocationLabel?: string
   onSelectPatient?: (patientId: number) => void
+  instanceKey?: number
   onDirtyChange?: (dirty: boolean) => void
   onModeChange: (mode: WorkspaceMode, prefill?: PrescriptionPrefill) => void
+  onHide?: () => void
   onClose: () => void
   onSaved: (message: string) => void
   onAuthExpired: (message: string) => void
@@ -140,6 +148,60 @@ const MODE_META: Record<WorkspaceMode, { title: string; subtitle: string }> = {
     title: "查房患者队列",
     subtitle: "在病历工作区内直接点选下一位患者，无需反复退回分诊页。",
   },
+}
+
+function ClinicalNumberInput({
+  min,
+  max,
+  onBlur,
+  onFocus,
+  ...props
+}: ComponentProps<typeof Input>) {
+  const ref = useRef<HTMLInputElement>(null)
+  const [focused, setFocused] = useState(false)
+  const [touched, setTouched] = useState(false)
+  const numericValue = Number(props.value)
+  const minValue = min == null ? null : Number(min)
+  const maxValue = max == null ? null : Number(max)
+  const invalid =
+    touched &&
+    !focused &&
+    String(props.value ?? "").trim() !== "" &&
+    (!Number.isFinite(numericValue) ||
+      (minValue != null && numericValue < minValue) ||
+      (maxValue != null && numericValue > maxValue))
+
+  useEffect(() => {
+    const input = ref.current
+    if (!input) return
+    function handleWheel(event: WheelEvent) {
+      if (document.activeElement !== input) return
+      event.preventDefault()
+      input?.blur()
+    }
+    input.addEventListener("wheel", handleWheel, { passive: false })
+    return () => input.removeEventListener("wheel", handleWheel)
+  }, [])
+
+  return (
+    <Input
+      {...props}
+      aria-invalid={invalid || undefined}
+      max={max}
+      min={min}
+      onBlur={(event) => {
+        setFocused(false)
+        setTouched(true)
+        onBlur?.(event)
+      }}
+      onFocus={(event) => {
+        setFocused(true)
+        onFocus?.(event)
+      }}
+      ref={ref}
+      type="number"
+    />
+  )
 }
 
 function DrawerBody({
@@ -488,7 +550,7 @@ function DrawerBody({
           <div className="space-y-1.5">
             <Label htmlFor="wst-elapsed">30mL 饮水耗时（秒）</Label>
             <p className="text-[11px] text-muted-foreground">范围 0.1–120 秒</p>
-            <Input
+            <ClinicalNumberInput
               id="wst-elapsed"
               max={120}
               min={0.1}
@@ -498,14 +560,13 @@ function DrawerBody({
               }}
               required
               step="0.1"
-              type="number"
               value={elapsedSec}
             />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="wst-count">吞咽次数</Label>
             <p className="text-[11px] text-muted-foreground">1–10 次整数</p>
-            <Input
+            <ClinicalNumberInput
               id="wst-count"
               max={10}
               min={1}
@@ -515,7 +576,6 @@ function DrawerBody({
               }}
               required
               step="1"
-              type="number"
               value={swallowCount}
             />
           </div>
@@ -656,7 +716,7 @@ function DrawerBody({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="vvst-bolus">单口上限 (mL)</Label>
-              <Input
+              <ClinicalNumberInput
                 id="vvst-bolus"
                 max={20}
                 min={3}
@@ -665,7 +725,6 @@ function DrawerBody({
                   setVvstBolus(event.target.value)
                 }}
                 required
-                type="number"
                 value={vvstBolus}
               />
             </div>
@@ -673,7 +732,7 @@ function DrawerBody({
 
           <div className="space-y-1.5">
             <Label htmlFor="vvst-fois">FOIS 摄食分级（1–7 级）</Label>
-            <Input
+            <ClinicalNumberInput
               id="vvst-fois"
               max={7}
               min={1}
@@ -682,7 +741,6 @@ function DrawerBody({
                 setFoisLevel(event.target.value)
               }}
               required
-              type="number"
               value={foisLevel}
             />
           </div>
@@ -773,7 +831,7 @@ function DrawerBody({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="rx-bolus">单口上限 (mL)</Label>
-              <Input
+              <ClinicalNumberInput
                 id="rx-bolus"
                 max={20}
                 min={3}
@@ -782,7 +840,6 @@ function DrawerBody({
                   setRxBolus(event.target.value)
                 }}
                 required
-                type="number"
                 value={rxBolus}
               />
             </div>
@@ -815,7 +872,7 @@ function DrawerBody({
           <div className="grid grid-cols-3 gap-2">
             <div className="space-y-1.5">
               <Label htmlFor="rx-sets">CTAR 组/日</Label>
-              <Input
+              <ClinicalNumberInput
                 id="rx-sets"
                 max={6}
                 min={1}
@@ -824,13 +881,12 @@ function DrawerBody({
                   setCtarSets(event.target.value)
                 }}
                 required
-                type="number"
                 value={ctarSets}
               />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="rx-reps">次/组</Label>
-              <Input
+              <ClinicalNumberInput
                 id="rx-reps"
                 max={15}
                 min={3}
@@ -839,13 +895,12 @@ function DrawerBody({
                   setCtarReps(event.target.value)
                 }}
                 required
-                type="number"
                 value={ctarReps}
               />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="rx-hold">保持(s)</Label>
-              <Input
+              <ClinicalNumberInput
                 id="rx-hold"
                 max={15}
                 min={3}
@@ -854,7 +909,6 @@ function DrawerBody({
                   setCtarHold(event.target.value)
                 }}
                 required
-                type="number"
                 value={ctarHold}
               />
             </div>
@@ -958,7 +1012,7 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
   const isWide = useMediaQuery("xl")
   const [expanded, setExpanded] = useState(false)
   const meta = MODE_META[props.mode]
-  const formKey = `${props.patientId}-${props.mode}-${props.ticket?.alertId ?? "none"}-${props.prescriptionPrefill?.iddsiLiquidLevel ?? "d"}-${props.prescriptionPrefill?.bolusLimitMl ?? "d"}`
+  const formKey = `${props.patientId}-${props.mode}-${props.ticket?.alertId ?? "none"}-${props.prescriptionPrefill?.iddsiLiquidLevel ?? "d"}-${props.prescriptionPrefill?.bolusLimitMl ?? "d"}-${props.instanceKey ?? 0}`
   const { onClose, open } = props
 
   useEffect(() => {
@@ -979,7 +1033,7 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
     return () => window.removeEventListener("keydown", handleKeyDown)
   }, [isWide, onClose, open])
 
-  if (!open) return null
+  if (!open && !isWide) return null
 
   const bodyProps = {
     activeLocationLabel: props.activeLocationLabel,
@@ -1002,7 +1056,8 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
         aria-label={meta.title}
         className={cn(
           "sticky top-20 max-h-[calc(100svh-6rem)] shrink-0 overflow-y-auto rounded-xl border bg-card p-4 shadow-xs transition-[width] duration-200",
-          expanded ? "w-[540px] 2xl:w-[620px]" : "w-[360px] 2xl:w-[390px]"
+          expanded ? "w-[540px] 2xl:w-[620px]" : "w-[360px] 2xl:w-[390px]",
+          !open && "hidden"
         )}
       >
         <div className="flex items-start justify-between gap-2 border-b pb-3">
@@ -1016,6 +1071,17 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
+            {props.onHide && (
+              <Button
+                aria-label="暂存并收起工作区"
+                onClick={props.onHide}
+                size="icon-xs"
+                title="暂存收起（保留草稿）"
+                variant="ghost"
+              >
+                <ArrowRight />
+              </Button>
+            )}
             <Button
               aria-label={expanded ? "恢复标准宽度" : "展开宽屏工作区"}
               onClick={() => setExpanded((prev) => !prev)}

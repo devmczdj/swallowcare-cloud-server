@@ -123,8 +123,10 @@ const CLINICAL_VIEWS = new Set<ViewId>(["triage", "tickets"])
 type SyncState = "signed-out" | "syncing" | "live" | "error"
 type Notice = { message: string; tone: "default" | "error" }
 
-function requestedViewFromUrl(): ViewId | null {
-  const value = new URLSearchParams(window.location.search).get("view")
+function requestedViewFromUrl(
+  params = new URLSearchParams(window.location.search)
+): ViewId | null {
+  const value = params.get("view")
   return VIEW_IDS.includes(value as ViewId) ? (value as ViewId) : null
 }
 
@@ -135,16 +137,20 @@ function resolveViewForRole(role: string | null, preferred: ViewId | null): View
   return "triage"
 }
 
-function initialScope(): string {
-  return new URLSearchParams(window.location.search).get("dept") ?? "all"
+function initialScope(params = new URLSearchParams(window.location.search)): string {
+  return params.get("dept") ?? "all"
 }
 
-function initialReportId(): string | null {
-  return new URLSearchParams(window.location.search).get("report")
+function initialReportId(
+  params = new URLSearchParams(window.location.search)
+): string | null {
+  return params.get("report")
 }
 
-function initialPatientId(): number | null {
-  const raw = new URLSearchParams(window.location.search).get("patient")
+function initialPatientId(
+  params = new URLSearchParams(window.location.search)
+): number | null {
+  const raw = params.get("patient")
   if (!raw) return null
   const parsed = Number(raw)
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null
@@ -198,6 +204,7 @@ export function App() {
   const [notice, setNotice] = useState<Notice | null>(null)
   const noticeTimer = useRef<number | null>(null)
   const loadGeneration = useRef(0)
+  const lastUrlRef = useRef(window.location.href)
 
   const isAdmin = auth?.user.role === "admin"
   const activeView = resolveViewForRole(auth?.user.role ?? null, view)
@@ -272,6 +279,7 @@ export function App() {
       "",
       `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`
     )
+    lastUrlRef.current = window.location.href
   }, [
     activeView,
     auth,
@@ -283,15 +291,46 @@ export function App() {
   ])
 
   useEffect(() => {
+    if (!workspaceDirty) return
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = ""
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload)
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload)
+  }, [workspaceDirty])
+
+  useEffect(() => {
+    function applyUrlState(url: URL) {
+      const params = url.searchParams
+      setView(
+        resolveViewForRole(auth?.user.role ?? null, requestedViewFromUrl(params))
+      )
+      setScopeId(initialScope(params))
+      setSelectedReportId(initialReportId(params))
+      setSelectedPatientId(initialPatientId(params))
+    }
+
     function handlePopState() {
-      setView(resolveViewForRole(auth?.user.role ?? null, requestedViewFromUrl()))
-      setScopeId(initialScope())
-      setSelectedReportId(initialReportId())
-      setSelectedPatientId(initialPatientId())
+      const targetUrl = window.location.href
+      if (!workspaceDirty) {
+        lastUrlRef.current = targetUrl
+        applyUrlState(new URL(targetUrl))
+        return
+      }
+      if (targetUrl !== lastUrlRef.current) {
+        window.history.pushState(null, "", lastUrlRef.current)
+      }
+      setPendingAction(() => () => {
+        setWorkspaceDirty(false)
+        lastUrlRef.current = targetUrl
+        window.history.pushState(null, "", targetUrl)
+        applyUrlState(new URL(targetUrl))
+      })
     }
     window.addEventListener("popstate", handlePopState)
     return () => window.removeEventListener("popstate", handlePopState)
-  }, [auth?.user.role])
+  }, [auth?.user.role, workspaceDirty])
 
   useEffect(() => {
     const label = !auth
