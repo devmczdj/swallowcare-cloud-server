@@ -390,6 +390,16 @@ export type TriageSortKey = "default" | "grade" | "smoothRate" | "suspected" | "
 export type SortDirection = "asc" | "desc"
 export type TriageQuickFilter = "electrode" | "shutdown" | "offline" | "tickets"
 
+export type TriageViewState = {
+  queueTab: TriageQueueTab
+  query: string
+  quickFilters: TriageQuickFilter[]
+  sortKey: TriageSortKey
+  sortDir: SortDirection
+  pageSize: number
+  page: number
+}
+
 export type ReviewAuditItem = {
   id: number
   reviewerName: string
@@ -499,6 +509,10 @@ export function clinicalQueueCounts(patients: TriagePatient[]) {
 const LOCATION_STORAGE_KEY = "swallowcare.cossUi.location"
 const LOCATION_REMEMBER_KEY = "swallowcare.cossUi.locationRemember"
 const RECENT_PATIENTS_KEY = "swallowcare.cossUi.recentPatients"
+const TRIAGE_VIEW_KEY = "swallowcare.cossUi.triageView"
+const TRIAGE_QUEUE_TABS: TriageQueueTab[] = ["all", "high_risk", "attention", "stable"]
+const TRIAGE_SORT_KEYS: TriageSortKey[] = ["default", "grade", "smoothRate", "suspected", "tickets"]
+const TRIAGE_QUICK_FILTERS: TriageQuickFilter[] = ["electrode", "shutdown", "offline", "tickets"]
 
 const GRADE_RANK: Record<string, number> = {
   IV: 4,
@@ -820,6 +834,51 @@ export function recordRecentPatient(patientId: number, max = 5): number[] {
     }
   }
   return next
+}
+
+export function readTriageViewState(): Partial<TriageViewState> {
+  if (typeof sessionStorage === "undefined") return {}
+  try {
+    const raw = sessionStorage.getItem(TRIAGE_VIEW_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!isRecord(parsed)) return {}
+    const next: Partial<TriageViewState> = {}
+    if (TRIAGE_QUEUE_TABS.includes(parsed.queueTab as TriageQueueTab)) {
+      next.queueTab = parsed.queueTab as TriageQueueTab
+    }
+    if (typeof parsed.query === "string") next.query = parsed.query
+    if (Array.isArray(parsed.quickFilters)) {
+      next.quickFilters = parsed.quickFilters.filter(
+        (item): item is TriageQuickFilter =>
+          TRIAGE_QUICK_FILTERS.includes(item as TriageQuickFilter)
+      )
+    }
+    if (TRIAGE_SORT_KEYS.includes(parsed.sortKey as TriageSortKey)) {
+      next.sortKey = parsed.sortKey as TriageSortKey
+    }
+    if (parsed.sortDir === "asc" || parsed.sortDir === "desc") {
+      next.sortDir = parsed.sortDir
+    }
+    if (typeof parsed.pageSize === "number" && [8, 20, 50].includes(parsed.pageSize)) {
+      next.pageSize = parsed.pageSize
+    }
+    if (Number.isInteger(parsed.page) && (parsed.page as number) > 0) {
+      next.page = parsed.page as number
+    }
+    return next
+  } catch {
+    return {}
+  }
+}
+
+export function storeTriageViewState(state: TriageViewState): void {
+  if (typeof sessionStorage === "undefined") return
+  try {
+    sessionStorage.setItem(TRIAGE_VIEW_KEY, JSON.stringify(state))
+  } catch {
+    // Ignore private-browsing or quota errors; the in-memory view still works.
+  }
 }
 
 export function paginateItems<T>(

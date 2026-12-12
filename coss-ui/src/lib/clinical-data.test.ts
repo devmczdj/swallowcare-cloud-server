@@ -20,14 +20,17 @@ import {
   paginateItems,
   readRecentPatientIds,
   readStoredLocation,
+  readTriageViewState,
   recordRecentPatient,
   searchClinicalPatients,
   sortTriagePatients,
   storeLocation,
+  storeTriageViewState,
   submitSessionFinalSignoff,
   waveformSamples,
   type MdtTicketItem,
   type TriagePatient,
+  type TriageViewState,
   type WaveformClipItem,
 } from "./clinical-data.ts"
 import { AuthExpiredError } from "./live-data.ts"
@@ -371,6 +374,27 @@ test("remembered location preference, mdt fallback, and query filtering", () => 
     filterLocationsByQuery(mdtLocs, "二组").map((l) => l.id),
     ["mdt:吞咽二组"]
   )
+})
+
+test("triage view state survives remounts through session storage", () => {
+  Object.defineProperty(globalThis, "sessionStorage", {
+    value: mockStorage(),
+    configurable: true,
+  })
+  const state: TriageViewState = {
+    queueTab: "high_risk",
+    query: "放疗",
+    quickFilters: ["electrode", "offline"],
+    sortKey: "smoothRate",
+    sortDir: "asc",
+    pageSize: 20,
+    page: 2,
+  }
+  assert.deepEqual(readTriageViewState(), {})
+  storeTriageViewState(state)
+  assert.deepEqual(readTriageViewState(), state)
+  sessionStorage.clear()
+  assert.deepEqual(readTriageViewState(), {})
 })
 
 test("triage sorting and clinical quick filters handle nulls and status flags", () => {

@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   ArrowDown,
   ArrowRight,
@@ -32,7 +32,9 @@ import {
   clinicalQueueCounts,
   filterTriagePatients,
   paginateItems,
+  readTriageViewState,
   sortTriagePatients,
+  storeTriageViewState,
   type MdtStageFilter,
   type MdtTicketItem,
   type MdtTicketsPayload,
@@ -108,15 +110,34 @@ export function ClinicalTriagePage({
   onOpenResearchExport,
   onSelectPatient,
 }: ClinicalTriagePageProps) {
-  const [queueTab, setQueueTab] = useState<TriageQueueTab>("all")
-  const [query, setQuery] = useState("")
-  const [quickFilters, setQuickFilters] = useState<Set<TriageQuickFilter>>(
-    () => new Set()
+  const [initialView] = useState(readTriageViewState)
+  const [queueTab, setQueueTab] = useState<TriageQueueTab>(
+    initialView.queueTab ?? "all"
   )
-  const [sortKey, setSortKey] = useState<TriageSortKey>("default")
-  const [sortDir, setSortDir] = useState<SortDirection>("desc")
-  const [pageSize, setPageSize] = useState<number>(8)
-  const [page, setPage] = useState(1)
+  const [query, setQuery] = useState(initialView.query ?? "")
+  const [quickFilters, setQuickFilters] = useState<Set<TriageQuickFilter>>(
+    () => new Set(initialView.quickFilters ?? [])
+  )
+  const [sortKey, setSortKey] = useState<TriageSortKey>(
+    initialView.sortKey ?? "default"
+  )
+  const [sortDir, setSortDir] = useState<SortDirection>(
+    initialView.sortDir ?? "desc"
+  )
+  const [pageSize, setPageSize] = useState<number>(initialView.pageSize ?? 8)
+  const [page, setPage] = useState(initialView.page ?? 1)
+
+  useEffect(() => {
+    storeTriageViewState({
+      queueTab,
+      query,
+      quickFilters: [...quickFilters],
+      sortKey,
+      sortDir,
+      pageSize,
+      page,
+    })
+  }, [page, pageSize, query, queueTab, quickFilters, sortDir, sortKey])
 
   const counts = clinicalQueueCounts(locationPatients)
   const quickFiltered = applyTriageQuickFilters(locationPatients, quickFilters)
