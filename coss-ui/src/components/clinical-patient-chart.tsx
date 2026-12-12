@@ -387,7 +387,7 @@ export function ClinicalPatientChart({
         </div>
         <section
           aria-label="患者常驻信息条"
-          className="sticky top-16 z-20 rounded-xl border bg-card/95 px-4 py-3 shadow-xs backdrop-blur-md"
+          className="sticky top-16 z-20 rounded-xl border bg-card/95 px-4 py-3 shadow-xs backdrop-blur-md print:hidden"
         >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">

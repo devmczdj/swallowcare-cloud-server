@@ -282,6 +282,8 @@ export function AppSwitcherMenu({
   const adminApps: Array<{ id: ViewId; label: string; icon: typeof LayoutDashboard }> = [
     { id: "overview", label: "平台数据中心", icon: LayoutDashboard },
   ]
+  const clinicalActive = activeView === "triage" || activeView === "tickets"
+  const dataCenterActive = !clinicalActive
 
   function trigger(fn: () => void) {
     setOpen(false)
@@ -312,7 +314,7 @@ export function AppSwitcherMenu({
             <div className="space-y-0.5">
               {clinicalApps.map((item) => {
                 const Icon = item.icon
-                const active = activeView === item.id
+                const active = item.id === "triage" ? clinicalActive : dataCenterActive
                 return (
                   <button
                     key={item.id}
@@ -340,7 +342,7 @@ export function AppSwitcherMenu({
               <div className="space-y-0.5">
                 {adminApps.map((item) => {
                   const Icon = item.icon
-                  const active = activeView === item.id
+                  const active = item.id === "overview" ? dataCenterActive : clinicalActive
                   return (
                     <button
                       key={item.id}

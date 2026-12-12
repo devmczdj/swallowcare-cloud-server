@@ -235,6 +235,7 @@ export function App() {
   const locationDialogVisible =
     locationDialogOpen ||
     (pendingLocationPrompt &&
+      isClinicalView &&
       Boolean(triage) &&
       locationOptions.length > 2 &&
       !locationRemembered)
@@ -490,7 +491,7 @@ export function App() {
         }
         setSyncError(message)
         setSyncState("error")
-        showNotice(message, "error")
+        if (!silent) showNotice(message, "error")
       }
     },
     [handleAuthExpired, showNotice]
@@ -510,7 +511,9 @@ export function App() {
     if (!auth || syncState === "signed-out") return
     return startActivityRefresh({
       isBlocked: () =>
-        Boolean(dirtyFormTitle) || syncState === "syncing",
+        Boolean(dirtyFormTitle) ||
+        syncState === "syncing" ||
+        syncState === "error",
       onRefresh: () => loadLive(auth, true),
     })
   }, [auth, dirtyFormTitle, loadLive, syncState])

@@ -359,7 +359,7 @@ textarea {
     padding: 0 !important;
   }
 
-  main button,
+  main [data-slot="button"],
   main nav {
     display: none !important;
   }
