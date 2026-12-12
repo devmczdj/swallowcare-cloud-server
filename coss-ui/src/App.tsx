@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
-  ChevronLeft,
-  ChevronRight,
   CircleHelp,
   Menu as MenuIcon,
+  PanelLeft,
   RefreshCw,
   ShieldCheck,
   Stethoscope,
@@ -744,36 +743,47 @@ export function App() {
           <div
             className={cn(
               "flex h-16 shrink-0 items-center border-b",
-              sidebarCollapsed
-                ? "flex-col justify-center gap-1 px-2"
-                : "gap-2.5 px-3.5"
+              sidebarCollapsed ? "justify-center px-2" : "gap-2.5 px-3.5"
             )}
           >
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
-              咽
-            </span>
             {!sidebarCollapsed && (
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[14px] font-semibold tracking-tight">
-                  咽安护工作台
-                </p>
-                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                  临床 MDT 与数据中心
-                </p>
-              </div>
+              <>
+                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
+                  咽
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[14px] font-semibold tracking-tight">
+                    咽安护工作台
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    临床 MDT 与数据中心
+                  </p>
+                </div>
+              </>
             )}
-            <Button
-              aria-label={sidebarCollapsed ? "展开目录" : "收起目录"}
-              className={cn(
-                "text-muted-foreground",
-                !sidebarCollapsed && "ms-auto"
-              )}
-              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-              size="icon-xs"
-              variant="ghost"
-            >
-              {sidebarCollapsed ? <ChevronRight /> : <ChevronLeft />}
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    aria-label={sidebarCollapsed ? "展开目录" : "收起目录"}
+                    className={cn(
+                      "text-muted-foreground",
+                      !sidebarCollapsed && "ms-auto"
+                    )}
+                    onClick={() =>
+                      setSidebarCollapsed((collapsed) => !collapsed)
+                    }
+                    size="icon-sm"
+                    variant="ghost"
+                  />
+                }
+              >
+                <PanelLeft className="size-4" />
+              </TooltipTrigger>
+              <TooltipPopup side={sidebarCollapsed ? "right" : "bottom"}>
+                {sidebarCollapsed ? "展开目录" : "收起目录"}
+              </TooltipPopup>
+            </Tooltip>
           </div>
           <div className="flex-1 overflow-y-auto px-2.5 py-4">
             {inPatientChart ? (
