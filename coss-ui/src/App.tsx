@@ -22,6 +22,7 @@ import {
 import {
   ClinicalPatientChart,
   type ClinicalPatientInitialView,
+  type CompactPatientBar,
 } from "@/components/clinical-patient-chart"
 import {
   ClinicalTriagePage,
@@ -56,6 +57,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -227,6 +229,9 @@ export function App() {
   const [chartWaveformCount, setChartWaveformCount] = useState<number | null>(
     null
   )
+  const [compactPatient, setCompactPatient] = useState<CompactPatientBar | null>(
+    null
+  )
   const [patientInitialView, setPatientInitialView] =
     useState<ClinicalPatientInitialView | null>(null)
   const [focusRawId, setFocusRawId] = useState<string | null>(null)
@@ -372,7 +377,6 @@ export function App() {
       setSelectedReportId(initialReportId(params))
       setSelectedPatientId(initialPatientId(params))
       setPatientSection(initialChartSection(params))
-      setChartWaveformCount(null)
     }
 
     function handlePopState() {
@@ -434,6 +438,7 @@ export function App() {
     setPatientInitialView(null)
     setPatientSection("summary")
     setChartWaveformCount(null)
+    setCompactPatient(null)
     setFocusRawId(null)
     setRecentPatientIds([])
     setLocationId("all")
@@ -608,6 +613,7 @@ export function App() {
     setPatientInitialView(null)
     setPatientSection("summary")
     setChartWaveformCount(null)
+    setCompactPatient(null)
     setSelectedPatientId(null)
   }
 
@@ -645,6 +651,7 @@ export function App() {
     setPatientInitialView(null)
     setPatientSection("summary")
     setChartWaveformCount(null)
+    setCompactPatient(null)
     setRecentPatientIds([])
     setLocationId(readStoredLocation(session.user.username))
     setLocationRemembered(isLocationRemembered(session.user.username))
@@ -843,13 +850,50 @@ export function App() {
                 >
                   <MenuIcon />
                 </Button>
-                <h1 className="truncate text-lg font-semibold tracking-[-0.025em] sm:text-xl">
-                  {auth
-                    ? activeView === "triage" && selectedPatientId !== null
-                      ? "患者临床工作区"
-                      : VIEW_TITLES[activeView]
-                    : "咽安护工作台"}
-                </h1>
+                {inPatientChart && compactPatient ? (
+                  <h1 className="min-w-0">
+                    <button
+                      aria-label={`回到顶部查看 ${compactPatient.maskedName} 完整信息`}
+                      className="flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-accent"
+                      onClick={() =>
+                        window.scrollTo({ top: 0, behavior: "smooth" })
+                      }
+                      title="点击回到顶部查看完整患者信息"
+                      type="button"
+                    >
+                      <span className="truncate text-sm font-semibold tracking-tight sm:text-base">
+                        {compactPatient.maskedName}
+                      </span>
+                      <span className="shrink-0 font-mono text-xs font-normal text-muted-foreground">
+                        {compactPatient.patientCode}
+                      </span>
+                      <Badge
+                        className="hidden shrink-0 sm:inline-flex"
+                        size="sm"
+                        variant={compactPatient.gradeVariant}
+                      >
+                        {compactPatient.currentGrade} 级
+                      </Badge>
+                      {compactPatient.highRisk && (
+                        <Badge
+                          className="hidden shrink-0 md:inline-flex"
+                          size="sm"
+                          variant="error"
+                        >
+                          误吸高危
+                        </Badge>
+                      )}
+                    </button>
+                  </h1>
+                ) : (
+                  <h1 className="truncate text-lg font-semibold tracking-[-0.025em] sm:text-xl">
+                    {auth
+                      ? inPatientChart
+                        ? "患者临床工作区"
+                        : VIEW_TITLES[activeView]
+                      : "咽安护工作台"}
+                  </h1>
+                )}
                 {auth && triage && isClinicalView && (
                   <>
                     <span
@@ -986,6 +1030,7 @@ export function App() {
                           isOutOfLocation={isOutOfLocation}
                           initialView={patientInitialView}
                           locationPatients={locationPatients}
+                          onBannerCompactChange={setCompactPatient}
                           onSectionChange={selectChartSection}
                           onWaveformCountChange={setChartWaveformCount}
                           onAuthExpired={handleAuthExpired}

@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ClipboardCheck,
   Copy,
   History,
@@ -61,6 +63,14 @@ export type ClinicalPatientInitialView = {
   drawerMode?: WorkspaceMode
 }
 
+export type CompactPatientBar = {
+  maskedName: string
+  patientCode: string
+  currentGrade: string
+  gradeVariant: "error" | "warning" | "info" | "success" | "outline"
+  highRisk: boolean
+}
+
 type ClinicalPatientChartProps = {
   token: string
   role: string
@@ -76,6 +86,7 @@ type ClinicalPatientChartProps = {
     options?: { replace?: boolean }
   ) => void
   onWaveformCountChange?: (count: number | null) => void
+  onBannerCompactChange?: (compact: CompactPatientBar | null) => void
   onBack: () => void
   onSwitchPatient: (patientId: number) => void
   onReturnToLocationQueue: () => void
@@ -108,6 +119,7 @@ export function ClinicalPatientChart({
   section,
   onSectionChange,
   onWaveformCountChange,
+  onBannerCompactChange,
   onBack,
   onSwitchPatient,
   onReturnToLocationQueue,
@@ -127,6 +139,9 @@ export function ClinicalPatientChart({
   const [tickets, setTickets] = useState<MdtTicketItem[]>([])
   const [copiedField, setCopiedField] = useState<"code" | "device" | null>(null)
   const copyTimerRef = useRef<number | null>(null)
+  const bannerRef = useRef<HTMLElement | null>(null)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [bannerOffscreen, setBannerOffscreen] = useState(false)
 
   const [scalePages, setScalePages] = useState<Record<string, number>>({})
   const [rxPage, setRxPage] = useState(1)
@@ -162,6 +177,45 @@ export function ClinicalPatientChart({
   useEffect(() => {
     return () => onWaveformCountChange?.(null)
   }, [onWaveformCountChange])
+
+  useEffect(() => {
+    const node = bannerRef.current
+    if (!node || typeof IntersectionObserver === "undefined") {
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        if (entry) setBannerOffscreen(!entry.isIntersecting)
+      },
+      { rootMargin: "-64px 0px 0px 0px", threshold: 0 }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [profile?.patient.patientId])
+
+  useEffect(() => {
+    if (!bannerOffscreen || !profile) {
+      onBannerCompactChange?.(null)
+      return
+    }
+    onBannerCompactChange?.({
+      maskedName: profile.patient.maskedName,
+      patientCode: profile.patient.patientCode,
+      currentGrade: profile.patient.currentGrade,
+      gradeVariant: gradeBadgeVariant(profile.patient.currentGrade),
+      highRisk: Boolean(assessment?.silentAspirationFlag),
+    })
+  }, [
+    assessment?.silentAspirationFlag,
+    bannerOffscreen,
+    onBannerCompactChange,
+    profile,
+  ])
+
+  useEffect(() => {
+    return () => onBannerCompactChange?.(null)
+  }, [onBannerCompactChange])
 
   useEffect(() => {
     let cancelled = false
@@ -390,11 +444,12 @@ export function ClinicalPatientChart({
           </p>
         </div>
         <section
-          aria-label="患者常驻信息条"
-          className="sticky top-16 z-20 rounded-xl border bg-card/95 px-4 py-3 shadow-xs backdrop-blur-md print:hidden"
+          ref={bannerRef}
+          aria-label="患者信息条"
+          className="rounded-xl border bg-card px-4 py-3 shadow-xs print:hidden"
         >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-start justify-between gap-3 md:flex-nowrap">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <Button
               className="lg:hidden"
               onClick={() => requestSafeAction(onBack)}
@@ -407,7 +462,7 @@ export function ClinicalPatientChart({
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">
               {p.maskedName.slice(0, 1) || "患"}
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <h2 className="text-base font-semibold tracking-tight">
                   {p.maskedName}
@@ -435,20 +490,6 @@ export function ClinicalPatientChart({
                 {p.currentFois != null && (
                   <Badge variant="secondary">FOIS {p.currentFois} 级</Badge>
                 )}
-                {activeRx ? (
-                  <Badge variant="info">
-                    {activeRx.iddsiLiquid} · 单口 ≤{activeRx.bolusLimitMl}mL
-                  </Badge>
-                ) : (
-                  <Badge
-                    onClick={() => toggleWorkspace("prescription")}
-                    render={<button type="button" />}
-                    title="点击签发 IDDSI 处方"
-                    variant="warning"
-                  >
-                    尚无有效 IDDSI 处方
-                  </Badge>
-                )}
                 {assessment?.silentAspirationFlag && (
                   <Badge
                     onClick={() => onSectionChange("waveforms")}
@@ -459,47 +500,31 @@ export function ClinicalPatientChart({
                     误吸高危
                   </Badge>
                 )}
-                {assessment?.watermarkLabel && (
-                  <Badge variant="outline">{assessment.watermarkLabel}</Badge>
-                )}
               </div>
-              <details className="mt-1 text-xs text-muted-foreground">
-                <summary className="cursor-pointer select-none hover:text-foreground">
-                  {p.diagnosis} · 设备 {p.deviceSn || "未绑定"}（展开更多临床元数据）
-                </summary>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
-                  {p.deviceSn && (
-                    <button
-                      aria-label="复制设备编号"
-                      className="inline-flex items-center gap-1 font-mono text-foreground hover:underline"
-                      onClick={() => copyValue("device", p.deviceSn)}
-                      type="button"
-                    >
-                      <span>SN {p.deviceSn}</span>
-                      {copiedField === "device" ? (
-                        <Check className="size-3 text-success-foreground" />
-                      ) : (
-                        <Copy className="size-3 text-muted-foreground" />
-                      )}
-                    </button>
-                  )}
-                  <span>近 14 日记录：{profile.homeAdherence.daysTracked} 天</span>
-                  <span>
-                    CTAR 依从率：{profile.homeAdherence.ctarAdherencePct}%
-                  </span>
-                  {assessment && (
-                    <>
-                      <span>当前会话：{waveforms?.sessionCode ?? assessment.sessionCode}</span>
-                      <span>接收时间：{assessment.serverReceivedAt}</span>
-                      <span>复核状态：{assessment.aiReviewBadge}</span>
-                    </>
-                  )}
-                </div>
-              </details>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                {activeRx ? (
+                  <Badge size="sm" variant="info">
+                    {activeRx.iddsiLiquid} · 单口 ≤{activeRx.bolusLimitMl}mL
+                  </Badge>
+                ) : (
+                  <Badge
+                    onClick={() => toggleWorkspace("prescription")}
+                    render={<button type="button" />}
+                    size="sm"
+                    title="点击签发 IDDSI 处方"
+                    variant="warning"
+                  >
+                    尚无有效 IDDSI 处方
+                  </Badge>
+                )}
+                <span className="truncate">
+                  {p.diagnosis} · 设备 {p.deviceSn || "未绑定"}
+                </span>
+              </div>
             </div>
           </div>
 
-          <div className="ms-auto flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 md:ms-auto">
             <div className="flex flex-wrap items-center gap-1.5 md:hidden">
               <Button
                 onClick={() => toggleWorkspace("wst")}
@@ -540,6 +565,15 @@ export function ClinicalPatientChart({
               )}
             </div>
             <Button
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen((prev) => !prev)}
+              size="sm"
+              variant="ghost"
+            >
+              {detailsOpen ? "收起详情" : "显示更多"}
+              {detailsOpen ? <ChevronUp /> : <ChevronDown />}
+            </Button>
+            <Button
               className="print:hidden"
               onClick={handlePrint}
               size="sm"
@@ -550,6 +584,36 @@ export function ClinicalPatientChart({
             </Button>
           </div>
         </div>
+        {detailsOpen && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-2.5 text-[11px] text-muted-foreground">
+            {p.deviceSn && (
+              <button
+                aria-label="复制设备编号"
+                className="inline-flex items-center gap-1 font-mono text-foreground hover:underline"
+                onClick={() => copyValue("device", p.deviceSn)}
+                type="button"
+              >
+                <span>SN {p.deviceSn}</span>
+                {copiedField === "device" ? (
+                  <Check className="size-3 text-success-foreground" />
+                ) : (
+                  <Copy className="size-3 text-muted-foreground" />
+                )}
+              </button>
+            )}
+            <span>近 14 日记录：{profile.homeAdherence.daysTracked} 天</span>
+            <span>
+              CTAR 依从率：{profile.homeAdherence.ctarAdherencePct}%
+            </span>
+            {assessment && (
+              <>
+                <span>当前会话：{waveforms?.sessionCode ?? assessment.sessionCode}</span>
+                <span>接收时间：{assessment.serverReceivedAt}</span>
+                <span>复核状态：{assessment.aiReviewBadge}</span>
+              </>
+            )}
+          </div>
+        )}
         </section>
 
         {isOutOfLocation && (
@@ -656,10 +720,25 @@ export function ClinicalPatientChart({
                               已定稿（{assessment.finalReport.signedBy}）
                             </Badge>
                           )}
+                          {assessment.watermarkLabel && (
+                            <Badge size="sm" variant="outline">
+                              {assessment.watermarkLabel}
+                            </Badge>
+                          )}
                         </div>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {assessment.sessionCode}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {assessment.sessionCode}
+                          </span>
+                          <Button
+                            onClick={() => toggleWorkspace("wst")}
+                            size="xs"
+                            variant="outline"
+                          >
+                            <ClipboardCheck />
+                            录量表
+                          </Button>
+                        </div>
                       </div>
                       <p className="text-sm font-medium text-foreground">
                         {assessment.conclusionHeadline}
@@ -767,11 +846,21 @@ export function ClinicalPatientChart({
 
                     <Card>
                       <CardPanel className="space-y-3">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <h3 className="text-sm font-semibold">居家打卡与处方预览</h3>
-                          <Badge variant="outline">
-                            {profile.homeAdherence.daysTracked} 天追踪
-                          </Badge>
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant="outline">
+                              {profile.homeAdherence.daysTracked} 天追踪
+                            </Badge>
+                            <Button
+                              onClick={() => toggleWorkspace("prescription")}
+                              size="xs"
+                              variant="outline"
+                            >
+                              <Pill />
+                              {activeRx ? "调整处方" : "签发处方"}
+                            </Button>
+                          </div>
                         </div>
                         <div className="space-y-2.5">
                           <div>
@@ -808,17 +897,9 @@ export function ClinicalPatientChart({
                             mL · {assessment.recommendedPrescriptionPreview.ctarSummary}
                           </p>
                         ) : (
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-warning-foreground">
-                            <span>尚未签发有效 IDDSI 处方。</span>
-                            <Button
-                              onClick={() => toggleWorkspace("prescription")}
-                              size="xs"
-                              variant="outline"
-                            >
-                              <Pill />
-                              去开处方
-                            </Button>
-                          </div>
+                          <p className="rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-xs text-warning-foreground">
+                            尚未签发有效 IDDSI 处方，可点击右上角「签发处方」录入。
+                          </p>
                         )}
                       </CardPanel>
                     </Card>
@@ -835,6 +916,8 @@ export function ClinicalPatientChart({
                   )
                   if (!isProfessionalReviewer(role)) {
                     onSectionChange("waveforms")
+                  } else {
+                    window.scrollTo({ top: 0, behavior: "smooth" })
                   }
                 }}
                 sessions={profile.sessionHistory}
