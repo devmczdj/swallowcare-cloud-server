@@ -5,17 +5,12 @@ import {
   CircleHelp,
   Download,
   ExternalLink,
-  FileText,
-  FolderOpen,
   LayoutDashboard,
   LayoutGrid,
   MapPin,
-  Monitor,
   Search,
   ShieldCheck,
   Stethoscope,
-  Ticket,
-  Users,
   X,
 } from "lucide-react"
 
@@ -269,36 +264,23 @@ export function LocationPickerDialog({
 type AppSwitcherMenuProps = {
   activeView: ViewId
   isAdmin: boolean
-  canChangeLocation: boolean
-  canExportResearch: boolean
   onSelectView: (view: ViewId) => void
-  onOpenLocationPicker: () => void
-  onOpenResearchExport: () => void
   onOpenGuide: () => void
 }
 
 export function AppSwitcherMenu({
   activeView,
   isAdmin,
-  canChangeLocation,
-  canExportResearch,
   onSelectView,
-  onOpenLocationPicker,
-  onOpenResearchExport,
   onOpenGuide,
 }: AppSwitcherMenuProps) {
   const [open, setOpen] = useState(false)
 
   const clinicalApps: Array<{ id: ViewId; label: string; icon: typeof Stethoscope }> = [
-    { id: "triage", label: "临床分诊队列", icon: Stethoscope },
-    { id: "tickets", label: "MDT 预警工单", icon: Ticket },
+    { id: "triage", label: "临床工作台", icon: Stethoscope },
   ]
   const adminApps: Array<{ id: ViewId; label: string; icon: typeof LayoutDashboard }> = [
-    { id: "overview", label: "数据总览", icon: LayoutDashboard },
-    { id: "devices", label: "设备管理", icon: Monitor },
-    { id: "reports", label: "评估报告", icon: FileText },
-    { id: "raw", label: "原始文件", icon: FolderOpen },
-    { id: "members", label: "成员与记录", icon: Users },
+    { id: "overview", label: "平台数据中心", icon: LayoutDashboard },
   ]
 
   function trigger(fn: () => void) {
@@ -347,26 +329,6 @@ export function AppSwitcherMenu({
                   </button>
                 )
               })}
-              {canChangeLocation && (
-                <button
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent"
-                  onClick={() => trigger(onOpenLocationPicker)}
-                  type="button"
-                >
-                  <MapPin className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="flex-1 truncate">切换执业诊区…</span>
-                </button>
-              )}
-              {canExportResearch && (
-                <button
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent"
-                  onClick={() => trigger(onOpenResearchExport)}
-                  type="button"
-                >
-                  <Download className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="flex-1 truncate">科研脱敏导出 (0-PII)…</span>
-                </button>
-              )}
             </div>
           </div>
 

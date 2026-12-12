@@ -336,3 +336,39 @@ textarea {
 .clinical-form [data-slot="textarea-control"]:has(:user-invalid) {
   border-color: color-mix(in srgb, var(--destructive) 70%, transparent);
 }
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  body {
+    background: #fff;
+  }
+
+  [data-app-sidebar],
+  [data-app-header],
+  [data-clinical-siderail],
+  [data-clinical-drawer] {
+    display: none !important;
+  }
+
+  main {
+    width: 100% !important;
+    max-width: none !important;
+    padding: 0 !important;
+  }
+
+  main button,
+  main nav {
+    display: none !important;
+  }
+
+  main table {
+    width: 100% !important;
+  }
+
+  main tr {
+    break-inside: avoid;
+  }
+}

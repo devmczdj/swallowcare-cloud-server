@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   AlertTriangle,
   ChevronLeft,
@@ -21,6 +21,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import {
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import { paginateItems, type SessionHistoryItem } from "@/lib/clinical-data"
 import { cn } from "@/lib/utils"
 
@@ -141,6 +146,15 @@ export function ClinicalSessionHistoryCard({
     useState<TrendMetricKey>("smoothRatePct")
   const [page, setPage] = useState(1)
   const [nowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    const handleBeforePrint = () => {
+      setViewMode("table")
+      setPage(1)
+    }
+    window.addEventListener("beforeprint", handleBeforePrint)
+    return () => window.removeEventListener("beforeprint", handleBeforePrint)
+  }, [])
 
   if (!sessions.length) {
     return (
@@ -268,15 +282,17 @@ export function ClinicalSessionHistoryCard({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {paged.pageItems.map((row) => {
+                {sessions.map((row) => {
                   const highLatency = row.latencyMs != null && row.latencyMs >= 380
                   const highHfr = row.wetVoiceHfr != null && row.wetVoiceHfr >= 0.45
                   const isActive = activeSessionId === row.sessionId
+                  const onCurrentPage = paged.pageItems.includes(row)
                   return (
                     <TableRow
                       key={row.sessionId}
                       className={cn(
                         onSelectSession && "cursor-pointer",
+                        !onCurrentPage && "hidden print:table-row",
                         isActive && "bg-primary/6 ring-1 ring-primary/20 ring-inset"
                       )}
                       onClick={() => onSelectSession?.(row.sessionId)}
@@ -429,14 +445,49 @@ export function ClinicalSessionHistoryCard({
                 <span>
                   虚线：{chartMetric.thresholdLabel}（时间从左向右）
                 </span>
-                <Button
-                  aria-label={`查看${chartMetric.label}参考阈值`}
-                  size="icon-xs"
-                  title={chartMetric.thresholdLabel}
-                  variant="ghost"
-                >
-                  <Info />
-                </Button>
+                <Popover>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        aria-label="查看全部趋势参考阈值"
+                        size="icon-xs"
+                        title="参考阈值说明"
+                        variant="ghost"
+                      />
+                    }
+                  >
+                    <Info />
+                  </PopoverTrigger>
+                  <PopoverPopup align="end" className="w-72">
+                    <div className="space-y-2 text-xs">
+                      <p className="font-semibold text-foreground">
+                        趋势参考阈值
+                      </p>
+                      <dl className="space-y-1.5 text-muted-foreground">
+                        <div className="flex justify-between gap-3">
+                          <dt>吞咽顺畅率</dt>
+                          <dd className="font-mono text-foreground">≥80%</dd>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <dt>探索性安全分</dt>
+                          <dd className="font-mono text-foreground">≥70（未验证）</dd>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <dt>咽期启动潜伏期</dt>
+                          <dd className="font-mono text-foreground">&lt;380 ms</dd>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <dt>吞咽后湿音比</dt>
+                          <dd className="font-mono text-foreground">&lt;0.45</dd>
+                        </div>
+                      </dl>
+                      <p className="border-t pt-2 text-[11px] leading-4 text-muted-foreground">
+                        阈值仅用于筛查与复核排序，不构成诊断结论；疑似异常需结合
+                        VFSS / FEES。
+                      </p>
+                    </div>
+                  </PopoverPopup>
+                </Popover>
               </div>
             </div>
 

@@ -11,6 +11,7 @@ import {
   FileText,
   History,
   Pill,
+  Printer,
   RefreshCw,
   ShieldAlert,
   SlidersHorizontal,
@@ -39,6 +40,7 @@ import {
   fetchPatientProfile,
   fetchReviewAudit,
   fetchSessionWaveforms,
+  formatMdtStage,
   isProfessionalReviewer,
   paginateItems,
   type MdtTicketItem,
@@ -52,19 +54,26 @@ import { formatAge } from "@/lib/dashboard-data"
 import { AuthExpiredError } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
 
-type ChartSection = "summary" | "waveforms" | "scales" | "orders"
+export type ChartSection = "summary" | "waveforms" | "scales" | "orders"
+
+export type ClinicalPatientInitialView = {
+  section?: ChartSection
+  drawerMode?: WorkspaceMode
+}
 
 type ClinicalPatientChartProps = {
   token: string
   role: string
   patientId: number
+  printedBy: string
   locationPatients: TriagePatient[]
   activeLocationLabel: string
   isOutOfLocation: boolean
+  initialView?: ClinicalPatientInitialView | null
   onBack: () => void
   onSwitchPatient: (patientId: number) => void
   onReturnToLocationQueue: () => void
-  onDirtyChange: (dirty: boolean) => void
+  onDirtyChange: (dirty: boolean, title?: string) => void
   requestSafeAction: (action: () => void) => void
   onAuthExpired: (message: string) => void
   onNotice: (message: string, tone?: "default" | "error") => void
@@ -96,9 +105,11 @@ export function ClinicalPatientChart({
   token,
   role,
   patientId,
+  printedBy,
   locationPatients,
   activeLocationLabel,
   isOutOfLocation,
+  initialView,
   onBack,
   onSwitchPatient,
   onReturnToLocationQueue,
@@ -107,7 +118,9 @@ export function ClinicalPatientChart({
   onAuthExpired,
   onNotice,
 }: ClinicalPatientChartProps) {
-  const [section, setSection] = useState<ChartSection>("summary")
+  const [section, setSection] = useState<ChartSection>(
+    initialView?.section ?? "summary"
+  )
   const [reloadSeq, setReloadSeq] = useState(0)
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
@@ -123,9 +136,12 @@ export function ClinicalPatientChart({
   const [scalePages, setScalePages] = useState<Record<string, number>>({})
   const [rxPage, setRxPage] = useState(1)
   const [ticketPage, setTicketPage] = useState(1)
+  const [printTime, setPrintTime] = useState("")
 
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const [drawerMode, setDrawerMode] = useState<WorkspaceMode>("wst")
+  const [drawerOpen, setDrawerOpen] = useState(Boolean(initialView?.drawerMode))
+  const [drawerMode, setDrawerMode] = useState<WorkspaceMode>(
+    initialView?.drawerMode ?? "wst"
+  )
   const [rxPrefill, setRxPrefill] = useState<PrescriptionPrefill | null>(null)
   const [activeTicket, setActiveTicket] = useState<MdtTicketItem | null>(null)
   const [drawerDirty, setDrawerDirty] = useState(false)
@@ -135,6 +151,12 @@ export function ClinicalPatientChart({
     return () => {
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
     }
+  }, [])
+
+  useEffect(() => {
+    const handleBeforePrint = () => setSection("summary")
+    window.addEventListener("beforeprint", handleBeforePrint)
+    return () => window.removeEventListener("beforeprint", handleBeforePrint)
   }, [])
 
   useEffect(() => {
@@ -260,6 +282,17 @@ export function ClinicalPatientChart({
     setReloadSeq((seq) => seq + 1)
   }
 
+  function handlePrint() {
+    setSection("summary")
+    setPrintTime(
+      new Date().toLocaleString("zh-CN", {
+        timeZone: "Asia/Shanghai",
+        hour12: false,
+      })
+    )
+    window.setTimeout(() => window.print(), 50)
+  }
+
   if (loading && !profile) {
     return (
       <Card>
@@ -339,6 +372,19 @@ export function ClinicalPatientChart({
   return (
     <div className="flex flex-col gap-4 md:flex-row md:items-start">
       <div className="min-w-0 flex-1 space-y-4">
+        <div className="hidden border-b-2 border-foreground/70 pb-2 print:block">
+          <h1 className="text-xl font-semibold">咽安护吞咽功能评估单</h1>
+          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+            <span>患者编号：{p.patientCode}</span>
+            <span>性别 / 年龄：{p.gender} / {formatAge(p.age)}</span>
+            <span>诊断：{p.diagnosis}</span>
+            <span>打印人：{printedBy}</span>
+            <span>打印时间：{printTime || "—"}</span>
+          </div>
+          <p className="mt-1 text-[11px]">
+            本报告仅供临床复核参考，不作为诊断依据；疑似异常建议结合 VFSS / FEES 复核。
+          </p>
+        </div>
         <section
           aria-label="患者常驻信息条"
           className="sticky top-16 z-20 rounded-xl border bg-card/95 px-4 py-3 shadow-xs backdrop-blur-md"
@@ -448,7 +494,7 @@ export function ClinicalPatientChart({
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 md:hidden">
             <Button
               onClick={() => toggleWorkspace("wst")}
               size="sm"
@@ -487,6 +533,15 @@ export function ClinicalPatientChart({
               </Button>
             )}
           </div>
+          <Button
+            className="print:hidden"
+            onClick={handlePrint}
+            size="sm"
+            variant="outline"
+          >
+            <Printer />
+            打印评估单
+          </Button>
         </div>
         </section>
 
@@ -782,9 +837,17 @@ export function ClinicalPatientChart({
                             mL · {assessment.recommendedPrescriptionPreview.ctarSummary}
                           </p>
                         ) : (
-                          <p className="text-xs text-warning-foreground">
-                            尚未签发有效 IDDSI 处方，请点击右上角「开处方」。
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-warning-foreground">
+                            <span>尚未签发有效 IDDSI 处方。</span>
+                            <Button
+                              onClick={() => toggleWorkspace("prescription")}
+                              size="xs"
+                              variant="outline"
+                            >
+                              <Pill />
+                              去开处方
+                            </Button>
+                          </div>
                         )}
                       </CardPanel>
                     </Card>
@@ -1070,7 +1133,7 @@ export function ClinicalPatientChart({
                                     ticket.severity === "high" ? "error" : "warning"
                                   }
                                 >
-                                  {ticket.workflowStage}
+                                  {formatMdtStage(ticket.workflowStage).label}
                                 </Badge>
                                 {ticket.watermarkLabel && (
                                   <Badge variant="outline">
@@ -1144,9 +1207,9 @@ export function ClinicalPatientChart({
           mode={drawerMode}
           onAuthExpired={onAuthExpired}
           onClose={handleDrawerClose}
-          onDirtyChange={(dirty) => {
+          onDirtyChange={(dirty, title) => {
             setDrawerDirty(dirty)
-            onDirtyChange(dirty)
+            onDirtyChange(dirty, title)
           }}
           onHide={handleDrawerHide}
           onModeChange={(nextMode, prefill) =>
@@ -1165,13 +1228,17 @@ export function ClinicalPatientChart({
           patientId={patientId}
           patientLabel={`${p.maskedName} (${p.patientCode})`}
           prescriptionPrefill={rxPrefill}
-          ticket={activeTicket}
+          ticket={
+            activeTicket ??
+            (drawerMode === "ticket" ? openTicket ?? tickets[0] ?? null : null)
+          }
           token={token}
         />
 
         <aside
           aria-label="临床快捷工作区工具条"
           className="sticky top-20 hidden h-fit w-12 shrink-0 flex-col items-center gap-1.5 rounded-xl border bg-card py-2 shadow-xs md:flex"
+          data-clinical-siderail
         >
           {siderailItems.map((item) => {
             const Icon = item.icon

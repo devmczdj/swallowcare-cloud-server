@@ -2,9 +2,6 @@ import {
   ChevronDown,
   LogIn,
   LogOut,
-  MapPin,
-  RefreshCw,
-  ShieldCheck,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -22,13 +19,9 @@ import type { AuthSession } from "@/lib/live-data"
 
 type AccountMenuProps = {
   auth: AuthSession | null
-  syncing: boolean
   activeLocationLabel?: string
-  onOpenLocationPicker?: () => void
-  onGuide: () => void
   onLogin: () => void
   onLogout: () => void
-  onRefresh: () => void
 }
 
 function initials(name: string): string {
@@ -37,13 +30,9 @@ function initials(name: string): string {
 
 export function AccountMenu({
   auth,
-  syncing,
   activeLocationLabel,
-  onOpenLocationPicker,
-  onGuide,
   onLogin,
   onLogout,
-  onRefresh,
 }: AccountMenuProps) {
   if (!auth) {
     return (
@@ -96,21 +85,6 @@ export function AccountMenu({
             )}
           </div>
         </MenuGroup>
-        <MenuSeparator />
-        {onOpenLocationPicker && (
-          <MenuItem onClick={onOpenLocationPicker}>
-            <MapPin />
-            切换执业诊区
-          </MenuItem>
-        )}
-        <MenuItem onClick={onRefresh}>
-          <RefreshCw className={syncing ? "animate-spin" : undefined} />
-          同步实时数据
-        </MenuItem>
-        <MenuItem onClick={onGuide}>
-          <ShieldCheck />
-          权限与职责
-        </MenuItem>
         <MenuSeparator />
         <MenuItem onClick={onLogout} variant="destructive">
           <LogOut />

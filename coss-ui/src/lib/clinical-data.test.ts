@@ -6,6 +6,7 @@ import {
   buildClinicalLocations,
   canReviewWaveform,
   classifyTriageBucket,
+  clearSessionClinicalState,
   clinicalQueueCounts,
   fetchPatientAssessment,
   fetchResearchExport,
@@ -15,6 +16,7 @@ import {
   filterPatientsByLocation,
   filterTicketsByLocation,
   filterTriagePatients,
+  formatMdtStage,
   isLocationRemembered,
   isProfessionalReviewer,
   paginateItems,
@@ -395,6 +397,57 @@ test("triage view state survives remounts through session storage", () => {
   assert.deepEqual(readTriageViewState(), state)
   sessionStorage.clear()
   assert.deepEqual(readTriageViewState(), {})
+})
+
+test("logout clears clinical session state and location memory is account scoped", () => {
+  Object.defineProperty(globalThis, "sessionStorage", {
+    value: mockStorage(),
+    configurable: true,
+  })
+  Object.defineProperty(globalThis, "localStorage", {
+    value: mockStorage(),
+    configurable: true,
+  })
+
+  storeLocation("ws:PC-WS-REHAB-01", true, "dr_li")
+  storeTriageViewState({
+    queueTab: "high_risk",
+    query: "张",
+    quickFilters: [],
+    sortKey: "default",
+    sortDir: "desc",
+    pageSize: 8,
+    page: 1,
+  })
+  recordRecentPatient(3)
+
+  assert.equal(readStoredLocation("dr_li"), "ws:PC-WS-REHAB-01")
+  clearSessionClinicalState()
+  assert.equal(readStoredLocation("rn_lin"), "all")
+  assert.equal(isLocationRemembered("dr_li"), true)
+  assert.equal(isLocationRemembered("rn_lin"), false)
+  storeLocation("all", false, "rn_lin")
+  clearSessionClinicalState()
+  assert.equal(readStoredLocation("dr_li"), "ws:PC-WS-REHAB-01")
+
+  clearSessionClinicalState()
+  assert.deepEqual(readTriageViewState(), {})
+  assert.deepEqual(readRecentPatientIds(), [])
+  assert.equal(sessionStorage.getItem("swallowcare.cossUi.location"), null)
+  assert.equal(readStoredLocation("dr_li"), "ws:PC-WS-REHAB-01")
+
+  assert.deepEqual(formatMdtStage("WAIT_DOCTOR"), {
+    label: "待医师处置",
+    tone: "error",
+  })
+  assert.deepEqual(formatMdtStage("WAIT_NURSE"), {
+    label: "待护师回访",
+    tone: "info",
+  })
+  assert.deepEqual(formatMdtStage("CLOSED"), {
+    label: "已闭环",
+    tone: "success",
+  })
 })
 
 test("triage sorting and clinical quick filters handle nulls and status flags", () => {

@@ -19,7 +19,10 @@ import {
   LocationTriggerButton,
   ResearchExportDialog,
 } from "@/components/clinical-command-bar"
-import { ClinicalPatientChart } from "@/components/clinical-patient-chart"
+import {
+  ClinicalPatientChart,
+  type ClinicalPatientInitialView,
+} from "@/components/clinical-patient-chart"
 import {
   ClinicalTriagePage,
   MdtTicketsPage,
@@ -71,6 +74,7 @@ import {
 } from "@/components/ui/tooltip"
 import {
   buildClinicalLocations,
+  clearSessionClinicalState,
   fetchMdtTickets,
   fetchTriage,
   filterPatientsByLocation,
@@ -88,6 +92,7 @@ import {
   type DashboardData,
   type Report,
 } from "@/lib/dashboard-data"
+import { startActivityRefresh } from "@/lib/activity-refresh"
 import {
   AuthExpiredError,
   clearStoredAuth,
@@ -174,9 +179,14 @@ export function App() {
     resolveViewForRole(initialAuth?.user.role ?? null, requestedViewFromUrl())
   )
   const [scopeId, setScopeId] = useState(initialScope)
-  const [locationId, setLocationId] = useState(readStoredLocation)
-  const [locationRemembered, setLocationRemembered] = useState(isLocationRemembered)
+  const [locationId, setLocationId] = useState(() =>
+    readStoredLocation(initialAuth?.user.username)
+  )
+  const [locationRemembered, setLocationRemembered] = useState(() =>
+    isLocationRemembered(initialAuth?.user.username)
+  )
   const [locationDialogOpen, setLocationDialogOpen] = useState(false)
+  const [pendingLocationPrompt, setPendingLocationPrompt] = useState(false)
   const [researchExportOpen, setResearchExportOpen] = useState(false)
   const [recentPatientIds, setRecentPatientIds] = useState<number[]>(() =>
     readRecentPatientIds(5)
@@ -196,15 +206,18 @@ export function App() {
   const [selectedPatientId, setSelectedPatientId] = useState<number | null>(
     initialPatientId
   )
+  const [patientInitialView, setPatientInitialView] =
+    useState<ClinicalPatientInitialView | null>(null)
   const [focusRawId, setFocusRawId] = useState<string | null>(null)
   const [loginOpen, setLoginOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
-  const [workspaceDirty, setWorkspaceDirty] = useState(false)
+  const [dirtyFormTitle, setDirtyFormTitle] = useState<string | null>(null)
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const noticeTimer = useRef<number | null>(null)
   const loadGeneration = useRef(0)
   const lastUrlRef = useRef(window.location.href)
+  const navModeRef = useRef<"push" | "replace">("replace")
 
   const isAdmin = auth?.user.role === "admin"
   const activeView = resolveViewForRole(auth?.user.role ?? null, view)
@@ -219,6 +232,12 @@ export function App() {
     : "all"
   const activeLocationOption =
     locationOptions.find((o) => o.id === resolvedLocationId) ?? locationOptions[0]
+  const locationDialogVisible =
+    locationDialogOpen ||
+    (pendingLocationPrompt &&
+      Boolean(triage) &&
+      locationOptions.length > 2 &&
+      !locationRemembered)
   const locationPatients = filterPatientsByLocation(
     allPatients,
     resolvedLocationId
@@ -274,11 +293,13 @@ export function App() {
       params.set("patient", String(selectedPatientId))
     }
     const search = params.toString()
-    window.history.replaceState(
-      null,
-      "",
-      `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`
-    )
+    const nextUrl = `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`
+    if (navModeRef.current === "push") {
+      window.history.pushState(null, "", nextUrl)
+    } else {
+      window.history.replaceState(null, "", nextUrl)
+    }
+    navModeRef.current = "replace"
     lastUrlRef.current = window.location.href
   }, [
     activeView,
@@ -291,18 +312,19 @@ export function App() {
   ])
 
   useEffect(() => {
-    if (!workspaceDirty) return
+    if (!dirtyFormTitle) return
     function handleBeforeUnload(event: BeforeUnloadEvent) {
       event.preventDefault()
       event.returnValue = ""
     }
     window.addEventListener("beforeunload", handleBeforeUnload)
     return () => window.removeEventListener("beforeunload", handleBeforeUnload)
-  }, [workspaceDirty])
+  }, [dirtyFormTitle])
 
   useEffect(() => {
     function applyUrlState(url: URL) {
       const params = url.searchParams
+      navModeRef.current = "replace"
       setView(
         resolveViewForRole(auth?.user.role ?? null, requestedViewFromUrl(params))
       )
@@ -313,7 +335,7 @@ export function App() {
 
     function handlePopState() {
       const targetUrl = window.location.href
-      if (!workspaceDirty) {
+      if (!dirtyFormTitle) {
         lastUrlRef.current = targetUrl
         applyUrlState(new URL(targetUrl))
         return
@@ -322,7 +344,7 @@ export function App() {
         window.history.pushState(null, "", lastUrlRef.current)
       }
       setPendingAction(() => () => {
-        setWorkspaceDirty(false)
+        setDirtyFormTitle(null)
         lastUrlRef.current = targetUrl
         window.history.pushState(null, "", targetUrl)
         applyUrlState(new URL(targetUrl))
@@ -330,7 +352,7 @@ export function App() {
     }
     window.addEventListener("popstate", handlePopState)
     return () => window.removeEventListener("popstate", handlePopState)
-  }, [auth?.user.role, workspaceDirty])
+  }, [auth?.user.role, dirtyFormTitle])
 
   useEffect(() => {
     const label = !auth
@@ -353,6 +375,7 @@ export function App() {
 
   const clearSession = useCallback(() => {
     loadGeneration.current += 1
+    clearSessionClinicalState()
     clearStoredAuth()
     setAuth(null)
     setData(EMPTY_DASHBOARD)
@@ -362,13 +385,19 @@ export function App() {
     setSyncError(null)
     setScopeId("all")
     setLocationDialogOpen(false)
+    setPendingLocationPrompt(false)
     setResearchExportOpen(false)
     setSelectedReportId(null)
     setSelectedPatientId(null)
+    setPatientInitialView(null)
     setFocusRawId(null)
-    setWorkspaceDirty(false)
+    setRecentPatientIds([])
+    setLocationId("all")
+    setLocationRemembered(false)
+    setDirtyFormTitle(null)
     setPendingAction(null)
     setMobileNavOpen(false)
+    navModeRef.current = "replace"
     window.history.replaceState(null, "", window.location.pathname)
   }, [])
 
@@ -382,13 +411,20 @@ export function App() {
 
   const requestSafeAction = useCallback(
     (action: () => void) => {
-      if (!workspaceDirty) {
+      if (!dirtyFormTitle) {
         action()
         return
       }
       setPendingAction(() => action)
     },
-    [workspaceDirty]
+    [dirtyFormTitle]
+  )
+
+  const handleWorkspaceDirty = useCallback(
+    (dirty: boolean, title?: string) => {
+      setDirtyFormTitle(dirty ? title ?? "临床工作区" : null)
+    },
+    []
   )
 
   const fetchRoleData = useCallback(
@@ -460,7 +496,7 @@ export function App() {
     [handleAuthExpired, showNotice]
   )
 
-  function loadLive(session: AuthSession, silent = false) {
+  const loadLive = useCallback((session: AuthSession, silent = false) => {
     const generation = loadGeneration.current + 1
     loadGeneration.current = generation
     if (!silent) {
@@ -468,7 +504,16 @@ export function App() {
       setSyncError(null)
     }
     void fetchRoleData(session, generation, silent, scopeId)
-  }
+  }, [fetchRoleData, scopeId])
+
+  useEffect(() => {
+    if (!auth || syncState === "signed-out") return
+    return startActivityRefresh({
+      isBlocked: () =>
+        Boolean(dirtyFormTitle) || syncState === "syncing",
+      onRefresh: () => loadLive(auth, true),
+    })
+  }, [auth, dirtyFormTitle, loadLive, syncState])
 
   useEffect(() => {
     if (initialAuth) {
@@ -485,29 +530,45 @@ export function App() {
 
   function navigate(nextView: ViewId, preservePatient = false) {
     const resolved = resolveViewForRole(auth?.user.role ?? null, nextView)
+    navModeRef.current = "push"
     setView(resolved)
     setMobileNavOpen(false)
     if (resolved !== "raw") setFocusRawId(null)
-    if (!preservePatient) setSelectedPatientId(null)
+    if (!preservePatient) {
+      setPatientInitialView(null)
+      setSelectedPatientId(null)
+    }
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
 
-  function openPatientChart(patientId: number) {
+  function openPatientChart(
+    patientId: number,
+    initialView?: ClinicalPatientInitialView
+  ) {
     setRecentPatientIds(recordRecentPatient(patientId, 5))
+    setPatientInitialView(initialView ?? null)
     setSelectedPatientId(patientId)
     navigate("triage", true)
+  }
+
+  function closePatientChart() {
+    navModeRef.current = "push"
+    setPatientInitialView(null)
+    setSelectedPatientId(null)
   }
 
   function handleSelectLocation(nextLocationId: string, remember?: boolean) {
     setLocationId(nextLocationId)
     if (remember !== undefined) setLocationRemembered(remember)
-    storeLocation(nextLocationId, remember)
+    storeLocation(nextLocationId, remember, auth?.user.username)
     const option = locationOptions.find((item) => item.id === nextLocationId)
     const suffix = remember === true ? "（已记住为默认诊区）" : ""
     showNotice(`当前执业上下文已切换为「${option?.label ?? "全部诊区"}」${suffix}。`)
   }
 
   function handleLogin(session: AuthSession) {
+    clearSessionClinicalState()
+    navModeRef.current = "replace"
     setAuth(session)
     storeAuth(session)
     setData(EMPTY_DASHBOARD)
@@ -515,7 +576,12 @@ export function App() {
     setTickets(null)
     setSyncError(null)
     setSelectedPatientId(null)
-    setWorkspaceDirty(false)
+    setPatientInitialView(null)
+    setRecentPatientIds([])
+    setLocationId(readStoredLocation(session.user.username))
+    setLocationRemembered(isLocationRemembered(session.user.username))
+    setPendingLocationPrompt(!isLocationRemembered(session.user.username))
+    setDirtyFormTitle(null)
     setPendingAction(null)
     setView(resolveViewForRole(session.user.role, requestedViewFromUrl()))
     loadLive(session)
@@ -589,12 +655,16 @@ export function App() {
 
   return (
     <TooltipProvider>
-      <div className="relative isolate flex min-h-svh bg-background text-foreground">
+      <div
+        className="relative isolate flex min-h-svh bg-background text-foreground"
+        data-app-shell
+      >
         <aside
           className={cn(
             "sticky top-0 hidden h-svh shrink-0 flex-col border-e bg-sidebar transition-[width] duration-200 ease-out lg:flex",
             sidebarCollapsed ? "w-[72px]" : "w-[232px]"
           )}
+          data-app-sidebar
         >
           <div
             className={cn(
@@ -674,7 +744,10 @@ export function App() {
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 border-b bg-background/92 backdrop-blur-md">
+          <header
+            className="sticky top-0 z-30 border-b bg-background/92 backdrop-blur-md"
+            data-app-header
+          >
             <div className="flex min-h-16 items-center justify-between gap-3 px-4 lg:px-7">
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <Button
@@ -693,7 +766,7 @@ export function App() {
                       : VIEW_TITLES[activeView]
                     : "咽安护工作台"}
                 </h1>
-                {auth && triage && (
+                {auth && triage && isClinicalView && (
                   <>
                     <span
                       aria-hidden="true"
@@ -757,12 +830,8 @@ export function App() {
                 {auth && (
                   <AppSwitcherMenu
                     activeView={activeView}
-                    canChangeLocation={Boolean(triage)}
-                    canExportResearch={Boolean(triage)}
                     isAdmin={isAdmin}
                     onOpenGuide={() => setGuideOpen(true)}
-                    onOpenLocationPicker={() => setLocationDialogOpen(true)}
-                    onOpenResearchExport={() => setResearchExportOpen(true)}
                     onSelectView={(nextView) =>
                       requestSafeAction(() => navigate(nextView))
                     }
@@ -773,16 +842,8 @@ export function App() {
                     triage ? (activeLocationOption?.label ?? "全部诊区") : undefined
                   }
                   auth={auth}
-                  onGuide={() => setGuideOpen(true)}
                   onLogin={() => setLoginOpen(true)}
                   onLogout={() => requestSafeAction(handleLogout)}
-                  onOpenLocationPicker={
-                    triage ? () => setLocationDialogOpen(true) : undefined
-                  }
-                  onRefresh={() => {
-                    if (auth) void loadLive(auth)
-                  }}
-                  syncing={syncState === "syncing"}
                 />
               </div>
             </div>
@@ -839,19 +900,19 @@ export function App() {
                             activeLocationOption?.label ?? "全部诊区"
                           }
                           isOutOfLocation={isOutOfLocation}
+                          initialView={patientInitialView}
                           locationPatients={locationPatients}
                           onAuthExpired={handleAuthExpired}
-                          onBack={() => setSelectedPatientId(null)}
-                          onDirtyChange={setWorkspaceDirty}
+                          onBack={closePatientChart}
+                          onDirtyChange={handleWorkspaceDirty}
                           onNotice={(message, tone) => {
                             showNotice(message, tone)
                             if (tone !== "error") void loadLive(auth, true)
                           }}
-                          onReturnToLocationQueue={() =>
-                            setSelectedPatientId(null)
-                          }
+                          onReturnToLocationQueue={closePatientChart}
                           onSwitchPatient={openPatientChart}
                           patientId={selectedPatientId}
+                          printedBy={auth.user.displayName}
                           requestSafeAction={requestSafeAction}
                           role={auth.user.role}
                           token={auth.token}
@@ -878,7 +939,7 @@ export function App() {
                       }
                       locationFiltered={resolvedLocationId !== "all"}
                       onAuthExpired={handleAuthExpired}
-                      onDirtyChange={setWorkspaceDirty}
+                      onDirtyChange={handleWorkspaceDirty}
                       onOpenPatient={openPatientChart}
                       onResetLocation={() =>
                         requestSafeAction(() => handleSelectLocation("all"))
@@ -998,7 +1059,7 @@ export function App() {
           <AlertDialogHeader>
             <AlertDialogTitle>放弃未保存的临床录入？</AlertDialogTitle>
             <AlertDialogDescription>
-              当前右侧工作区存在尚未提交的量表、处方或工单内容，继续切换将丢失已填写内容。
+              「{dirtyFormTitle ?? "临床工作区"}」中仍有未提交内容，继续切换将丢失已填写内容。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1009,7 +1070,7 @@ export function App() {
               onClick={() => {
                 const action = pendingAction
                 setPendingAction(null)
-                setWorkspaceDirty(false)
+                setDirtyFormTitle(null)
                 action?.()
               }}
               variant="destructive"
@@ -1040,8 +1101,11 @@ export function App() {
             onConfirm={(nextLoc, remember) =>
               requestSafeAction(() => handleSelectLocation(nextLoc, remember))
             }
-            onOpenChange={setLocationDialogOpen}
-            open={locationDialogOpen}
+            onOpenChange={(nextOpen) => {
+              setLocationDialogOpen(nextOpen)
+              if (!nextOpen) setPendingLocationPrompt(false)
+            }}
+            open={locationDialogVisible}
             options={locationOptions}
           />
           <ResearchExportDialog

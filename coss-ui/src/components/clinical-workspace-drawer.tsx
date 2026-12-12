@@ -30,20 +30,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Sheet,
-  SheetDescription,
-  SheetHeader,
-  SheetPanel,
-  SheetPopup,
-  SheetTitle,
-} from "@/components/ui/sheet"
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import {
   classifyTriageBucket,
   defaultFollowupDateTime,
+  formatMdtStage,
   issuePrescription,
   paginateItems,
   replyMdtTicket,
@@ -78,7 +71,7 @@ type ClinicalWorkspaceDrawerProps = {
   activeLocationLabel?: string
   onSelectPatient?: (patientId: number) => void
   instanceKey?: number
-  onDirtyChange?: (dirty: boolean) => void
+  onDirtyChange?: (dirty: boolean, title?: string) => void
   onModeChange: (mode: WorkspaceMode, prefill?: PrescriptionPrefill) => void
   onHide?: () => void
   onClose: () => void
@@ -223,7 +216,7 @@ function DrawerBody({
   function markDirty() {
     if (!dirtyRef.current) {
       dirtyRef.current = true
-      onDirtyChange?.(true)
+      onDirtyChange?.(true, MODE_META[mode].title)
     }
   }
 
@@ -504,37 +497,39 @@ function DrawerBody({
 
   return (
     <div className="space-y-4">
-      <Tabs
-        onValueChange={(value) => {
-          if (
-            value === "wst" ||
-            value === "vvst" ||
-            value === "prescription" ||
-            value === "ticket"
-          ) {
-            onModeChange(value)
-          }
-        }}
-        value={mode}
-      >
-        <TabsList className="w-full" size="sm">
-          <TabsTab value="wst">
-            <ClipboardCheck />
-            WST
-          </TabsTab>
-          <TabsTab value="vvst">V-VST/FOIS</TabsTab>
-          <TabsTab value="prescription">
-            <Pill />
-            IDDSI 处方
-          </TabsTab>
-          {ticket && (
-            <TabsTab value="ticket">
-              <Ticket />
-              工单
+      <div className="md:hidden">
+        <Tabs
+          onValueChange={(value) => {
+            if (
+              value === "wst" ||
+              value === "vvst" ||
+              value === "prescription" ||
+              value === "ticket"
+            ) {
+              onModeChange(value)
+            }
+          }}
+          value={mode}
+        >
+          <TabsList className="w-full" size="sm">
+            <TabsTab value="wst">
+              <ClipboardCheck />
+              WST
             </TabsTab>
-          )}
-        </TabsList>
-      </Tabs>
+            <TabsTab value="vvst">V-VST/FOIS</TabsTab>
+            <TabsTab value="prescription">
+              <Pill />
+              IDDSI 处方
+            </TabsTab>
+            {ticket && (
+              <TabsTab value="ticket">
+                <Ticket />
+                工单
+              </TabsTab>
+            )}
+          </TabsList>
+        </Tabs>
+      </div>
 
       {error && (
         <p
@@ -968,7 +963,9 @@ function DrawerBody({
           <div className="rounded-lg border bg-muted/35 p-3 text-xs leading-5">
             <div className="flex flex-wrap items-center gap-1.5 font-semibold">
               <span>{ticket.alertCode}</span>
-              <Badge variant="outline">{ticket.workflowStage}</Badge>
+              <Badge variant="outline">
+                {formatMdtStage(ticket.workflowStage).label}
+              </Badge>
             </div>
             <p className="mt-1 font-medium text-foreground">{ticket.titleDoctor}</p>
             <p className="mt-1 text-muted-foreground">{ticket.detailText}</p>
@@ -997,7 +994,7 @@ function DrawerBody({
               }}
               type="checkbox"
             />
-            <span>回复后直接将本工单标记为已闭环（CLOSED）</span>
+            <span>回复后直接将本工单标记为已闭环</span>
           </label>
           <Button className="w-full" loading={submitting} type="submit">
             发送回访留言
@@ -1013,27 +1010,43 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
   const [expanded, setExpanded] = useState(false)
   const meta = MODE_META[props.mode]
   const formKey = `${props.patientId}-${props.mode}-${props.ticket?.alertId ?? "none"}-${props.prescriptionPrefill?.iddsiLiquidLevel ?? "d"}-${props.prescriptionPrefill?.bolusLimitMl ?? "d"}-${props.instanceKey ?? 0}`
-  const { onClose, open } = props
+  const { onClose, onHide, open } = props
+  const hideOrClose = onHide ?? onClose
 
   useEffect(() => {
-    if (!open || !isWide) return
+    if (!open) return
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented) return
       const activeEl = document.activeElement
+      const nestedModal =
+        activeEl instanceof HTMLElement
+          ? activeEl.closest('[role="dialog"], [role="alertdialog"], [role="listbox"]')
+          : null
+      const drawer = activeEl instanceof HTMLElement
+        ? activeEl.closest("[data-clinical-drawer]")
+        : null
       if (
-        activeEl instanceof HTMLElement &&
-        activeEl.closest('[role="dialog"], [role="alertdialog"], [role="listbox"]')
+        nestedModal instanceof HTMLElement &&
+        nestedModal !== drawer &&
+        nestedModal.getClientRects().length > 0
       ) {
         return
       }
       event.preventDefault()
-      onClose()
+      hideOrClose()
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [isWide, onClose, open])
+  }, [hideOrClose, open])
 
-  if (!open && !isWide) return null
+  useEffect(() => {
+    if (!open || isWide) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    return () => {
+      document.body.style.overflow = previousOverflow
+    }
+  }, [isWide, open])
 
   const bodyProps = {
     activeLocationLabel: props.activeLocationLabel,
@@ -1050,13 +1063,27 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
     token: props.token,
   }
 
-  if (isWide) {
-    return (
+  return (
+    <>
+      {open && !isWide && (
+        <button
+          aria-label="收起临床工作区"
+          className="fixed inset-0 z-40 bg-foreground/20 backdrop-blur-[1px]"
+          onClick={hideOrClose}
+          type="button"
+        />
+      )}
       <aside
         aria-label={meta.title}
+        aria-modal={isWide ? undefined : true}
+        data-clinical-drawer
+        role={isWide ? undefined : "dialog"}
         className={cn(
-          "sticky top-20 max-h-[calc(100svh-6rem)] shrink-0 overflow-y-auto rounded-xl border bg-card p-4 shadow-xs transition-[width] duration-200",
-          expanded ? "w-[540px] 2xl:w-[620px]" : "w-[360px] 2xl:w-[390px]",
+          "z-50 overflow-y-auto bg-card p-4",
+          isWide
+            ? "sticky top-20 max-h-[calc(100svh-6rem)] w-[360px] shrink-0 rounded-xl border shadow-xs transition-[width] duration-200 2xl:w-[390px]"
+            : "fixed inset-y-0 end-0 w-[min(92vw,440px)] border-s shadow-xl",
+          expanded && isWide && "w-[540px] 2xl:w-[620px]",
           !open && "hidden"
         )}
       >
@@ -1095,7 +1122,7 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
               aria-label="关闭临床工作区"
               onClick={onClose}
               size="icon-xs"
-              title="关闭 (Esc)"
+                title="关闭并丢弃草稿"
               variant="ghost"
             >
               <X />
@@ -1106,27 +1133,6 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
           <DrawerBody key={formKey} {...bodyProps} />
         </div>
       </aside>
-    )
-  }
-
-  return (
-    <Sheet
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) props.onClose()
-      }}
-      open={props.open}
-    >
-      <SheetPopup className="sm:max-w-[440px]" side="right">
-        <SheetHeader>
-          <SheetTitle>{meta.title}</SheetTitle>
-          <SheetDescription>
-            {props.patientLabel} · {meta.subtitle}
-          </SheetDescription>
-        </SheetHeader>
-        <SheetPanel>
-          <DrawerBody key={formKey} {...bodyProps} />
-        </SheetPanel>
-      </SheetPopup>
-    </Sheet>
+    </>
   )
 }

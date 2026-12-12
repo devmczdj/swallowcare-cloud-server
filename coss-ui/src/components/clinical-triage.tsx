@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { Fragment, useEffect, useState } from "react"
 import {
   ArrowDown,
   ArrowRight,
@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 
 import { ClinicalWorkspaceDrawer } from "@/components/clinical-workspace-drawer"
+import type { ClinicalPatientInitialView } from "@/components/clinical-patient-chart"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardPanel } from "@/components/ui/card"
@@ -31,6 +32,7 @@ import {
   classifyTriageBucket,
   clinicalQueueCounts,
   filterTriagePatients,
+  formatMdtStage,
   paginateItems,
   readTriageViewState,
   sortTriagePatients,
@@ -55,7 +57,10 @@ type ClinicalTriagePageProps = {
   activeLocationLabel: string
   onResetLocation?: () => void
   onOpenResearchExport?: () => void
-  onSelectPatient: (patientId: number) => void
+  onSelectPatient: (
+    patientId: number,
+    initialView?: ClinicalPatientInitialView
+  ) => void
 }
 
 const PAGE_SIZE_OPTIONS = [8, 20, 50] as const
@@ -126,6 +131,7 @@ export function ClinicalTriagePage({
   )
   const [pageSize, setPageSize] = useState<number>(initialView.pageSize ?? 8)
   const [page, setPage] = useState(initialView.page ?? 1)
+  const [expandedPatientId, setExpandedPatientId] = useState<number | null>(null)
 
   useEffect(() => {
     storeTriageViewState({
@@ -440,14 +446,32 @@ export function ClinicalTriagePage({
                 <TableBody>
                   {paged.pageItems.map((patient) => {
                     const alertMeta = alertLevelMeta(patient)
+                    const expanded = expandedPatientId === patient.patientId
                     return (
-                      <TableRow
-                        key={patient.patientId}
-                        className="cursor-pointer"
-                        onClick={() => onSelectPatient(patient.patientId)}
-                      >
+                      <Fragment key={patient.patientId}>
+                        <TableRow
+                          className="cursor-pointer"
+                          onClick={() => onSelectPatient(patient.patientId)}
+                        >
                         <TableCell>
                           <div className="flex items-center gap-2.5">
+                            <button
+                              aria-expanded={expanded}
+                              aria-label={expanded ? "收起患者速览" : "展开患者速览"}
+                              className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                setExpandedPatientId(expanded ? null : patient.patientId)
+                              }}
+                              type="button"
+                            >
+                              <ChevronRight
+                                className={cn(
+                                  "size-3.5 transition-transform",
+                                  expanded && "rotate-90"
+                                )}
+                              />
+                            </button>
                             <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-xs font-semibold text-primary">
                               {patient.surnameBadge}
                             </span>
@@ -557,7 +581,101 @@ export function ClinicalTriagePage({
                             <ArrowRight />
                           </Button>
                         </TableCell>
-                      </TableRow>
+                        </TableRow>
+                        {expanded && (
+                          <TableRow className="bg-muted/25">
+                            <TableCell colSpan={6} className="whitespace-normal">
+                              <div className="flex flex-col gap-3 px-7 py-1 text-xs">
+                                <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-muted-foreground">
+                                  <span>
+                                    算法插件：
+                                    <span className="font-mono text-foreground">
+                                      {patient.latestAlgorithmPlugin || "—"}
+                                    </span>
+                                  </span>
+                                  <span>
+                                    最高接触阻抗：
+                                    <span
+                                      className={cn(
+                                        "font-mono",
+                                        patient.electrodeDetached
+                                          ? "font-semibold text-warning-foreground"
+                                          : "text-foreground"
+                                      )}
+                                    >
+                                      {patient.maxImpedanceKohm == null
+                                        ? "—"
+                                        : `${patient.maxImpedanceKohm.toFixed(1)} kΩ`}
+                                    </span>
+                                  </span>
+                                  <span>
+                                    断电：
+                                    <span className="text-foreground">
+                                      {patient.latestAbnormalShutdown ? "有标记" : "无"}
+                                    </span>
+                                  </span>
+                                  <span>
+                                    离线 / 待传：
+                                    <span className="text-foreground">
+                                      {patient.latestIsOfflineCapture
+                                        ? "离线采集"
+                                        : patient.pendingSyncCount > 0
+                                          ? `待传 ${patient.pendingSyncCount} 条`
+                                          : "无"}
+                                    </span>
+                                  </span>
+                                  <span>
+                                    最近同步：
+                                    <span className="font-mono text-foreground">
+                                      {patient.latestSyncStatus || "—"}
+                                    </span>
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  <Button
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      onSelectPatient(patient.patientId, {
+                                        section: "waveforms",
+                                      })
+                                    }}
+                                    size="xs"
+                                    variant="outline"
+                                  >
+                                    看四通道示波
+                                  </Button>
+                                  <Button
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      onSelectPatient(patient.patientId, {
+                                        drawerMode: "prescription",
+                                      })
+                                    }}
+                                    size="xs"
+                                    variant="outline"
+                                  >
+                                    开 IDDSI 处方
+                                  </Button>
+                                  <Button
+                                    disabled={patient.pendingTickets <= 0}
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      onSelectPatient(patient.patientId, {
+                                        section: "orders",
+                                        drawerMode: "ticket",
+                                      })
+                                    }}
+                                    size="xs"
+                                    variant="outline"
+                                  >
+                                    处理工单
+                                  </Button>
+                                </div>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </Fragment>
                     )
                   })}
                 </TableBody>
@@ -631,7 +749,7 @@ type MdtTicketsPageProps = {
   activeLocationLabel?: string
   onResetLocation?: () => void
   onOpenPatient: (patientId: number) => void
-  onDirtyChange?: (dirty: boolean) => void
+  onDirtyChange?: (dirty: boolean, title?: string) => void
   requestSafeAction?: (action: () => void) => void
   onUpdated: (message: string) => void
   onAuthExpired: (message: string) => void
@@ -639,22 +757,11 @@ type MdtTicketsPageProps = {
 
 const STAGE_TABS: Array<{ value: MdtStageFilter; label: string }> = [
   { value: "ALL", label: "全部工单" },
-  { value: "WAIT_SLP", label: "待 SLP 复核" },
-  { value: "WAIT_DOCTOR", label: "待医师处置" },
-  { value: "WAIT_NURSE", label: "待护师回访" },
-  { value: "CLOSED", label: "已闭环" },
+  { value: "WAIT_SLP", label: formatMdtStage("WAIT_SLP").label },
+  { value: "WAIT_DOCTOR", label: formatMdtStage("WAIT_DOCTOR").label },
+  { value: "WAIT_NURSE", label: formatMdtStage("WAIT_NURSE").label },
+  { value: "CLOSED", label: formatMdtStage("CLOSED").label },
 ]
-
-function stageBadge(stage: string): {
-  label: string
-  variant: "error" | "warning" | "info" | "success" | "outline"
-} {
-  if (stage === "WAIT_DOCTOR") return { label: "待医师", variant: "error" }
-  if (stage === "WAIT_SLP") return { label: "待 SLP", variant: "warning" }
-  if (stage === "WAIT_NURSE") return { label: "待护师", variant: "info" }
-  if (stage === "CLOSED") return { label: "已闭环", variant: "success" }
-  return { label: stage, variant: "outline" }
-}
 
 export function MdtTicketsPage({
   token,
@@ -735,7 +842,7 @@ export function MdtTicketsPage({
               <>
                 <div className="space-y-2.5">
                   {paged.pageItems.map((ticket) => {
-                    const st = stageBadge(ticket.workflowStage)
+                    const st = formatMdtStage(ticket.workflowStage)
                     return (
                       <div
                         key={ticket.alertId}
@@ -746,7 +853,7 @@ export function MdtTicketsPage({
                             <span className="font-mono text-xs font-semibold">
                               {ticket.alertCode}
                             </span>
-                            <Badge size="sm" variant={st.variant}>
+                            <Badge size="sm" variant={st.tone}>
                               {st.label}
                             </Badge>
                             <Badge

@@ -508,6 +508,7 @@ export function clinicalQueueCounts(patients: TriagePatient[]) {
 
 const LOCATION_STORAGE_KEY = "swallowcare.cossUi.location"
 const LOCATION_REMEMBER_KEY = "swallowcare.cossUi.locationRemember"
+const LOCATION_OWNER_KEY = "swallowcare.cossUi.locationOwner"
 const RECENT_PATIENTS_KEY = "swallowcare.cossUi.recentPatients"
 const TRIAGE_VIEW_KEY = "swallowcare.cossUi.triageView"
 const TRIAGE_QUEUE_TABS: TriageQueueTab[] = ["all", "high_risk", "attention", "stable"]
@@ -751,16 +752,33 @@ export function filterTicketsByLocation(
   return tickets.filter((ticket) => allowedIds.has(ticket.patientId))
 }
 
-export function isLocationRemembered(): boolean {
+export function formatMdtStage(stage: string): {
+  label: string
+  tone: "error" | "warning" | "info" | "success" | "outline"
+} {
+  if (stage === "WAIT_DOCTOR") return { label: "待医师处置", tone: "error" }
+  if (stage === "WAIT_SLP") return { label: "待 SLP 复核", tone: "warning" }
+  if (stage === "WAIT_NURSE") return { label: "待护师回访", tone: "info" }
+  if (stage === "CLOSED") return { label: "已闭环", tone: "success" }
+  return { label: stage || "未知阶段", tone: "outline" }
+}
+
+export function isLocationRemembered(username?: string): boolean {
   if (typeof localStorage === "undefined") return false
   try {
+    if (
+      username &&
+      localStorage.getItem(LOCATION_OWNER_KEY) !== username
+    ) {
+      return false
+    }
     return localStorage.getItem(LOCATION_REMEMBER_KEY) === "1"
   } catch {
     return false
   }
 }
 
-export function readStoredLocation(): string {
+export function readStoredLocation(username?: string): string {
   if (typeof sessionStorage !== "undefined") {
     try {
       const sessionLoc = sessionStorage.getItem(LOCATION_STORAGE_KEY)
@@ -769,7 +787,7 @@ export function readStoredLocation(): string {
       // Ignore storage errors and check remembered preference below.
     }
   }
-  if (typeof localStorage !== "undefined" && isLocationRemembered()) {
+  if (typeof localStorage !== "undefined" && isLocationRemembered(username)) {
     try {
       return localStorage.getItem(LOCATION_STORAGE_KEY) || "all"
     } catch {
@@ -779,7 +797,11 @@ export function readStoredLocation(): string {
   return "all"
 }
 
-export function storeLocation(locationId: string, remember?: boolean): void {
+export function storeLocation(
+  locationId: string,
+  remember?: boolean,
+  username?: string
+): void {
   const normalized = locationId || "all"
   if (typeof sessionStorage !== "undefined") {
     try {
@@ -793,13 +815,29 @@ export function storeLocation(locationId: string, remember?: boolean): void {
       if (remember) {
         localStorage.setItem(LOCATION_STORAGE_KEY, normalized)
         localStorage.setItem(LOCATION_REMEMBER_KEY, "1")
-      } else {
+        localStorage.setItem(LOCATION_OWNER_KEY, username ?? "")
+      } else if (
+        !username ||
+        localStorage.getItem(LOCATION_OWNER_KEY) === username
+      ) {
         localStorage.removeItem(LOCATION_STORAGE_KEY)
         localStorage.removeItem(LOCATION_REMEMBER_KEY)
+        localStorage.removeItem(LOCATION_OWNER_KEY)
       }
     } catch {
       // Ignore storage quota or private browsing errors.
     }
+  }
+}
+
+export function clearSessionClinicalState(): void {
+  if (typeof sessionStorage === "undefined") return
+  try {
+    sessionStorage.removeItem(TRIAGE_VIEW_KEY)
+    sessionStorage.removeItem(RECENT_PATIENTS_KEY)
+    sessionStorage.removeItem(LOCATION_STORAGE_KEY)
+  } catch {
+    // Ignore private-browsing or quota errors.
   }
 }
 
