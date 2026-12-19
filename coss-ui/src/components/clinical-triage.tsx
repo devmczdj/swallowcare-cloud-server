@@ -91,6 +91,13 @@ function gradeVariant(grade: string): "error" | "warning" | "info" | "success" |
   return "outline"
 }
 
+function formatSyncStatus(status: string): string {
+  if (status === "synced") return "已同步"
+  if (status === "unsynced") return "待同步"
+  if (status === "pending") return "同步中"
+  return status || "—"
+}
+
 function SortIndicator({
   active,
   dir,
@@ -453,7 +460,7 @@ export function ClinicalTriagePage({
                           className="cursor-pointer"
                           onClick={() => onSelectPatient(patient.patientId)}
                         >
-                        <TableCell>
+                        <TableCell className="whitespace-normal">
                           <div className="flex items-center gap-2.5">
                             <button
                               aria-expanded={expanded}
@@ -537,11 +544,11 @@ export function ClinicalTriagePage({
                             )}
                           </div>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="whitespace-normal">
                           <div className="font-mono text-xs">
                             {patient.deviceSn || "未绑定"}
                           </div>
-                          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
                             <span
                               className={cn(
                                 "size-1.5 rounded-full",
@@ -570,6 +577,8 @@ export function ClinicalTriagePage({
                         </TableCell>
                         <TableCell className="text-right">
                           <Button
+                            aria-label={`进入 ${patient.maskedName} 病历工作区`}
+                            className="px-2 xl:px-2.5"
                             onClick={(event) => {
                               event.stopPropagation()
                               onSelectPatient(patient.patientId)
@@ -577,7 +586,7 @@ export function ClinicalTriagePage({
                             size="sm"
                             variant="ghost"
                           >
-                            病历工作区
+                            <span className="hidden xl:inline">病历工作区</span>
                             <ArrowRight />
                           </Button>
                         </TableCell>
@@ -626,8 +635,8 @@ export function ClinicalTriagePage({
                                   </span>
                                   <span>
                                     最近同步：
-                                    <span className="font-mono text-foreground">
-                                      {patient.latestSyncStatus || "—"}
+                                    <span className="text-foreground">
+                                      {formatSyncStatus(patient.latestSyncStatus)}
                                     </span>
                                   </span>
                                 </div>
