@@ -73,3 +73,15 @@ ssh -L 8080:127.0.0.1:8080 <user>@<server>
 2. 在前端 `miniprogram/utils/config.js` 中，将 `API_BASE_URL` 由本地 `http://127.0.0.1:8000` 切换为 `https://api.yourdomain.com`。
 3. 在 `miniprogram/project.config.json` 中，将 `"appid": "touristappid"` 替换为导师提供的正式 `AppID`。
 4. 微信开发者工具点击 **上传** → 微信公众平台设为 **体验版** → 生成体验版二维码，导师、同学与医院合作医生微信扫码即可在真机上全流程联调！
+
+---
+
+## 5. 当前线上部署（2026-12-23 起，已启用 HTTPS）
+
+- **域名**：`swallowlab.cn` / `www.swallowlab.cn`（站点与 API 同域）、`api.swallowlab.cn`（小程序 `request 合法域名` 专用）
+- **证书**：腾讯云免费 DV 证书（90 天有效），放在服务器 `/opt/swallowcare/backend/certs/`：
+  - `swallowlab.pem` / `swallowlab.key` —— SAN：`swallowlab.cn`、`www.swallowlab.cn`
+  - `api.pem` / `api.key` —— SAN：`api.swallowlab.cn`
+- **Nginx**：`nginx/swallowcare.conf`（80 全量 301 到 HTTPS；443 按 `api.` / 主站分流，`/preview/` 挂载 `coss-ui/dist`）
+- **启动**：`docker compose up -d`（不再叠加 `docker-compose.http.yml`）；轻量服务器防火墙需放行 TCP 443
+- **续期**：证书到期前在腾讯云 SSL 控制台重新申请免费证书（自动 DNS 验证），下载 Nginx 版替换 `certs/` 下对应文件后 `docker compose restart nginx`
