@@ -50,6 +50,7 @@ services:
     volumes:
       - ./nginx/swallowcare.conf:/etc/nginx/conf.d/default.conf:ro
       - ./certs:/etc/nginx/certs:ro
+      - ../coss-ui/dist:/usr/share/nginx/html/preview:ro
 
 volumes:
   mysql_data:
