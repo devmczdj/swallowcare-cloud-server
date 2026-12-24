@@ -8,6 +8,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from ..checkins import FAMILY_FOLLOWUP
 from ..config import ARCHITECTURE_VERSION, CLOUD_SIGNAL_ANALYSIS_ENABLED
 from ..database import get_db
 from ..models import Alert, AuditLog, CareBinding, Device, Organization, Patient, RawDataFile, SwallowSession, User
@@ -57,7 +58,9 @@ def get_admin_overview(
         "simulated_sessions": db.query(SwallowSession).filter(SwallowSession.is_simulated == True).count(),  # noqa: E712
         "unsynced_sessions": db.query(SwallowSession).filter(SwallowSession.sync_status != "synced").count(),
         "abnormal_shutdown_sessions": db.query(SwallowSession).filter(SwallowSession.abnormal_shutdown == True).count(),  # noqa: E712
-        "open_alerts": db.query(Alert).filter(Alert.status.in_(["PENDING", "CLAIMED"])).count(),
+        "open_alerts": db.query(Alert).filter(
+            Alert.alert_type != FAMILY_FOLLOWUP, Alert.status.in_(["PENDING", "CLAIMED"]),
+        ).count(),
         "hospitals": list(hospitals.values()),
     }
 

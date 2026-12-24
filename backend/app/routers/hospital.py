@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, load_only
 
 from ..algorithm_plugin import format_data_watermark
 from ..care_messages import exchange_message, recent_window
-from ..checkins import blank_checkin, checkin_snapshot, recent_checkins, window_start
+from ..checkins import FAMILY_FOLLOWUP, blank_checkin, checkin_snapshot, recent_checkins, window_start
 from ..clinical_queue import SUSPECTED_CATEGORIES, alert_levels, latest_sessions, suspected_counts
 from ..config import (
     HFR_HIGH_RISK_THRESHOLD, HFR_WARN_THRESHOLD,
@@ -253,7 +253,9 @@ def get_mdt_triage(
     """09 医治护 MDT 随访患者分诊台（红/黄/绿分级排序 + PII 脱敏开启标）。"""
     allowed = accessible_patient_ids(db, clinician, require_medical=True)
     people = db.query(Patient)
-    alerts = db.query(Alert).filter(Alert.status.in_(["PENDING", "CLAIMED"]))
+    alerts = db.query(Alert).filter(
+        Alert.alert_type != FAMILY_FOLLOWUP, Alert.status.in_(["PENDING", "CLAIMED"]),
+    )
     online = db.query(Device).filter(Device.online_status == "online")
     if allowed is not None:
         people = people.filter(Patient.id.in_(allowed))
@@ -1053,7 +1055,7 @@ def query_mdt_tickets(
 
 
 def _ticket_window(db: Session, clinician: User, stage: Optional[str], paging: Optional[MdtTicketQuery]):
-    q = db.query(Alert)
+    q = db.query(Alert).filter(Alert.alert_type != FAMILY_FOLLOWUP)
     allowed = accessible_patient_ids(db, clinician, require_medical=True)
     if allowed is not None:
         q = q.filter(Alert.patient_id.in_(allowed))
@@ -1167,7 +1169,7 @@ def _ticket_window(db: Session, clinician: User, stage: Optional[str], paging: O
 
 def _accessible_ticket(db: Session, clinician: User, alert_id: int) -> tuple[Alert, Patient]:
     alert = db.get(Alert, alert_id)
-    if alert is None:
+    if alert is None or alert.alert_type == FAMILY_FOLLOWUP:
         raise HTTPException(status_code=404, detail="工单不存在")
     patient = get_accessible_patient(db, clinician, alert.patient_id, "工单不存在", require_medical=True)
     return alert, patient

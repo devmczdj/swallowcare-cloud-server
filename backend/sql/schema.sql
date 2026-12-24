@@ -4,7 +4,7 @@
 --   1. 多模态吞咽监测终端：2组SEMG + 吞咽声Sound + 颈部机械振动Vib. / MCU同步采集 / SD卡离线 / USB本地接口
 --   2. PC上位机（核心数据网关与分析工作站）：USB实时接收 & SD卡导入 / 承担全部正式信号分析与算法计算 / 任务队列断点续传HTTPS上传
 --   3. 云端服务器（数据管理与存储中心）：组织与用户权限 / 终端档案 / 原始数据存储校验 / 上位机分析结果存储 / 索引查询下载审计（不部署分析算法）
---   4. 微信小程序（用户应用端）：只读取和展示云端数据（设备查看 / 监测记录 / 上位机分析结果 / 历史趋势与报告）
+--   4. 微信小程序（用户应用端）：读取设备与监测结果。用户打卡、跟进和留言按角色授权与客户端开关开放。
 -- 硬件时间域约定：SEMG-1(舌骨上)/SEMG-2(舌骨下) 1kHz int32 ADC、Sound、Vib. 统一使用 STM32 32-bit 硬件微秒计数器
 -- 此文件为 SQLite 建表参考。MySQL / PostgreSQL 部署使用 SQLAlchemy 迁移，见同目录 README.md。
 -- ============================================================================
@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS patients (
     full_name           VARCHAR(64) NOT NULL,                  -- 严禁在医护端明文输出，统一经脱敏函数输出 张*国
     call_name           VARCHAR(32) NOT NULL,                  -- 长辈亲切称谓，如 张伯伯
     gender              VARCHAR(8) NOT NULL DEFAULT '男',
-    birth_year          INTEGER NOT NULL DEFAULT 1958,
+    birth_year          INTEGER,
+    birth_year_updated_at DATETIME,
     diagnosis           VARCHAR(128) NOT NULL,                 -- 如 脑卒中恢复期 D14 / 健康对照受试者
     preferred_dialect   VARCHAR(16) NOT NULL DEFAULT 'cantonese', -- cantonese | mandarin
     hospital_name       VARCHAR(128) NOT NULL DEFAULT '华南康复随访中心',
@@ -102,6 +103,23 @@ CREATE TABLE IF NOT EXISTS care_bindings (
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (patient_id) REFERENCES patients(id)
 );
+
+CREATE TABLE IF NOT EXISTS patient_self_invites (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id          INTEGER NOT NULL,
+    invited_by_user_id  INTEGER NOT NULL,
+    code_hash           VARCHAR(64) NOT NULL,
+    expires_at          DATETIME NOT NULL,
+    used_at             DATETIME,
+    used_by_user_id     INTEGER,
+    created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (patient_id) REFERENCES patients(id),
+    FOREIGN KEY (invited_by_user_id) REFERENCES users(id),
+    FOREIGN KEY (used_by_user_id) REFERENCES users(id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_patient_self_invites_code_hash ON patient_self_invites(code_hash);
+CREATE INDEX IF NOT EXISTS ix_patient_self_invites_patient_id ON patient_self_invites(patient_id);
+CREATE INDEX IF NOT EXISTS ix_patient_self_invites_invited_by_user_id ON patient_self_invites(invited_by_user_id);
 
 CREATE TABLE IF NOT EXISTS swallow_sessions (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -288,6 +306,9 @@ CREATE TABLE IF NOT EXISTS clinical_scales (
     score_value         REAL NOT NULL,                         -- 洼田1-5 / FOIS 1-7 / EAT-10 0-40 / 舒适度均值 1-7
     grade_label         VARCHAR(64) NOT NULL,
     recorded_by_role    VARCHAR(24) NOT NULL,                  -- patient | family | doctor | slp
+    recorded_by_user_id INTEGER,
+    recorded_by_name    VARCHAR(64),
+    on_behalf           BOOLEAN NOT NULL DEFAULT 0,
     pdt_kpa_at_record   REAL NULL,                             -- 舒适度填写时关联的前颈实测静压
     payload_json        TEXT NOT NULL DEFAULT '{}',            -- 细项 JSON（如 7 区域分值、EAT-10 10题明细、V-VST 3x3矩阵）
     created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -327,6 +348,16 @@ CREATE TABLE IF NOT EXISTS meal_observations (
     FOREIGN KEY (recorded_by_user_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS ix_meal_observations_checkin_id ON meal_observations(checkin_id);
+
+-- 来源和跟进关系独立存放。历史打卡不回填，修订同一餐时可沿用已存在的请求。
+CREATE TABLE IF NOT EXISTS meal_observation_links (
+    entry_id            INTEGER PRIMARY KEY,
+    source              VARCHAR(24) NOT NULL,
+    alert_id            INTEGER,
+    FOREIGN KEY (entry_id) REFERENCES meal_observations(id),
+    FOREIGN KEY (alert_id) REFERENCES alerts(id)
+);
+CREATE INDEX IF NOT EXISTS ix_meal_observation_links_alert_id ON meal_observation_links(alert_id);
 
 CREATE TABLE IF NOT EXISTS care_messages (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -10,11 +10,21 @@ from typing import Optional
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
-from .models import DailyCheckin, MealObservation, Patient
+from .models import Alert, CareBinding, DailyCheckin, MealObservation, MealObservationLink, Patient, User
 from .timeutil import utc_iso
 
 MEALS = ("breakfast_done", "snack_done", "lunch_done", "dinner_done")
 EDITABLE = (*MEALS, "thickened_cups", "sit_upright_30m", "oral_hygiene_done", "ctar_sets_completed")
+FAMILY_FOLLOWUP = "meal_followup"
+SELF_REPORT_FAMILY_ROLES = ("primary_family", "collab_family", "caregiver", "family")
+
+
+def family_reporters(db: Session, patient_id: int):
+    """The same authorized family members can submit observations and act on requests."""
+    return db.query(User.id).join(CareBinding, CareBinding.user_id == User.id).filter(
+        CareBinding.patient_id == patient_id, User.role == "family", CareBinding.can_view_medical.is_(True),
+        CareBinding.relation_role.in_(SELF_REPORT_FAMILY_ROLES),
+    )
 
 
 def _newest():
@@ -71,29 +81,51 @@ def meal_entries(db: Session, checkins: list[DailyCheckin], *, locked: bool = Fa
     ids = [row.id for row in checkins if row.id is not None]
     if not ids:
         return {}
+    rows = db.query(
+        MealObservation, MealObservationLink.source, Alert.id, Alert.status, Alert.claimed_at, Alert.resolved_at,
+    ).join(
+        DailyCheckin, DailyCheckin.id == MealObservation.checkin_id,
+    ).outerjoin(
+        MealObservationLink, MealObservationLink.entry_id == MealObservation.id,
+    ).outerjoin(
+        Alert, (Alert.id == MealObservationLink.alert_id) & (Alert.patient_id == DailyCheckin.patient_id)
+        & (Alert.alert_type == FAMILY_FOLLOWUP) & (MealObservationLink.source == "patient"),
+    )
     if locked:
         # Current reads are needed here as well as on the parent under MySQL REPEATABLE READ.
-        entries = db.query(MealObservation).filter(
+        # Reload persisted dates before deriving revisions, even for a just-flushed entry.
+        # MySQL DATETIME can round an in-memory subsecond timestamp up by one second.
+        entries = rows.populate_existing().filter(
             MealObservation.checkin_id.in_(ids),
-        ).order_by(MealObservation.id.desc()).with_for_update()
+        ).order_by(MealObservation.id.desc()).with_for_update(of=MealObservation)
     else:
         latest = db.query(func.max(MealObservation.id)).filter(
             MealObservation.checkin_id.in_(ids),
         ).group_by(MealObservation.checkin_id, MealObservation.meal_slot)
-        entries = db.query(MealObservation).filter(MealObservation.id.in_(latest))
+        entries = rows.filter(MealObservation.id.in_(latest))
     seen = set()
     result = {}
-    for entry in entries:
+    for entry, source, alert_id, status, claimed_at, resolved_at in entries:
         key = (entry.checkin_id, entry.meal_slot)
         if key in seen:
             continue
         seen.add(key)
-        if entry.withdrawn or None in (entry.effort, entry.throat_clearing, entry.choking, entry.family_assisted):
+        if entry.withdrawn or None in (entry.throat_clearing, entry.choking):
+            continue
+        if source == "family" and entry.effort is None and entry.family_assisted is None:
+            helper = 2
+        elif source in (None, "patient") and entry.effort is not None and entry.family_assisted is not None:
+            helper = int(entry.family_assisted)
+        else:
             continue
         signs = [i for i, present in enumerate((entry.throat_clearing, entry.choking)) if present]
         result.setdefault(entry.checkin_id, {})[entry.meal_slot] = {
             "entry_id": entry.id, "effort": entry.effort, "signs": signs or [2],
-            "helper": int(entry.family_assisted), "recorded_at_iso": utc_iso(entry.recorded_at),
+            "helper": helper, "recorded_at_iso": utc_iso(entry.recorded_at),
+            **({"family_followup": {
+                "alert_id": alert_id, "status": status,
+                "claimed_at_iso": utc_iso(claimed_at), "resolved_at_iso": utc_iso(resolved_at),
+            }} if alert_id is not None else {}),
         }
     return result
 

@@ -294,6 +294,7 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
             "checkin_revision": True, "meal_observations": True, "training_version": True,
             "message_replay": True, "ticket_messages": True,
             "claim_before_resolve": True, "record_cursor": True,
+            "family_meal_observation": True, "meal_followup": True, "meal_history_30d": True,
         },
         "available_modes": [
             {"mode": "patient", "title": "长辈关怀大字版", "desc": "暖米白大字语音 · 零波形零焦虑"},

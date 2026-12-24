@@ -370,7 +370,7 @@ class DailyCheckin(Base):
 
 
 class MealObservation(Base):
-    """Append-only patient reports. A completion flag alone never supplies an observation."""
+    """Append-only meal entries. A completion flag alone never supplies an observation."""
 
     __tablename__ = "meal_observations"
 
@@ -384,6 +384,16 @@ class MealObservation(Base):
     throat_clearing: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     choking: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     family_assisted: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+
+
+class MealObservationLink(Base):
+    """Explicit family observations and optional patient-requested family follow-up."""
+
+    __tablename__ = "meal_observation_links"
+
+    entry_id: Mapped[int] = mapped_column(ForeignKey("meal_observations.id"), primary_key=True)
+    source: Mapped[str] = mapped_column(String(24))
+    alert_id: Mapped[Optional[int]] = mapped_column(ForeignKey("alerts.id"), index=True, nullable=True)
 
 
 class CareMessage(Base):

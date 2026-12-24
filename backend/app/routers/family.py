@@ -11,7 +11,7 @@ from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from ..care_messages import exchange_message, recent_window
-from ..checkins import checkin_on, checkin_snapshot
+from ..checkins import FAMILY_FOLLOWUP, checkin_on, checkin_snapshot, family_reporters
 from ..config import APP_ENV
 from ..database import get_db
 from ..followups import FOLLOWUP_TIMEZONE, followup_for, followup_label
@@ -21,6 +21,9 @@ from ..models import (
     CareMessage,
     CareMessageLink,
     ClinicalScale,
+    DailyCheckin,
+    MealObservation,
+    MealObservationLink,
     Patient,
     Prescription,
     SwallowSession,
@@ -95,7 +98,7 @@ def get_family_dashboard(
     trajectory = _smooth_trajectory(week)
     active_alert = (
         _open_family_alerts(_family_alerts(db, patient.id))
-        .order_by(Alert.created_at.desc(), Alert.id.desc())
+        .order_by(Alert.alert_type == FAMILY_FOLLOWUP, Alert.created_at.desc(), Alert.id.desc())
         .first()
     )
     checkin = checkin_on(db, patient.id, today)
@@ -128,6 +131,7 @@ def get_family_dashboard(
         },
         "active_alert": {
             "alert_id": active_alert.id,
+            "alert_type": active_alert.alert_type,
             "alert_code": active_alert.alert_code,
             "severity": active_alert.severity,
             "title": active_alert.title_family,
@@ -188,11 +192,23 @@ def list_family_alerts(
     current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
     db: Session = Depends(get_db),
 ):
-    """07 呛水黄金三步急救 SOP 与多家属防重拨协同回执。"""
+    """07 家属提醒与跟进。患者主动请求和设备告警按类型区分。"""
     _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     query = _family_alerts(db, patient_id)
     pending = _open_family_alerts(query)
     alerts, cursor = recent_window(pending if open_only else query, Alert, page_size, before_alert_id, anchors=query)
+    family_ids = [a.id for a in alerts if a.alert_type == FAMILY_FOLLOWUP]
+    meals = {}
+    if family_ids:
+        linked = db.query(MealObservationLink.alert_id, DailyCheckin.checkin_date, MealObservation.meal_slot).join(
+            MealObservation, MealObservation.id == MealObservationLink.entry_id,
+        ).join(DailyCheckin, DailyCheckin.id == MealObservation.checkin_id).filter(
+            MealObservationLink.alert_id.in_(family_ids), MealObservationLink.source == "patient",
+            DailyCheckin.patient_id == patient_id,
+        ).distinct()
+        meals = {key: {"checkin_date": date, "meal_slot": slot} for key, date, slot in linked}
+    # Legacy page-level copy must never be presented as instructions for an ordinary family request.
+    clinical_only = bool(alerts) and all(a.alert_type == "wet_voice_aspiration" for a in alerts)
     return {
         "patient_id": patient_id,
         "pending_total": pending.count(),
@@ -201,14 +217,15 @@ def list_family_alerts(
             {"step": 1, "title": "立即停水 · 扶正微低头", "desc": "停止进食饮水，协助长辈坐直并下巴微收，严禁仰头"},
             {"step": 2, "title": "深吸气轻咳 · 发“啊”音自查", "desc": "引导轻咳两声清嗓，听发声是否清亮无湿漉漉水泡音"},
             {"step": 3, "title": "汤水补半勺增稠粉 · 休息再饮", "desc": "确认气息平稳后，后续饮水务必调至浓米汤状并改用小勺"},
-        ],
-        "prohibition_badge": "严禁仰头或用力拍背（防异物深坠气道）",
+        ] if clinical_only else [],
+        "prohibition_badge": "严禁仰头或用力拍背（防异物深坠气道）" if clinical_only else "",
         "alerts": [
             {
                 "alert_id": a.id,
                 "patient_id": a.patient_id,
                 "alert_code": a.alert_code,
                 "alert_type": a.alert_type,
+                **meals.get(a.id, {}),
                 "severity": a.severity,
                 "title": a.title_family,
                 "detail_text": a.detail_text,
@@ -241,6 +258,9 @@ def family_alert_action(
         raise HTTPException(status_code=422, detail="提醒与当前患者不一致")
     if alert.alert_type == "nurse_message":
         raise HTTPException(status_code=409, detail="家属留言由医护在回访工单中回复")
+    if alert.alert_type == FAMILY_FOLLOWUP:
+        if not family_reporters(db, alert.patient_id).filter(User.id == current_user.id).first():
+            raise HTTPException(status_code=403, detail="本人请求的餐次跟进仅由授权家属处理")
 
     now = utc_now()
     identity = {"patient_id": alert.patient_id, "alert_id": alert.id}
@@ -679,7 +699,9 @@ def get_followup_and_chat(
     scales = _scales_in_window(db, patient.id, start, now).order_by(ClinicalScale.created_at.desc(), ClinicalScale.id.desc())
     latest_eat10 = scales.filter_by(scale_type="EAT_10").first()
     latest_comfort = scales.filter_by(scale_type="COMFORT_7PT").first()
-    alert_cnt = _family_alerts(db, patient.id).filter(Alert.created_at.between(start, now)).count()
+    alert_cnt = _family_alerts(db, patient.id).filter(
+        Alert.alert_type != FAMILY_FOLLOWUP, Alert.created_at.between(start, now),
+    ).count()
     messages = (
         db.query(CareMessage, Alert.id, Alert.status, Alert.workflow_stage)
         .outerjoin(CareMessageLink, CareMessageLink.message_id == CareMessage.id)
