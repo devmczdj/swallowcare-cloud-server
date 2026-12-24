@@ -4551,3 +4551,27 @@ def test_mobile_portal_batches_lists_scopes_transfers_and_paginates_ties(client,
     assert client.get(f"{records}/{first}/report", headers=doctor).json()["raw_file"]["file_code"] == f"RIGHT-{pid}"
     assert client.get(f"{records}/{first}/report", headers=family).json()["raw_file"] is None
     assert all(r["raw_file"] is None for r in client.get(records, headers=family).json()["records"])
+
+
+def test_mobile_private_api_responses_do_not_enter_shared_caches(client, phase1_scope):
+    (org, pid, sn), (_, foreign_id, _) = phase1_scope
+    login = client.post("/api/v1/auth/wx-login", json={"demo_role": "patient", "accept_consent": True})
+    assert login.status_code == 200
+    assert login.headers.get("cache-control") == "private, no-store"
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    nurse = _phase1_user("nurse", org_id=org, badge=True)
+    for endpoint, headers, status in [
+        ("auth/me", {}, 401),
+        ("auth/me", patient, 200),
+        ("portal/records", family, 200),
+        (f"patient/{pid}/checkin", patient, 200),
+        (f"family/{pid}/followup-and-chat", family, 200),
+        (f"hospital/patients/{pid}/profile", nurse, 200),
+        (f"hospital/patients/{foreign_id}/profile", nurse, 403),
+    ]:
+        response = client.get(f"/api/v1/{endpoint}", headers=headers)
+        assert response.status_code == status, endpoint
+        assert response.headers.get("cache-control") == "private, no-store", endpoint
+    for public in ("/health", "/web/"):
+        assert "no-store" not in client.get(public).headers.get("cache-control", "")

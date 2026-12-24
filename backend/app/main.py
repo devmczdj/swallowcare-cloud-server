@@ -12,6 +12,8 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .algorithm_plugin import format_data_watermark
 from .config import (
@@ -188,6 +190,25 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+class PrivateApiResponses:
+    """Keep login, patient data and errors out of HTTP caches without buffering streamed files."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_private(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["Cache-Control"] = "private, no-store"
+            await send(message)
+
+        await self.app(scope, receive, send_private)
+
+
 app = FastAPI(
     title=APP_NAME,
     version=APP_VERSION,
@@ -206,6 +227,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(PrivateApiResponses)
 
 
 @app.get("/api/v1/cloud-hub/summary", tags=["V1.0 云端数据中心只读汇总（零云端算法）"])
