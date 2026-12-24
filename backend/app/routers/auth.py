@@ -289,6 +289,12 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
             "privacy_hospital_desensitize": current_user.privacy_hospital_desensitize,
         },
         "linked_patients": linked_items,
+        # Protocol features only. Clients must still check consent, their release settings and patient access.
+        "interaction_capabilities": {
+            "checkin_revision": True, "meal_observations": True,
+            "message_replay": True, "ticket_messages": True,
+            "claim_before_resolve": True, "record_cursor": True,
+        },
         "available_modes": [
             {"mode": "patient", "title": "长辈关怀大字版", "desc": "暖米白大字语音 · 零波形零焦虑"},
             {"mode": "family", "title": "家属远程看护版", "desc": "居家记录 · 提醒跟进 · 复诊留言"},

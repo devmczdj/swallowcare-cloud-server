@@ -4579,6 +4579,21 @@ def test_mobile_private_api_responses_do_not_enter_shared_caches(client, phase1_
         assert "no-store" not in client.get(public).headers.get("cache-control", "")
 
 
+def test_mobile_capabilities_describe_the_protocol_without_granting_access(client, phase1_scope):
+    (_, pid, sn), _ = phase1_scope
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=False)
+    me = client.get("/api/v1/auth/me", headers=family).json()
+    assert me["interaction_capabilities"] == {
+        "checkin_revision": True, "meal_observations": True, "message_replay": True,
+        "ticket_messages": True, "claim_before_resolve": True, "record_cursor": True,
+    }
+    assert me["linked_patients"][0]["can_view_medical"] is False
+    assert client.get(f"/api/v1/patient/{pid}/checkin/history", headers=family).status_code == 403
+    assert client.post("/api/v1/family/nurse-message", headers=family, json={
+        "patient_id": pid, "client_message_id": "test_1234", "content_text": "联调",
+    }).status_code == 403
+
+
 def test_mobile_family_summary_and_portal_use_the_same_beijing_calendar(client, phase1_scope, monkeypatch):
     from datetime import datetime, timedelta
     from uuid import uuid4
