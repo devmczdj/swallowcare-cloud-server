@@ -12,7 +12,7 @@ import json
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func, or_
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, and_, func, or_
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .database import Base
@@ -318,12 +318,18 @@ class Prescription(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     @classmethod
-    def active_for_patient(cls, db: Session, patient_id: int) -> Optional[Prescription]:
-        return db.query(cls).filter(
-            cls.patient_id == patient_id,
+    def signed_active_filter(cls):
+        """Shared eligibility for the family view, assessment and clinician schedule."""
+        return and_(
             cls.is_active.is_(True),
             or_(func.trim(cls.signed_by_doctor) != "", func.trim(cls.signed_by_slp) != ""),
             func.coalesce(cls.doctor_note, "") != "入组初始默认饮食与吞咽跟练方案，待首次门诊/床旁量表复核调整。",
+        )
+
+    @classmethod
+    def active_for_patient(cls, db: Session, patient_id: int) -> Optional[Prescription]:
+        return db.query(cls).filter(
+            cls.patient_id == patient_id, cls.signed_active_filter(),
         ).order_by(cls.version_id.desc(), cls.id.desc()).first()
 
 

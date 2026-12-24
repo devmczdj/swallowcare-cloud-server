@@ -3650,7 +3650,7 @@ def test_scoped_triage_batching_and_tied_session_order(client, phase1_scope):
 
         event.listen(engine, "before_cursor_execute", track)
         try:
-            response = client.get(path, headers=auth, params={"daily_monitoring": True})
+            response = client.get(path, headers=auth, params={"daily_monitoring": True, "include_followups": True})
             assert response.status_code == 200, response.text
         finally:
             event.remove(engine, "before_cursor_execute", track)
@@ -3719,3 +3719,63 @@ def test_legacy_streaks_and_ticket_watermarks_are_scoped_per_patient(client, pha
     assert reviews[pid]["review_alert_level"] == "red"
     assert reviews[foreign_pid]["review_alert_level"] == "yellow"
     assert reviews[pid]["watermark_label"] != reviews[foreign_pid]["watermark_label"]
+
+
+def test_followups_opt_in_scope_and_time_sources(client, phase1_scope):
+    from datetime import datetime
+
+    from app.database import SessionLocal
+    from app.models import Patient, Prescription
+
+    (org_id, pid, _), (_, other_id, _) = phase1_scope
+    auth = _phase1_user("doctor", org_id=org_id, badge=True)
+    path = "/api/v1/hospital/triage"
+    params = {"daily_monitoring": True, "include_followups": True}
+
+    def plan():
+        response = client.get(path, params=params, headers=auth)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["followup_timezone"] == data["monitoring_timezone"] == "Asia/Shanghai"
+        assert [p["patient_id"] for p in data["patients"]] == [pid]
+        assert "私密备注" not in response.text and "隐藏内容" not in response.text
+        return data["patients"][0]["followup"]
+
+    assert plan() is None
+    with SessionLocal() as db:
+        db.get(Patient, pid).next_followup_at = datetime(2027, 1, 31, 16, 5)
+        db.add_all([
+            Prescription(patient_id=pid, version_id=8, signed_by_doctor=" ", followup_date="2027-04-12 11:00"),
+            Prescription(patient_id=pid, version_id=9, signed_by_doctor="医生", is_active=False),
+            Prescription(patient_id=other_id, signed_by_doctor="外院医生", followup_date="2027-12-24 14:00"),
+        ])
+        db.commit()
+
+    assert plan() == {"date": "2027-02-01", "time": "00:05", "source": "profile", "version": None}
+    legacy = client.get(path, headers=auth).json()
+    assert "followup" not in legacy["patients"][0] and "followup_timezone" not in legacy
+    with SessionLocal() as db:
+        db.add_all([
+            Prescription(patient_id=pid, version_id=2, signed_by_slp="治疗师", followup_date="2028-02-29T12:35"),
+            Prescription(patient_id=pid, version_id=1, signed_by_doctor="医生", followup_date="2027-01-01 09:30"),
+        ])
+        db.commit()
+    assert plan() == {"date": "2028-02-29", "time": "12:35", "source": "prescription", "version": 2}
+
+    for version, value, day in [(3, "2027-05-07", "2027-05-07"), (4, "2027-02-29", None), (5, "隐藏内容", None)]:
+        with SessionLocal() as db:
+            db.add(Prescription(
+                patient_id=pid, version_id=version, signed_by_doctor="医生",
+                followup_date=value, doctor_note="私密备注",
+            ))
+            db.commit()
+        assert plan() == {"date": day, "time": None, "source": "prescription", "version": version}
+
+    new_plan = client.post("/api/v1/hospital/prescriptions", headers=auth, json={
+        "patient_id": pid, "iddsi_liquid_level": 2, "iddsi_food_level": 5, "followup_date": "2027-08-07 10:05",
+    })
+    assert new_plan.status_code == 200
+    assert plan() == {
+        "date": "2027-08-07", "time": "10:05", "source": "prescription", "version": new_plan.json()["version_id"],
+    }
+    assert client.get(path, headers=_headers(_login(client, "patient")["access_token"]), params=params).status_code == 403

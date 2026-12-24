@@ -29,6 +29,7 @@ from ..config import (
     IMPEDANCE_DETACH_BLOCK_KOHM, NON_DIAGNOSTIC_DISCLAIMER, PDT_FUSE_LIMIT_KPA,
 )
 from ..database import get_db
+from ..followups import followup_plans
 from ..models import (
     Alert,
     AuditLog,
@@ -242,6 +243,7 @@ def get_mdt_triage(
     daily_monitoring: bool = Query(default=False),
     risk_filter: Optional[str] = Query(default=None, description="ALL | IV | III | II | I"),
     keyword: Optional[str] = Query(default=None, description="按脱敏编号或病种检索"),
+    include_followups: bool = False,
     clinician: User = Depends(require_verified_clinician),
     db: Session = Depends(get_db),
 ):
@@ -286,6 +288,7 @@ def get_mdt_triage(
             ))
         ]
     patient_ids = [p.id for p in patients]
+    plans = followup_plans(db, patients) if include_followups else {}
     latest = latest_sessions(db, patient_ids)
     day_fields = {}
     today = []
@@ -316,6 +319,8 @@ def get_mdt_triage(
             p, devices.get(p.id), session, pending.get(p.id, 0),
             counts[session.id] if session else None, levels[session.id] if session else "normal",
         )
+        if include_followups:
+            card["followup"] = plans.get(p.id)
         if daily_monitoring:
             card["daily_training"] = _daily_training(sessions_by_patient[p.id], counts)
         cards.append(card)
@@ -336,6 +341,7 @@ def get_mdt_triage(
         },
         "patients": cards,
         **day_fields,
+        **({"followup_timezone": "Asia/Shanghai"} if include_followups else {}),
     }
 
 
