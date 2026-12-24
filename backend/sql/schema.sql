@@ -343,6 +343,21 @@ CREATE TABLE IF NOT EXISTS care_messages (
     FOREIGN KEY (patient_id) REFERENCES patients(id)
 );
 
+-- 只关联新消息和真实工单，旧留言保留原样。相同发送账号的请求号只生效一次。
+CREATE TABLE IF NOT EXISTS care_message_links (
+    message_id          INTEGER PRIMARY KEY,
+    alert_id            INTEGER NOT NULL,
+    sender_user_id      INTEGER NOT NULL,
+    client_message_id   VARCHAR(64) NULL,
+    is_reply            BOOLEAN NOT NULL DEFAULT 0,
+    close_ticket        BOOLEAN NOT NULL DEFAULT 0,
+    FOREIGN KEY (message_id) REFERENCES care_messages(id),
+    FOREIGN KEY (alert_id) REFERENCES alerts(id),
+    FOREIGN KEY (sender_user_id) REFERENCES users(id),
+    CONSTRAINT uq_sender_message UNIQUE(sender_user_id, client_message_id)
+);
+CREATE INDEX IF NOT EXISTS ix_care_message_links_alert_id ON care_message_links(alert_id);
+
 CREATE TABLE IF NOT EXISTS raw_data_files (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     file_code           VARCHAR(36) NOT NULL UNIQUE,           -- 原始数据文件索引号，如 RAW-20261122-XXXX

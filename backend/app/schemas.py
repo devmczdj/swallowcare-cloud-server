@@ -184,10 +184,18 @@ class FamilyVoicePushRequest(BaseModel):
     audio_duration_sec: int = Field(default=6, ge=1, le=60)
 
 
-class NurseMessageRequest(BaseModel):
-    patient_id: int
+class CareMessageRequest(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+    client_message_id: Optional[str] = Field(
+        default=None, pattern=r"^[a-z0-9][a-z0-9_-]{7,63}$",
+        description="同一发送者的一次提交使用一个随机标识。网络重试须复用，不含个人信息。",
+    )
+
+
+class NurseMessageRequest(CareMessageRequest):
+    patient_id: int = Field(gt=0)
     content_text: str = Field(..., min_length=1, max_length=500)
-    image_tag: str = Field(default="")
+    image_tag: str = Field(default="", max_length=64)
 
 
 class CareCircleMemberRequest(BaseModel):
@@ -269,9 +277,10 @@ class MdtTicketQuery(BaseModel):
     snapshot_id: Optional[int] = Field(default=None, ge=0, le=9223372036854775807)
 
 
-class NurseTicketReplyRequest(BaseModel):
+class NurseTicketReplyRequest(CareMessageRequest):
+    patient_id: Optional[int] = Field(default=None, gt=0)
     reply_text: str = Field(..., min_length=1, max_length=500)
-    close_ticket: bool = Field(default=False)
+    close_ticket: bool = Field(default=False, strict=True)
 
 
 # ---------- Future Web Admin Extension ----------

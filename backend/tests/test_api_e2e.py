@@ -4240,24 +4240,26 @@ def test_mobile_meal_parallel_edits_have_one_winner(client, phase1_scope):
     assert {"updated": True, **client.get(path, headers=patient).json()} == winner
 
 
-def test_meal_storage_upgrade_preserves_legacy_checkins_without_backfill():
+def test_storage_upgrade_preserves_legacy_checkins_and_messages_without_backfill():
     from sqlalchemy import create_engine, inspect
     from sqlalchemy.orm import Session
 
     from app.checkins import checkin_snapshot
     from app.database import Base
-    from app.models import DailyCheckin, MealObservation, Patient
+    from app.models import CareMessage, CareMessageLink, DailyCheckin, MealObservation, Patient
     from app.phase2_migration import upgrade
 
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine, tables=[
-        table for table in Base.metadata.sorted_tables if table.name != "meal_observations"
+        table for table in Base.metadata.sorted_tables if table.name not in {"meal_observations", "care_message_links"}
     ])
     with Session(engine) as db:
         patient = Patient(patient_uuid="migration", patient_code="MIG", full_name="测试", call_name="测试", diagnosis="")
         db.add(patient)
         db.flush()
         db.add(DailyCheckin(patient_id=patient.id, checkin_date="2026-02-01", lunch_done=True, thickened_cups=2))
+        db.add(CareMessage(patient_id=patient.id, channel="nurse_chat", sender_role="family",
+                           sender_name="测试", content_text="历史留言"))
         db.commit()
     assert not inspect(engine).has_table("meal_observations")
     upgrade(engine)
@@ -4266,6 +4268,7 @@ def test_meal_storage_upgrade_preserves_legacy_checkins_without_backfill():
         saved = checkin_snapshot(db, db.query(DailyCheckin).one())
         assert saved["lunch_done"] and saved["checkin_date"] == "2026-02-01" and saved["thickened_cups"] == 2
         assert saved["meal_entries"] == {} and db.query(MealObservation).count() == 0
+        assert db.query(CareMessage).one().content_text == "历史留言" and db.query(CareMessageLink).count() == 0
     engine.dispose()
 
 
@@ -4329,3 +4332,133 @@ def test_mobile_alert_owner_scope_and_paging(client, phase1_scope):
         events = json.loads(db.get(SwallowSession, own_id).timeline_events_json)
         assert len(events) == 1 and events[0]["title"].endswith("已记录跟进结果")
         assert json.loads(db.get(SwallowSession, foreign_id).timeline_events_json) == []
+
+
+def test_mobile_chat_threads_retries_and_authorization(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import Alert, CareMessage, CareMessageLink, Device
+
+    (org, pid, sn), (other_org, other, other_sn) = phase1_scope
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    limited = _phase1_user("family", patient_id=pid, device_sn=sn)
+    foreign = _phase1_user("family", patient_id=other, device_sn=other_sn, medical=True)
+    nurse = _phase1_user("nurse", org_id=org, badge=True)
+    unverified = _phase1_user("nurse", org_id=org)
+    outside = _phase1_user("doctor", org_id=other_org, badge=True)
+    send = "/api/v1/family/nurse-message"
+    chat = f"/api/v1/family/{pid}/followup-and-chat"
+    request = {"patient_id": pid, "content_text": "  问题一  ", "client_message_id": "case_a_1"}
+    with SessionLocal() as db:
+        db.add(CareMessage(patient_id=pid, channel="nurse_chat", sender_role="nurse",
+                           sender_name="测试", content_text="历史留言"))
+        db.query(Device).filter_by(patient_id=pid).update({"lifecycle_status": "retired"})
+        db.commit()
+
+    for guest in (limited, foreign, nurse):
+        assert client.post(send, json=request, headers=guest).status_code == 403
+    for invalid in ({"content_text": "   "}, {"image_tag": "a" * 65}, {"client_message_id": "?"}):
+        assert client.post(send, json={**request, **invalid}, headers=family).status_code == 422
+    sent = client.post(send, json=request, headers=family)
+    assert sent.status_code == 200, sent.text
+    first = sent.json()
+    assert first["sent"] and not first["replayed"] and first["patient_id"] == pid
+    aid = first["alert_id"]
+    replay = client.post(send, json=request, headers=family)
+    assert replay.json() == {**first, "replayed": True}
+    conflict = client.post(send, json={**request, "content_text": "不同的内容"}, headers=family)
+    assert conflict.status_code == 409
+    second = client.post(send, json={"patient_id": pid, "content_text": "问题二"}, headers=family).json()
+    assert second["alert_id"] != aid
+    # An independent account can safely use the same local request ID.
+    another = client.post(send, json={**request, "patient_id": other}, headers=foreign).json()
+    assert another["patient_id"] == other and another["alert_id"] != aid
+    queue = client.get("/api/v1/hospital/mdt-tickets", headers=nurse).json()
+    assert queue["pending_total"] == 2
+    ticket = next(row for row in queue["tickets"] if row["alert_id"] == aid)
+    assert ticket["detail_text"] == "问题一" and ticket["device_sn"] == ""
+    assert not client.get(f"/api/v1/family/{pid}/alerts", headers=family).json()["alerts"]
+    assert client.get(f"/api/v1/family/{pid}/dashboard", headers=family).json()["active_alert"] is None
+    reply = f"/api/v1/hospital/mdt-tickets/{aid}/reply"
+    text = {"patient_id": pid, "client_message_id": "reply_a_1", "reply_text": " 针对问题一的回复 "}
+    for guest in (outside, unverified, family):
+        assert client.post(reply, json=text, headers=guest).status_code == 403
+    for invalid in ({"patient_id": other}, {"reply_text": "  "}, {"close_ticket": "true"}):
+        assert client.post(reply, json={**text, **invalid}, headers=nurse).status_code == 422
+    receipt = client.post(reply, json=text, headers=nurse).json()
+    assert receipt["replied"] and receipt["synced_to_family_28"] and receipt["patient_id"] == pid
+    assert receipt["ticket_status"] == "PENDING" and receipt["alert_id"] == aid
+    assert client.post(reply, json=text, headers=nurse).json() == {**receipt, "replayed": True}
+    assert client.post(reply, json={**text, "close_ticket": True}, headers=nurse).status_code == 409
+    assert client.post(f"/api/v1/hospital/mdt-tickets/{second['alert_id']}/reply",
+                       json=text, headers=nurse).status_code == 409
+    closed = client.post(reply, headers=nurse, json={"reply_text": "处理完毕", "close_ticket": True}).json()
+    assert closed["workflow_stage"] == "CLOSED" and closed["ticket_status"] == "RESOLVED"
+    assert client.post(reply, headers=nurse, json={"reply_text": "重复回复"}).status_code == 409
+
+    def messages(**params):
+        result = client.get(chat, params=params, headers=family)
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    all_rows = messages()["nurse_messages"]
+    assert [row["content_text"] for row in all_rows] == ["历史留言", "问题一", "问题二", "针对问题一的回复", "处理完毕"]
+    assert all_rows[0]["alert_id"] is None
+    assert all(item["patient_id"] == pid and "sender_user_id" not in item for item in all_rows)
+    assert messages(alert_id=another["alert_id"])["nurse_messages"] == []
+    thread = messages(alert_id=aid)["nurse_messages"]
+    assert [row["id"] for row in thread] == [first["message_id"], receipt["message_id"], closed["message_id"]]
+    assert all(row["workflow_stage"] == "CLOSED" and row["alert_id"] == aid for row in thread)
+    assert messages(alert_id=second["alert_id"])["nurse_messages"] == [all_rows[2]]
+    assert client.get(chat, headers=limited).status_code == 403
+    assert client.get(chat, headers=foreign).status_code == 403
+    assert client.get(chat, headers=family, params={"before_message_id": another["message_id"]}).status_code == 404
+    assert client.get(chat, headers=family, params={"message_limit": 101}).status_code == 422
+    page = messages(message_limit=2)
+    assert page["nurse_messages"] == all_rows[-2:] and page["next_before_message_id"] == receipt["message_id"]
+    older = messages(before_message_id=page["next_before_message_id"])
+    assert older["nurse_messages"] == all_rows[:-2] and older["next_before_message_id"] is None
+    with SessionLocal() as db:
+        assert db.query(Alert).filter_by(patient_id=pid).count() == 2
+        assert db.query(CareMessageLink).filter_by(alert_id=aid).count() == 3
+        assert db.get(Alert, aid).resolution_note == "处理完毕"
+
+
+def test_mobile_retry_during_send_and_competing_closures_are_atomic(client, phase1_scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.database import SessionLocal
+    from app.models import Alert, CareMessage
+
+    (org, pid, sn), _ = phase1_scope
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    nurse = _phase1_user("nurse", org_id=org, badge=True)
+    doctor = _phase1_user("doctor", org_id=org, badge=True)
+
+    def race(path, requests):
+        gate = Barrier(2, timeout=8)
+        def send(req):
+            headers, body = req
+            gate.wait()
+            return client.post(path, headers=headers, json=body)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            return list(executor.map(send, requests))
+
+    request = (family, {"patient_id": pid, "content_text": "同一次发送", "client_message_id": "simulated_send"})
+    results = race("/api/v1/family/nurse-message", [request, request])
+    assert [r.status_code for r in results] == [200, 200]
+    assert sorted(r.json()["replayed"] for r in results) == [False, True]
+    first, second = [r.json() for r in results]
+    assert (first["alert_id"], first["message_id"]) == (second["alert_id"], second["message_id"])
+    reply = f"/api/v1/hospital/mdt-tickets/{first['alert_id']}/reply"
+    close = {"patient_id": pid, "close_ticket": True, "client_message_id": "simulated_close"}
+    replies = [(nurse, {**close, "reply_text": "第一位回复"}), (doctor, {**close, "reply_text": "第二位回复"})]
+    results = race(reply, replies)
+    assert sorted(r.status_code for r in results) == [200, 409]
+    index = next(i for i, r in enumerate(results) if r.status_code == 200)
+    sender, body = replies[index]
+    retry = client.post(reply, headers=sender, json=body)
+    assert retry.json() == {**results[index].json(), "replayed": True}
+    with SessionLocal() as db:
+        ticket = db.query(Alert).filter_by(patient_id=pid).one()
+        assert ticket.resolution_note == body["reply_text"] and ticket.workflow_stage == "CLOSED"
+        assert db.query(CareMessage).filter_by(patient_id=pid, channel="nurse_chat").count() == 2

@@ -23,6 +23,7 @@ from sqlalchemy import case, func, update
 from sqlalchemy.orm import Session, load_only
 
 from ..algorithm_plugin import format_data_watermark
+from ..care_messages import exchange_message
 from ..checkins import blank_checkin, checkin_snapshot, recent_checkins
 from ..clinical_queue import SUSPECTED_CATEGORIES, alert_levels, latest_sessions, suspected_counts
 from ..config import (
@@ -34,7 +35,6 @@ from ..followups import FOLLOWUP_TIMEZONE, followup_plans
 from ..models import (
     Alert,
     AuditLog,
-    CareMessage,
     ClinicalScale,
     Device,
     Patient,
@@ -1173,29 +1173,13 @@ def reply_mdt_ticket(
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if alert is None:
         raise HTTPException(status_code=404, detail="工单不存在")
-    get_accessible_patient(db, clinician, alert.patient_id, "工单不存在", require_medical=True)
-
-    msg = CareMessage(
-        patient_id=alert.patient_id,
-        channel="nurse_chat",
-        sender_role=clinician.role,
-        sender_name=clinician.display_name,
-        content_text=body.reply_text,
+    patient = get_accessible_patient(db, clinician, alert.patient_id, "工单不存在", require_medical=True)
+    if body.patient_id is not None and body.patient_id != patient.id:
+        raise HTTPException(status_code=422, detail="工单与当前患者不一致")
+    return exchange_message(
+        db, patient, clinician, body.reply_text, body.client_message_id,
+        alert_id=alert.id, close_ticket=body.close_ticket,
     )
-    db.add(msg)
-    alert.resolution_note = body.reply_text
-    if body.close_ticket:
-        alert.status = "RESOLVED"
-        alert.workflow_stage = "CLOSED"
-        alert.resolved_at = utc_now()
-    db.commit()
-
-    return {
-        "replied": True,
-        "ticket_status": alert.status,
-        "workflow_stage": alert.workflow_stage,
-        "synced_to_family_28": True,
-    }
 
 
 @router.get("/research/export")

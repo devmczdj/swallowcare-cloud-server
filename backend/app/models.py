@@ -12,7 +12,7 @@ import json
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, and_, func, or_
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, and_, func, or_
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .database import Base
@@ -399,6 +399,20 @@ class CareMessage(Base):
     media_url: Mapped[str] = mapped_column(String(255), default="")
     played_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class CareMessageLink(Base):
+    """Only newly exchanged messages can be attributed to a ticket and an authenticated sender."""
+
+    __tablename__ = "care_message_links"
+    __table_args__ = (UniqueConstraint("sender_user_id", "client_message_id", name="uq_sender_message"),)
+
+    message_id: Mapped[int] = mapped_column(ForeignKey("care_messages.id"), primary_key=True)
+    alert_id: Mapped[int] = mapped_column(ForeignKey("alerts.id"), index=True)
+    sender_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    client_message_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_reply: Mapped[bool] = mapped_column(Boolean, default=False)
+    close_ticket: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class RawDataFile(Base):

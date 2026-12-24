@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
+from ..care_messages import exchange_message
 from ..checkins import checkin_on, checkin_snapshot
 from ..config import APP_ENV
 from ..database import get_db
@@ -18,6 +19,7 @@ from ..models import (
     Alert,
     CareBinding,
     CareMessage,
+    CareMessageLink,
     ClinicalScale,
     Device,
     Patient,
@@ -34,7 +36,7 @@ from ..schemas import (
     NurseMessageRequest,
 )
 from ..security import CLINICIAN_ROLES, get_accessible_patient, require_roles, require_verified_clinician
-from ..timeutil import cn_date_key, cn_datetime, cn_label, utc_iso, utc_now, utc_timestamp
+from ..timeutil import cn_date_key, cn_datetime, cn_label, utc_iso, utc_now
 from ..translation import IDDSI_LIQUID_MAP, compute_thickener_recipe
 
 router = APIRouter(prefix="/api/v1/family", tags=["06-08/15/25-28 照护家人远程看护端"])
@@ -74,7 +76,7 @@ def _open_family_alerts(query):
     return query.filter(Alert.workflow_stage != "CLOSED", Alert.status.in_(["PENDING", "CLAIMED"]))
 
 
-def _recent_window(query, model, page_size, before_id, *, anchors=None):
+def _recent_window(query, model, page_size, before_id, *, anchors=None, row_id=lambda row: row.id):
     """Seek by the same timestamp and ID used to order a patient's scoped query."""
     if before_id is not None:
         index = anchors if anchors is not None else query
@@ -87,7 +89,7 @@ def _recent_window(query, model, page_size, before_id, *, anchors=None):
         ))
     window = query.order_by(model.created_at.desc(), model.id.desc()).limit(page_size + 1).all()
     rows = window[:page_size]
-    return rows, rows[-1].id if len(window) > page_size else None
+    return rows, row_id(rows[-1]) if len(window) > page_size else None
 
 
 @router.get("/{patient_id}/dashboard")
@@ -674,6 +676,9 @@ def invite_care_member(
 @router.get("/{patient_id}/followup-and-chat")
 def get_followup_and_chat(
     patient_id: int,
+    message_limit: int | None = Query(default=None, ge=1, le=100),
+    before_message_id: int | None = Query(default=None, gt=0),
+    alert_id: int | None = Query(default=None, gt=0),
     current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
     db: Session = Depends(get_db),
 ):
@@ -696,12 +701,22 @@ def get_followup_and_chat(
         .first()
     )
     alert_cnt = _family_alerts(db, patient.id).count()
-    msgs = (
-        db.query(CareMessage)
+    messages = (
+        db.query(CareMessage, Alert.id, Alert.status, Alert.workflow_stage)
+        .outerjoin(CareMessageLink, CareMessageLink.message_id == CareMessage.id)
+        .outerjoin(Alert, (Alert.id == CareMessageLink.alert_id) & (Alert.patient_id == CareMessage.patient_id))
         .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "nurse_chat")
-        .order_by(CareMessage.created_at.asc(), CareMessage.id.asc())
-        .all()
     )
+    if alert_id is not None:
+        messages = messages.filter(Alert.id == alert_id)
+    cursor = None
+    if message_limit is None and before_message_id is None:
+        msgs = messages.order_by(CareMessage.created_at.asc(), CareMessage.id.asc()).all()
+    else:
+        window, cursor = _recent_window(
+            messages, CareMessage, message_limit or 50, before_message_id, row_id=lambda row: row[0].id,
+        )
+        msgs = list(reversed(window))
 
     liq = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
     return {
@@ -723,9 +738,14 @@ def get_followup_and_chat(
             "latest_comfort": latest_comfort.grade_label if latest_comfort else None,
             "active_iddsi": liq["clinical_code"] if liq else None,
         },
+        "next_before_message_id": cursor,
         "nurse_messages": [
             {
                 "id": m.id,
+                "patient_id": patient.id,
+                "alert_id": ticket_id,
+                "ticket_status": ticket_status,
+                "workflow_stage": stage,
                 "sender_role": m.sender_role,
                 "sender_name": m.sender_name,
                 "content_text": m.content_text,
@@ -733,7 +753,7 @@ def get_followup_and_chat(
                 "created_at": cn_label(m.created_at, "%m-%d %H:%M"),
                 "created_at_iso": utc_iso(m.created_at),
             }
-            for m in msgs
+            for m, ticket_id, ticket_status, stage in msgs
         ],
     }
 
@@ -745,30 +765,7 @@ def send_nurse_message(
     db: Session = Depends(get_db),
 ):
     """28 -> 32 家属向延续护师异步提问/传挂勺照，自动在医护端 32 生成护师回访工单。"""
-    patient = _get_patient_or_404(db, body.patient_id, current_user)
-    device = db.query(Device).filter(Device.patient_id == patient.id).first()
-    msg = CareMessage(
-        patient_id=patient.id,
-        channel="nurse_chat",
-        sender_role="family",
-        sender_name=current_user.display_name,
-        content_text=body.content_text,
-        image_tag=body.image_tag,
+    patient = _get_patient_or_404(db, body.patient_id, current_user, require_medical=True)
+    return exchange_message(
+        db, patient, current_user, body.content_text, body.client_message_id, image_tag=body.image_tag,
     )
-    db.add(msg)
-
-    ticket = Alert(
-        alert_code=f"ALT-MSG-{utc_timestamp()}-{uuid.uuid4().hex[:4].upper()}",
-        patient_id=patient.id,
-        device_sn=device.device_sn if device else "NS-0108",
-        alert_type="nurse_message",
-        severity="info",
-        title_family="已向林清婉延续护师发起留言，待回复",
-        title_doctor=f"家属留言待回访（{patient.patient_code} · {body.image_tag or '居家照护咨询'}）",
-        detail_text=body.content_text,
-        status="PENDING",
-        workflow_stage="WAIT_NURSE",
-    )
-    db.add(ticket)
-    db.commit()
-    return {"sent": True, "message_id": msg.id, "mdt_ticket_code": ticket.alert_code}
