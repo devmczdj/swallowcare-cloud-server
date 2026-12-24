@@ -4,16 +4,18 @@
 
 ---
 
+> **当前开发状态**：上游四通道采集设备为课题组样机；**PC 信号分析上位机尚未开发（in development / from scratch）**；本仓库云端平台**已上线并开源**（https://swallowlab.cn，当前 68 项 pytest 全绿）。另有并行硬件研究路线：面向四通道吞咽采集的下一代低功耗专用模拟前端/SoC（in research）。
+
 ## 一、系统定位与 V1.0 架构红线
 
 ```text
-[STM32 多模态采集终端] ──(USB-CDC / SD卡 .bin)──▶ [PC 上位机临床工作站]
-                                                    - 承担 100% 信号滤波与吞咽事件识别
+[STM32 多模态采集终端（样机）] ──(USB-CDC / SD卡 .bin)──▶ [PC 上位机临床工作站（规划/开发中，尚未交付）]
+                                                    - 目标职责：承担 100% 信号滤波与吞咽事件识别
                                                     - 生成 64 位 SHA-256 校验码与结构化指标
                                                     - 携带 X-Workstation-Key 单向 HTTPS 推送
                                                                │
                                                                ▼
-[微信小程序四域客户端] ◀──(HTTPS REST + JWT/RBAC)──▶ [本仓库：云端数据管理与安全中间层]
+[微信小程序四域客户端] ◀──(HTTPS REST + JWT/RBAC)──▶ [本仓库：云端数据管理与安全中间层（已上线）]
                                                     - FastAPI + SQLAlchemy + MySQL 8 / SQLite
                                                     - 强制 CLOUD_SIGNAL_ANALYSIS_ENABLED = False（只存不管算）
                                                     - 64 位 SHA-256 逐位核验、幂等续传、冷存储归档与不可删改审计
@@ -86,7 +88,7 @@ chmod +x ./start_server.sh
 # 1. 自动创建 backend/.venv 虚拟环境、安装依赖并启动服务（默认 127.0.0.1:8000）
 ./start_server.sh
 
-# 2. 另开终端：运行全套端到端自动化测试（验证 RBAC 隔离、SHA-256 校验、跨端同步闭环）
+# 2. 另开终端：运行全套端到端自动化测试（当前 68 项 pytest，验证 RBAC 隔离、SHA-256 校验、跨端同步闭环）
 ./start_server.sh --test
 
 # 3. 另开终端：模拟 PC 上位机向云端推送一次真实格式的原始文件与吞咽评估结果
@@ -166,4 +168,11 @@ docker compose up -d --build
 2. **模块分工隔离**：
    - 云端管理台与院级组织管理：聚焦 `cloud_web/`、`backend/app/routers/admin.py` 与 `/api/v1/cloud-hub/summary`；
    - 小程序四域与上位机网关接口：聚焦 `backend/app/routers/{auth,devices,patient,family,hospital,workstation,v1_portal}.py`；
-3. **提交前必跑测试**：每次修改路由或模型后，请执行 `./start_server.sh --test` 确保全套 E2E 测试 100% 通过后再提交 PR / Push。
+3. **提交前必跑测试**：每次修改路由或模型后，请执行 `./start_server.sh --test`（当前 68 项 pytest）确保全套 E2E 测试 100% 通过后再提交 PR / Push。
+
+---
+
+## 七、Roadmap（与项目整体研发状态对齐）
+
+- **PC signal-analysis workstation (in development)**：从零构建 PC 端信号分析与吞咽事件识别工作站，完成多采样率接入（2 kHz / 128 Hz / 16 kHz）、时钟漂移对齐、伪迹剔除、连续事件分离与协议评分，并与本云端平台端到端集成（保持幂等上传、5 角色 RBAC、审计日志、SHA-256 完整性校验及云端零算法/非诊断红线不变）。目标评估协议为 T0–T5（每人 25 条记录；拟在伦理审批下开展 20–30 名健康成人研究，非已完成数据集）。
+- **Next-gen low-power acquisition front-end/SoC (in research)**：并行研究面向四通道吞咽采集的下一代低功耗专用模拟前端/SoC 方案（多通道同步采样、片上时间戳、抗干扰）；目前处于研究阶段，非既有成果。
