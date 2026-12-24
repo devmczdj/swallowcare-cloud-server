@@ -513,3 +513,132 @@ test("restoring a chart and changing accounts clears the previous patient and hi
   await expect(search).not.toContainText("#1001")
   await expect(search).not.toContainText("最近查看")
 })
+
+async function fixtureIdentity(page: Page, username: string) {
+  const response = await page.request.post("/api/v1/auth/login", {
+    data: {
+      username,
+      password: process.env.SWALLOWCARE_E2E_LOGIN,
+      accept_consent: true,
+    },
+  })
+  expect(response.ok()).toBe(true)
+  const data = await response.json()
+  return {
+    headers: { Authorization: "Bearer " + data.access_token },
+    patientId: data.user.default_patient_id,
+  }
+}
+
+test("an open chart refreshes a patient's meal, without fetching the waveform twice", async ({
+  page,
+}) => {
+  const { headers, patientId } = await fixtureIdentity(page, "pat_zhang")
+  const path = "/api/v1/patient/" + patientId + "/checkin"
+  const start = await (await page.request.get(path, { headers })).json()
+  let waves = 0
+  let history = 0
+  page.on("request", (request) => {
+    if (request.url().includes("/waveforms")) waves++
+    if (request.url().includes("/checkin/history")) history++
+  })
+  await signIn(page, preview + "&view=followups")
+  await page
+    .locator("[data-followup-agenda] li button")
+    .filter({ hasText: "#1001" })
+    .click()
+  const card = page.getByRole("region", { name: "居家打卡", exact: true })
+  await expect(card).toContainText(start.checkin_date)
+  await expect(card.locator("[data-meal=breakfast]")).toContainText(
+    "已打卡，未填详情"
+  )
+  await expect(card.locator("[data-meal=dinner]")).toContainText("未打卡")
+  await expect(page.getByText("客观评估前置结论")).toBeVisible()
+  const initialWaves = waves
+  expect(initialWaves).toBeGreaterThan(0)
+  expect(history).toBe(0)
+  const put = await page.request.put(path + "/meals/lunch", {
+    headers,
+    data: {
+      patient_id: patientId,
+      checkin_date: start.checkin_date,
+      expected_revision: start.revision,
+      effort: 1,
+      signs: [0, 1],
+      helper: 1,
+    },
+  })
+  expect(put.status()).toBe(200)
+  await page.getByRole("button", { name: /点击立即刷新/ }).click()
+  const lunch = card.locator("[data-meal=lunch]")
+  await expect(lunch).toContainText("有点费劲")
+  await expect(lunch).toContainText("清嗓 · 呛到")
+  await expect(lunch).toContainText("家人协助")
+  expect(waves).toBe(initialWaves)
+  await card.getByRole("button", { name: "近 7 天" }).click()
+  const dates = card.getByRole("group").getByRole("button")
+  await expect(dates).toHaveCount(7)
+  expect(history).toBe(1)
+  await dates.first().click()
+  await expect(lunch).toContainText("未填详情")
+  await expect(card).not.toContainText("有点费劲")
+  await card.getByRole("button", { name: "返回今天" }).click()
+  await expect(lunch).toContainText("家人协助")
+  await page.setViewportSize({ width: 360, height: 780 })
+  await card.getByRole("button", { name: "近 7 天" }).click()
+  await expect(dates).toHaveCount(7)
+  await expectNoHorizontalOverflow(page)
+  const stored = await page.evaluate(() =>
+    JSON.stringify([localStorage, sessionStorage])
+  )
+  expect(stored).not.toContain(start.revision)
+  expect(stored).not.toContain("meal_entries")
+})
+
+test("home check-ins work without a workstation session, with retry and English narrow layout", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/hospital/patients/*/assessment*", (route) =>
+    route.fulfill({ status: 404, json: {} })
+  )
+  let count = 0
+  await page.route("**/api/v1/patient/*/checkin/history*", (route) => {
+    if (++count === 1) return route.fulfill({ status: 503, json: {} })
+    return route.continue()
+  })
+  await page.emulateMedia({ colorScheme: "dark" })
+  await signIn(page, "/preview/?lang=en&view=followups")
+  await page
+    .locator("[data-followup-agenda] li button")
+    .filter({ hasText: "#1001" })
+    .click()
+  const card = page.getByRole("region", { name: "Home check-ins", exact: true })
+  await expect(card).toContainText("Breakfast")
+  await expect(card).toContainText("Checked in, no details")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await card.getByRole("button", { name: "Past 7 days" }).click()
+  await expect(card).toContainText("Check-ins unavailable")
+  await card.getByRole("button", { name: "Retry", exact: true }).click()
+  await expect(card.getByRole("group").getByRole("button")).toHaveCount(7)
+  await expectNoHorizontalOverflow(page)
+})
+
+test("a legacy chart does not manufacture missing daily records", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/hospital/patients/*/profile", async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    delete data.today_checkin
+    delete data.home_adherence.ctar_sets_target
+    delete data.home_adherence.target_version
+    await route.fulfill({ response, json: data })
+  })
+  await signIn(page, preview + "&view=followups")
+  await page
+    .locator("[data-followup-agenda] li button")
+    .filter({ hasText: "#1001" })
+    .click()
+  await expect(page.getByText("居家打卡与处方预览")).toBeVisible()
+  await expect(page.locator("[data-home-checkin]")).toHaveCount(0)
+})

@@ -1035,7 +1035,7 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
                           activeLocationLabel={
                             activeLocationOption?.label ?? translate("全部诊区")
                           }
-                          followup={activePatientSummary?.followup ?? null}
+                          patientSummary={activePatientSummary}
                           patientTickets={patientTickets}
                           ticketPagination={tickets?.pagination ?? null}
                           limitedTicketHistory={Boolean(

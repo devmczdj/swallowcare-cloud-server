@@ -1,4 +1,9 @@
 import { normalizeFollowup, validDay, type FollowupPlan } from "./followups.ts"
+import {
+  readHomeAdherence,
+  readHomeCheckin,
+  type HomeCheckin,
+} from "./home-checkin.ts"
 import { formatBeijingDateTime } from "./dashboard-data.ts"
 import {
   AuthExpiredError,
@@ -273,11 +278,8 @@ export type PatientProfile = {
     EAT_10: ClinicalScaleItem[]
     COMFORT_7PT: ClinicalScaleItem[]
   }
-  homeAdherence: {
-    daysTracked: number
-    ctarAdherencePct: number
-    oralHygieneRatePct: number
-  }
+  todayCheckin: HomeCheckin | null
+  homeAdherence: ReturnType<typeof readHomeAdherence>
   prescriptionHistory: PrescriptionHistoryItem[]
   sessionHistory: SessionHistoryItem[]
 }
@@ -1313,10 +1315,10 @@ export async function fetchPatientProfile(
     throw new Error(translate("患者临床档案格式不正确。"))
   }
   const p = payload.patient
+  if (p.patient_id !== patientId) {
+    throw new Error(translate("患者档案编号不一致，请重新打开病历。"))
+  }
   const scalesRaw = isRecord(payload.five_scales) ? payload.five_scales : {}
-  const adherenceRaw = isRecord(payload.home_adherence)
-    ? payload.home_adherence
-    : {}
   const rxListRaw = Array.isArray(payload.prescription_history)
     ? payload.prescription_history
     : []
@@ -1325,7 +1327,7 @@ export async function fetchPatientProfile(
     : []
   return {
     patient: {
-      patientId: Math.round(number(p.patient_id, patientId)),
+      patientId,
       patientCode: text(p.patient_code, `#${patientId}`),
       maskedName: text(p.masked_name, translate("未登记")),
       gender: text(p.gender, "—"),
@@ -1342,11 +1344,8 @@ export async function fetchPatientProfile(
       EAT_10: normalizeScaleList(scalesRaw.EAT_10),
       COMFORT_7PT: normalizeScaleList(scalesRaw.COMFORT_7PT),
     },
-    homeAdherence: {
-      daysTracked: Math.round(number(adherenceRaw.days_tracked)),
-      ctarAdherencePct: number(adherenceRaw.ctar_adherence_pct),
-      oralHygieneRatePct: number(adherenceRaw.oral_hygiene_rate_pct),
-    },
+    todayCheckin: readHomeCheckin(payload.today_checkin, patientId),
+    homeAdherence: readHomeAdherence(payload.home_adherence),
     prescriptionHistory: rxListRaw.filter(isRecord).map((rx) => ({
       versionId: Math.round(number(rx.version_id, 1)),
       iddsiLiquid: text(rx.iddsi_liquid, "—"),
@@ -1825,7 +1824,7 @@ export async function replyMdtTicket(
 
 export function formatLocalizedCtarSummary(summary: string): string {
   const match = summary.match(
-    /^每日\s*(\d+)\s*组\s*×\s*(\d+)\s*次（保持\s*(\d+)s）$/
+    /^(?:每日\s*)?(\d+)\s*组\s*×\s*(\d+)\s*次[（(](?:保持\s*)?(\d+)s[）)]$/
   )
   if (!match) return summary
   return translate("每日 {{sets}} 组 × {{reps}} 次（保持 {{sec}}s）", {
