@@ -48,6 +48,17 @@ def _scope_sessions(q, db: Session, user: User):
     return q if allowed is None else q.filter(SwallowSession.patient_id.in_(allowed))
 
 
+def _patient_sessions(db: Session, user: User, patient_id: Optional[int]):
+    """Only describe the requested scope. Never look up a foreign patient's existence."""
+    q = db.query(SwallowSession)
+    if patient_id is None:
+        return _scope_sessions(q, db, user), {}
+    allowed = accessible_patient_ids(db, user, require_medical=True)
+    visible = allowed is None or patient_id in allowed
+    scope = {"patient_id": patient_id, "can_view_medical": visible}
+    return q.filter(SwallowSession.patient_id == patient_id, visible), scope
+
+
 def _public_workstation_report(report: dict) -> dict:
     texts = ("summary", "summary_text", "conclusion", "non_diagnostic_disclaimer")
     metrics = ("swallow_event_count", "avg_duration_s", "avg_interval_s", "smooth_rate_pct", "max_consecutive_suspected")
@@ -193,22 +204,20 @@ def list_v1_portal_devices(
 @router.get("/records")
 def list_v1_monitoring_records(
     device_sn: Optional[str] = Query(default=None),
-    patient_id: Optional[int] = Query(default=None),
+    patient_id: Optional[int] = Query(default=None, gt=0),
     exclude_simulated: bool = Query(default=False),
     limit: int = Query(default=30, ge=1, le=200),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """V1.0 小程序「监测记录」查询：按设备/受试者/模拟过滤检索上位机上传任务，并关联原始数据文件索引。"""
-    q = _scope_sessions(db.query(SwallowSession).order_by(SwallowSession.started_at.desc()), db, current_user)
+    q, scope = _patient_sessions(db, current_user, patient_id)
     if device_sn:
         q = q.filter(SwallowSession.device_sn == device_sn.strip().upper())
-    if patient_id:
-        q = q.filter(SwallowSession.patient_id == patient_id)
     if exclude_simulated:
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
 
-    sessions = q.limit(limit).all()
+    sessions = q.order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(limit).all()
     raw_files = scope_raw_files(db.query(RawDataFile), db, current_user)
     records = []
     for s in sessions:
@@ -246,7 +255,7 @@ def list_v1_monitoring_records(
                 else None
             ),
         })
-    return {"total": len(records), "records": records}
+    return {**scope, "total": len(records), "records": records}
 
 
 @router.get("/records/{session_id}/report")
@@ -271,6 +280,7 @@ def get_v1_record_report(
         report_obj = _public_workstation_report(report_obj)
 
     return {
+        "patient_id": sess.patient_id,
         "session_id": sess.id,
         "session_code": sess.session_code,
         "task_title": sess.meal_label,
@@ -340,7 +350,7 @@ def get_v1_record_report(
 def get_v1_historical_trends(
     clinical_console: bool = Query(default=False),
     device_sn: Optional[str] = Query(default=None),
-    patient_id: Optional[int] = Query(default=None),
+    patient_id: Optional[int] = Query(default=None, gt=0),
     days: int = Query(default=14, ge=1, le=90),
     exclude_simulated: bool = Query(default=False),
     current_user: User = Depends(get_current_user),
@@ -349,11 +359,9 @@ def get_v1_historical_trends(
     """V1.0 小程序「历史趋势与报告」：直接聚合展示 PC 上位机上传的历史指标曲线。"""
     if clinical_console:
         require_verified_clinician(current_user)
-    q = _scope_sessions(db.query(SwallowSession), db, current_user)
+    q, scope = _patient_sessions(db, current_user, patient_id)
     if device_sn:
         q = q.filter(SwallowSession.device_sn == device_sn.strip().upper())
-    if patient_id:
-        q = q.filter(SwallowSession.patient_id == patient_id)
     if exclude_simulated:
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
 
@@ -363,11 +371,13 @@ def get_v1_historical_trends(
         SwallowSession.started_at <= now,
     ).order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(days * 4).all()))
     return {
+        **scope,
         "days": days,
         "point_count": len(rows),
         "series": [
             {
                 "session_id": s.id,
+                "patient_id": s.patient_id,
                 "session_code": s.session_code,
                 "timestamp": utc_iso(s.started_at),
                 "date_label": cn_label(s.started_at, "%m-%d"),

@@ -3886,3 +3886,93 @@ def test_mdt_paging_filters_before_limit_and_never_widens_scope(client, phase1_s
         assert client.post(path + "/query", headers=auth, json=body).status_code == 422
     family = _phase1_user("family", patient_id=first, device_sn=device, medical=True)
     assert client.post(path + "/query", headers=family, json={}).status_code == 403
+
+
+def test_mobile_followup_plan_agrees_across_roles_and_preserves_missing_dates(client, phase1_scope):
+    from datetime import datetime
+    from app.database import SessionLocal
+    from app.models import Patient
+
+    (org, pid, sn), (_, foreign, _) = phase1_scope
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn, medical=True)
+    doctor = _phase1_user("doctor", org_id=org, badge=True)
+
+    def read(path, headers):
+        response = client.get("/api/v1/" + path, headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def verify(plan, label):
+        queue = read("hospital/triage?include_followups=true", doctor)
+        assert [row["patient_id"] for row in queue["patients"]] == [pid]
+        assert queue["patients"][0]["followup"] == plan
+        card = read(f"family/{pid}/followup-and-chat", family)
+        assert card["followup_card"]["followup_date"] == label
+        for payload in (card, read(f"patient/{pid}/diet-guide", patient), read(f"family/{pid}/trends", family)):
+            assert payload["patient_id"] == pid
+            assert payload["followup_timezone"] == queue["followup_timezone"] == "Asia/Shanghai"
+            assert payload["followup"] == plan
+            assert "内部备注" not in str(payload)
+
+    verify(None, None)
+    with SessionLocal() as db:
+        db.get(Patient, pid).next_followup_at = datetime(2026, 12, 31, 16, 15)
+        db.commit()
+    verify({"source": "profile", "version": None, "date": "2027-01-01", "time": "00:15"}, "2027-01-01 00:15")
+    for raw, date, clock, label in (
+        ("2027-05-10T08:30:00", "2027-05-10", "08:30", "2027-05-10 08:30"),
+        ("2027-05-15", "2027-05-15", None, "2027-05-15"),
+        ("内部备注，电话核对", None, None, None),
+        ("", None, None, None),
+    ):
+        issued = client.post("/api/v1/hospital/prescriptions", headers=doctor, json={
+            "patient_id": pid, "iddsi_liquid_level": 2, "iddsi_food_level": 5, "followup_date": raw,
+        })
+        assert issued.status_code == 200, issued.text
+        verify({"source": "prescription", "version": issued.json()["version_id"],
+                "date": date, "time": clock}, label)
+    for endpoint in ("alerts", "care-circle", "followup-and-chat"):
+        assert read(f"family/{pid}/{endpoint}", family)["patient_id"] == pid
+        assert client.get(f"/api/v1/family/{foreign}/{endpoint}", headers=family).status_code == 403
+
+
+def test_mobile_portal_distinguishes_empty_records_from_revoked_access(client, phase1_scope):
+    from datetime import timedelta
+    from app.database import SessionLocal
+    from app.models import CareBinding
+    from app.timeutil import utc_now
+
+    (_, pid, sn), (_, other, _) = phase1_scope
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+
+    def scope(endpoint, patient_id, visible):
+        r = client.get(f"/api/v1/portal/{endpoint}", params={"patient_id": patient_id}, headers=family)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["patient_id"] == patient_id and data["can_view_medical"] is visible
+        return data["records" if endpoint == "records" else "series"]
+
+    me = client.get("/api/v1/auth/me", headers=family).json()
+    assert me["linked_patients"][0]["can_view_medical"] is True
+    for endpoint in ("records", "trends"):
+        assert scope(endpoint, pid, True) == []
+        assert scope(endpoint, other, False) == []
+        assert scope(endpoint, 2147483600, False) == []
+        assert client.get(f"/api/v1/portal/{endpoint}?patient_id=0", headers=family).status_code == 422
+    with SessionLocal() as db:
+        # MySQL DATETIME(0) can round a just-created sample into the next second.
+        sid = _phase1_session(db, pid, sn, "scope", started_at=utc_now() - timedelta(minutes=1)).id
+        db.commit()
+    for endpoint in ("records", "trends"):
+        assert [(row["patient_id"], row["session_id"]) for row in scope(endpoint, pid, True)] == [(pid, sid)]
+    report = f"/api/v1/portal/records/{sid}/report"
+    assert client.get(report, headers=family).json()["patient_id"] == pid
+    with SessionLocal() as db:
+        db.query(CareBinding).filter_by(user_id=me["user"]["id"], patient_id=pid).one().can_view_medical = False
+        db.commit()
+    assert client.get("/api/v1/auth/me", headers=family).json()["linked_patients"][0]["can_view_medical"] is False
+    for endpoint in ("records", "trends"):
+        assert scope(endpoint, pid, False) == []
+    assert client.get(report, headers=family).status_code == 403
+    assert client.get(f"/api/v1/family/{pid}/followup-and-chat", headers=family).status_code == 403

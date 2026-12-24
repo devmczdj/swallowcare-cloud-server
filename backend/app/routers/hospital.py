@@ -29,7 +29,7 @@ from ..config import (
     IMPEDANCE_DETACH_BLOCK_KOHM, NON_DIAGNOSTIC_DISCLAIMER, PDT_FUSE_LIMIT_KPA,
 )
 from ..database import get_db
-from ..followups import followup_plans
+from ..followups import FOLLOWUP_TIMEZONE, followup_plans
 from ..models import (
     Alert,
     AuditLog,
@@ -342,7 +342,7 @@ def get_mdt_triage(
         },
         "patients": cards,
         **day_fields,
-        **({"followup_timezone": "Asia/Shanghai"} if include_followups else {}),
+        **({"followup_timezone": FOLLOWUP_TIMEZONE} if include_followups else {}),
     }
 
 

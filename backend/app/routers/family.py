@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..config import APP_ENV
 from ..database import get_db
+from ..followups import FOLLOWUP_TIMEZONE, followup_for, followup_label
 from ..models import (
     Alert,
     CareBinding,
@@ -174,11 +175,12 @@ def list_family_alerts(
     alerts = (
         db.query(Alert)
         .filter(Alert.patient_id == patient_id)
-        .order_by(Alert.created_at.desc())
+        .order_by(Alert.created_at.desc(), Alert.id.desc())
         .limit(10)
         .all()
     )
     return {
+        "patient_id": patient_id,
         "golden_three_steps": [
             {"step": 1, "title": "立即停水 · 扶正微低头", "desc": "停止进食饮水，协助长辈坐直并下巴微收，严禁仰头"},
             {"step": 2, "title": "深吸气轻咳 · 发“啊”音自查", "desc": "引导轻咳两声清嗓，听发声是否清亮无湿漉漉水泡音"},
@@ -297,6 +299,7 @@ def get_family_trends(
     """08 14 日康复轨迹、舒适度均值、EAT-10 同步与随访医嘱笺。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     rx = Prescription.active_for_patient(db, patient.id)
+    plan = followup_for(patient, rx)
     now = utc_now()
     trajectory = _smooth_trajectory(_clinical_sessions(db, patient.id, range_days, now))
     comfort_rows = (
@@ -347,9 +350,12 @@ def get_family_trends(
             }
             for r in eat10_rows
         ],
+        "patient_id": patient.id,
+        "followup_timezone": FOLLOWUP_TIMEZONE,
+        "followup": plan,
         "followup_order": {
             "doctor": rx.signed_by_doctor or rx.signed_by_slp,
-            "followup_date": rx.followup_date,
+            "followup_date": followup_label(plan),
             "hospital": patient.hospital_name,
             "note": rx.doctor_note,
         } if rx else None,
@@ -494,26 +500,27 @@ def get_care_circle(
     """26 照护协同圈、亲情邀请与告警值班分工。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
     bindings = (
-        db.query(CareBinding)
+        db.query(CareBinding, User.display_name)
+        .outerjoin(User, User.id == CareBinding.user_id)
         .filter(
             CareBinding.patient_id == patient.id,
             CareBinding.relation_role.in_(["primary_family", "collab_family", "caregiver"]),
         )
-        .order_by(CareBinding.alert_priority.asc())
+        .order_by(CareBinding.alert_priority.asc(), CareBinding.id.asc())
         .all()
     )
     members = []
-    for b in bindings:
-        u = db.query(User).filter(User.id == b.user_id).first()
+    for b, display_name in bindings:
         members.append({
             "binding_id": b.id,
-            "name": u.display_name if u else b.relation_label,
+            "name": display_name or b.relation_label,
             "relation_role": b.relation_role,
             "relation_label": b.relation_label,
             "alert_priority": b.alert_priority,
             "can_view_medical": b.can_view_medical,
         })
     return {
+        "patient_id": patient.id,
         "patient_call_name": patient.call_name,
         "escalation_policy": "主照护人首响，3 分钟未认领自动升级呼叫协同家属；任一人认领后其余成员自动静默锁单防重复致电。",
         "invite_share_code": f"SC-INV-{patient.patient_code.replace('#', '')}",
@@ -636,6 +643,7 @@ def get_followup_and_chat(
     """28 门诊复诊预约摘要单 + 延续护师异步留言板。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     rx = Prescription.active_for_patient(db, patient.id)
+    plan = followup_for(patient, rx)
     now = utc_now()
     trajectory = _smooth_trajectory(_clinical_sessions(db, patient.id, 14, now))
     latest_eat10 = (
@@ -654,17 +662,20 @@ def get_followup_and_chat(
     msgs = (
         db.query(CareMessage)
         .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "nurse_chat")
-        .order_by(CareMessage.created_at.asc())
+        .order_by(CareMessage.created_at.asc(), CareMessage.id.asc())
         .all()
     )
 
     liq = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
     return {
+        "patient_id": patient.id,
+        "followup_timezone": FOLLOWUP_TIMEZONE,
+        "followup": plan,
         "followup_card": {
             "hospital": patient.hospital_name,
             "department": "吞咽障碍康复随访门诊",
             "doctor": (rx.signed_by_doctor or rx.signed_by_slp) if rx else None,
-            "followup_date": rx.followup_date if rx else None,
+            "followup_date": followup_label(plan),
         },
         "portable_summary_14d": {
             "smooth_rate_change": (

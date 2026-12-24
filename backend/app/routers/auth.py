@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import update
+from sqlalchemy import and_, update
 from sqlalchemy.orm import Session
 
 from ..config import APP_ENV, NON_DIAGNOSTIC_DISCLAIMER, WECHAT_APP_SECRET
@@ -20,7 +20,7 @@ from ..schemas import (
     SwitchModeRequest,
     WechatLoginRequest,
 )
-from ..security import create_access_token, get_current_user, verify_password
+from ..security import accessible_patient_ids, create_access_token, get_current_user, verify_password
 from ..timeutil import utc_iso, utc_now
 
 router = APIRouter(prefix="/api/v1/auth", tags=["01/13/19/20 认证、模式切换与合规"])
@@ -42,7 +42,7 @@ def _issue_session_payload(user: User, db: Session) -> dict:
         user.consent_signed_at = utc_now()
         db.commit()
 
-    bindings = db.query(CareBinding).filter(CareBinding.user_id == user.id).all()
+    bindings = db.query(CareBinding).filter(CareBinding.user_id == user.id).order_by(CareBinding.id).all()
     default_patient_id = bindings[0].patient_id if bindings else None
     default_device = db.query(Device).join(CareBinding, CareBinding.device_sn == Device.device_sn).filter(
         CareBinding.user_id == user.id, CareBinding.patient_id == Device.patient_id,
@@ -243,27 +243,33 @@ def accept_self_invite(body: AcceptSelfInviteRequest, db: Session = Depends(get_
 @router.get("/me")
 def get_me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """13 我的与关怀模式切换：返回当前用户档案、关联设备与隐私保护开关。"""
-    bindings = db.query(CareBinding).filter(CareBinding.user_id == current_user.id).all()
+    bindings = (
+        db.query(CareBinding, Patient, Device)
+        .join(Patient, Patient.id == CareBinding.patient_id)
+        .outerjoin(Device, and_(
+            Device.device_sn == CareBinding.device_sn, Device.patient_id == CareBinding.patient_id,
+            Device.lifecycle_status != "retired",
+        ))
+        .filter(CareBinding.user_id == current_user.id)
+        .order_by(CareBinding.id)
+        .all()
+    )
+    medical = accessible_patient_ids(db, current_user, require_medical=True) if bindings else set()
     linked_items = []
-    for b in bindings:
-        p = db.query(Patient).filter(Patient.id == b.patient_id).first()
-        d = db.query(Device).filter(
-            Device.device_sn == b.device_sn, Device.patient_id == b.patient_id, Device.lifecycle_status != "retired",
-        ).first()
+    profile_patient = None
+    for b, p, d in bindings:
+        if current_user.role == "patient" and b.relation_role == "patient" and profile_patient is None:
+            profile_patient = p
         linked_items.append({
             "patient_id": b.patient_id,
-            "patient_code": p.patient_code if p else "",
-            "call_name": p.call_name if p else "",
+            "patient_code": p.patient_code,
+            "call_name": p.call_name,
+            "can_view_medical": medical is None or b.patient_id in medical,
             "device_sn": d.device_sn if d else None,
             "device_online": d.online_status if d else "offline",
             "relation_role": b.relation_role,
             "relation_label": b.relation_label,
         })
-    self_binding = next((b for b in bindings if b.relation_role == "patient"), None)
-    profile_patient = (
-        db.query(Patient).filter(Patient.id == self_binding.patient_id).first()
-        if current_user.role == "patient" and self_binding is not None else None
-    )
 
     return {
         "user": {

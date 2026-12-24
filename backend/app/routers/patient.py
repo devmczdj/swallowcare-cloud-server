@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..database import get_db
+from ..followups import FOLLOWUP_TIMEZONE, followup_for
 from ..models import (
     Alert,
     CareBinding,
@@ -227,14 +228,17 @@ def get_patient_diet_guide(
     """04 这顿怎么吃配餐图解（闭环 1：实时承接 31 医师处方并彻底去英文转译）。"""
     patient = _get_medical_patient_or_404(db, patient_id, current_user)
     rx = Prescription.active_for_patient(db, patient.id)
+    visit = {"followup_timezone": FOLLOWUP_TIMEZONE, "followup": followup_for(patient, rx)}
     if rx is None:
         return {
+            **visit,
             "patient_id": patient.id, "call_name": patient.call_name,
             "has_active_prescription": False, "prescription_version": None, "version_id": None,
             "updated_by": None, "diet_guide": None, "message": "请等待医护签发饮食方案。",
         }
 
     return {
+        **visit,
         "patient_id": patient.id,
         "call_name": patient.call_name,
         "has_active_prescription": True,
