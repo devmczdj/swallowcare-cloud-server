@@ -3779,3 +3779,36 @@ def test_followups_opt_in_scope_and_time_sources(client, phase1_scope):
         "date": "2027-08-07", "time": "10:05", "source": "prescription", "version": new_plan.json()["version_id"],
     }
     assert client.get(path, headers=_headers(_login(client, "patient")["access_token"]), params=params).status_code == 403
+
+
+def test_prescription_without_date_never_invents_or_restores_a_visit(client, phase1_scope):
+    from datetime import datetime
+
+    from app.database import SessionLocal
+    from app.models import Patient, Prescription
+
+    (org_id, pid, _), _ = phase1_scope
+    auth = _phase1_user("doctor", org_id=org_id, badge=True)
+    with SessionLocal() as db:
+        db.get(Patient, pid).next_followup_at = datetime(2027, 5, 4, 5)
+        original = Prescription(patient_id=pid, version_id=1, signed_by_doctor="医生")
+        db.add(original)
+        db.commit()
+        assert original.followup_date == ""
+
+    base = {"patient_id": pid, "iddsi_liquid_level": 2, "iddsi_food_level": 5}
+    # Preserve an actual date even if it happens to equal the old development default.
+    for extra, day, time in [
+        ({"followup_date": "2026-11-27 09:00"}, "2026-11-27", "09:00"),
+        ({}, None, None),
+        ({"followup_date": ""}, None, None),
+    ]:
+        issued = client.post("/api/v1/hospital/prescriptions", headers=auth, json={**base, **extra})
+        assert issued.status_code == 200
+        response = client.get("/api/v1/hospital/triage", params={"include_followups": True}, headers=auth)
+        assert response.status_code == 200
+        assert response.json()["patients"][0]["followup"] == {
+            "date": day, "time": time, "version": issued.json()["version_id"], "source": "prescription",
+        }
+        with SessionLocal() as db:
+            assert Prescription.active_for_patient(db, pid).followup_date == extra.get("followup_date", "")

@@ -224,7 +224,9 @@ class PrescriptionIssueRequest(BaseModel):
     ctar_reps_per_set: int = Field(default=5, ge=3, le=15)
     ctar_hold_sec: int = Field(default=5, ge=3, le=15)
     voice_pack: str = Field(default="cantonese")
-    followup_date: str = Field(default="2026-11-27 09:00")
+    followup_date: str = Field(
+        default="", description="按北京时间填写 YYYY-MM-DD HH:MM 或 YYYY-MM-DD。未提供时留空，日程中标为待核对。",
+    )
     doctor_note: str = Field(default="")
 
 

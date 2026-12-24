@@ -272,7 +272,7 @@ CREATE TABLE IF NOT EXISTS prescriptions (
     ctar_reps_per_set   INTEGER NOT NULL DEFAULT 5,            -- 每组次数
     ctar_hold_sec       INTEGER NOT NULL DEFAULT 5,            -- 每次保持秒数
     voice_pack          VARCHAR(16) NOT NULL DEFAULT 'cantonese',
-    followup_date       VARCHAR(32) DEFAULT '2026-11-27 09:00',
+    followup_date       VARCHAR(32) DEFAULT '',
     doctor_note         TEXT DEFAULT '',
     signed_by_doctor    VARCHAR(64) NOT NULL DEFAULT '',
     signed_by_slp       VARCHAR(64) NOT NULL DEFAULT '',

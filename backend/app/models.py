@@ -310,7 +310,7 @@ class Prescription(Base):
     ctar_reps_per_set: Mapped[int] = mapped_column(Integer, default=5)
     ctar_hold_sec: Mapped[int] = mapped_column(Integer, default=5)
     voice_pack: Mapped[str] = mapped_column(String(16), default="cantonese")
-    followup_date: Mapped[str] = mapped_column(String(32), default="2026-11-27 09:00")
+    followup_date: Mapped[str] = mapped_column(String(32), default="")
     doctor_note: Mapped[str] = mapped_column(Text, default="")
     signed_by_doctor: Mapped[str] = mapped_column(String(64), default="", server_default="")
     signed_by_slp: Mapped[str] = mapped_column(String(64), default="", server_default="")
