@@ -12,7 +12,9 @@ import {
 import { ClinicalFollowups } from "@/components/clinical-followups"
 import { initialFollowupView } from "@/lib/followups"
 import { AccountMenu } from "@/components/account-menu"
-import { GuideDialog, LoginDialog } from "@/components/app-dialogs"
+import { LoginPage } from "@/components/login-page"
+import { SiteRegistration } from "@/components/site-registration"
+import { GuideDialog } from "@/components/app-dialogs"
 import {
   AppSwitcherMenu,
   GlobalPatientSearchDialog,
@@ -32,7 +34,6 @@ import {
 import {
   DashboardErrorGate,
   DashboardLoadingGate,
-  LoginGate,
 } from "@/components/dashboard-gate"
 import {
   DevicesPage,
@@ -244,7 +245,6 @@ export function App() {
   const [patientInitialView, setPatientInitialView] =
     useState<ClinicalPatientInitialView | null>(null)
   const [focusRawId, setFocusRawId] = useState<string | null>(null)
-  const [loginOpen, setLoginOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [dirtyFormTitle, setDirtyFormTitle] = useState<string | null>(null)
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null)
@@ -475,9 +475,18 @@ export function App() {
     setLocationRemembered(false)
     setDirtyFormTitle(null)
     setPendingAction(null)
+    setGuideOpen(false)
     setMobileNavOpen(false)
     navModeRef.current = "replace"
-    window.history.replaceState(null, "", window.location.pathname)
+    const lang = normalizeLocale(
+      new URLSearchParams(window.location.search).get("lang")
+    )
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + (lang ? "?lang=" + lang : "")
+    )
+    window.scrollTo({ top: 0 })
   }, [])
 
   const handleAuthExpired = useCallback(
@@ -770,6 +779,14 @@ export function App() {
     ? Boolean(triage && scopedTickets)
     : data.isLive
 
+  if (!auth) {
+    return (
+      <TooltipProvider>
+        <LoginPage notice={notice} onSuccess={handleLogin} />
+      </TooltipProvider>
+    )
+  }
+
   return (
     <TooltipProvider>
       <div
@@ -856,8 +873,8 @@ export function App() {
                 collapsed={sidebarCollapsed}
                 data={data}
                 onSelect={(next) => requestSafeAction(() => navigate(next))}
-                role={auth?.user.role ?? null}
-                showCounts={Boolean(auth && (data.isLive || triage))}
+                role={auth.user.role}
+                showCounts={Boolean(data.isLive || triage)}
                 ticketPendingCount={scopedTickets?.pendingTotal}
                 followupCount={followupCount}
                 triageCount={locationPatients.length}
@@ -906,7 +923,7 @@ export function App() {
               <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
                 <Button
                   aria-label={translate("打开目录")}
-                  className={auth ? "lg:hidden" : "hidden"}
+                  className="lg:hidden"
                   onClick={() => setMobileNavOpen(true)}
                   size="icon-sm"
                   variant="ghost"
@@ -955,14 +972,12 @@ export function App() {
                   </h1>
                 ) : (
                   <h1 className="min-w-0 text-base leading-tight font-semibold tracking-[-0.025em] max-sm:line-clamp-2 sm:truncate sm:text-lg lg:text-xl">
-                    {auth
-                      ? inPatientChart
-                        ? translate("患者临床工作区")
-                        : VIEW_TITLES[activeView]
-                      : translate("咽安护工作台")}
+                    {inPatientChart
+                      ? translate("患者临床工作区")
+                      : VIEW_TITLES[activeView]}
                   </h1>
                 )}
-                {auth && triage && isClinicalView && (
+                {triage && isClinicalView && (
                   <>
                     <span
                       aria-hidden="true"
@@ -980,7 +995,7 @@ export function App() {
                 <div className="hidden sm:block">
                   <ThemeToggleButton />
                 </div>
-                {auth && triage && (
+                {triage && (
                   <GlobalPatientSearchDialog
                     activeLocationId={resolvedLocationId}
                     activeLocationLabel={
@@ -995,55 +1010,51 @@ export function App() {
                     recentPatientIds={recentPatientIds}
                   />
                 )}
-                {auth && (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          aria-label={translate("{{syncCopy}}，点击立即刷新", {
-                            syncCopy: syncCopy,
-                          })}
-                          className="relative"
-                          onClick={() => void loadLive(auth)}
-                          size="icon-sm"
-                          variant="ghost"
-                        />
-                      }
-                    >
-                      <RefreshCw
-                        className={cn(
-                          "size-4",
-                          syncState === "syncing" && "animate-spin"
-                        )}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        aria-label={translate("{{syncCopy}}，点击立即刷新", {
+                          syncCopy: syncCopy,
+                        })}
+                        className="relative"
+                        onClick={() => void loadLive(auth)}
+                        size="icon-sm"
+                        variant="ghost"
                       />
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          "absolute end-1 bottom-1 size-1.5 rounded-full ring-2 ring-background",
-                          syncState === "live" && "bg-success",
-                          syncState === "syncing" && "bg-primary",
-                          syncState === "error" && "bg-destructive",
-                          syncState === "signed-out" && "bg-muted-foreground/40"
-                        )}
-                      />
-                    </TooltipTrigger>
-                    <TooltipPopup>
-                      {translate("{{syncCopy}}· 点击刷新", {
-                        syncCopy: syncCopy,
-                      })}
-                    </TooltipPopup>
-                  </Tooltip>
-                )}
-                {auth && (
-                  <AppSwitcherMenu
-                    activeView={activeView}
-                    isAdmin={isAdmin}
-                    onOpenGuide={() => setGuideOpen(true)}
-                    onSelectView={(nextView) =>
-                      requestSafeAction(() => navigate(nextView))
                     }
-                  />
-                )}
+                  >
+                    <RefreshCw
+                      className={cn(
+                        "size-4",
+                        syncState === "syncing" && "animate-spin"
+                      )}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "absolute end-1 bottom-1 size-1.5 rounded-full ring-2 ring-background",
+                        syncState === "live" && "bg-success",
+                        syncState === "syncing" && "bg-primary",
+                        syncState === "error" && "bg-destructive",
+                        syncState === "signed-out" && "bg-muted-foreground/40"
+                      )}
+                    />
+                  </TooltipTrigger>
+                  <TooltipPopup>
+                    {translate("{{syncCopy}}· 点击刷新", {
+                      syncCopy: syncCopy,
+                    })}
+                  </TooltipPopup>
+                </Tooltip>
+                <AppSwitcherMenu
+                  activeView={activeView}
+                  isAdmin={isAdmin}
+                  onOpenGuide={() => setGuideOpen(true)}
+                  onSelectView={(nextView) =>
+                    requestSafeAction(() => navigate(nextView))
+                  }
+                />
                 <AccountMenu
                   activeLocationLabel={
                     triage
@@ -1051,7 +1062,6 @@ export function App() {
                       : undefined
                   }
                   auth={auth}
-                  onLogin={() => setLoginOpen(true)}
                   onLogout={() => requestSafeAction(handleLogout)}
                 />
               </div>
@@ -1060,8 +1070,7 @@ export function App() {
 
           <main className="min-w-0 flex-1">
             <div className="mx-auto w-full max-w-[1440px] px-4 py-6 lg:px-7 lg:py-7">
-              {auth &&
-                isAdmin &&
+              {isAdmin &&
                 !isClinicalView &&
                 data.isLive &&
                 data.departments.length > 0 && (
@@ -1088,9 +1097,7 @@ export function App() {
                     </div>
                   </div>
                 )}
-              {!auth ? (
-                <LoginGate onLogin={() => setLoginOpen(true)} />
-              ) : !activeDataReady ? (
+              {!activeDataReady ? (
                 syncState === "error" ? (
                   <DashboardErrorGate
                     message={syncError}
@@ -1233,25 +1240,27 @@ export function App() {
                   {isAdmin && activeView === "members" && (
                     <MembersPage data={data} scopeId={scopeId} />
                   )}
-
-                  <footer className="mt-10 border-t pt-4 text-[11px] leading-5 text-muted-foreground">
-                    <p>
-                      <span className="font-medium text-foreground">
-                        {translate("非诊断声明")}
-                      </span>
-                      <span className="mx-1.5">·</span>
-                      {translate(
-                        "仅供筛查与复核参考，疑似信号建议结合 VFSS / FEES 复核。"
-                      )}
-                    </p>
-                    <p className="mt-1">
-                      {translate(
-                        "咽安护 SwallowCare · 临床 MDT 与云端安全中间层 · 只存不管算"
-                      )}
-                    </p>
-                  </footer>
                 </>
               )}
+              <footer className="mt-10 border-t pt-4 text-[11px] leading-5 text-muted-foreground">
+                <p>
+                  <span className="font-medium text-foreground">
+                    {translate("非诊断声明")}
+                  </span>
+                  <span className="mx-1.5">·</span>
+                  {translate(
+                    "仅供筛查与复核参考，疑似信号建议结合 VFSS / FEES 复核。"
+                  )}
+                </p>
+                <p className="mt-1">
+                  {translate(
+                    "咽安护 SwallowCare · 临床 MDT 与云端安全中间层 · 只存不管算"
+                  )}
+                </p>
+                <div className="mt-1">
+                  <SiteRegistration />
+                </div>
+              </footer>
             </div>
           </main>
         </div>
@@ -1270,8 +1279,8 @@ export function App() {
               activeView={activeView}
               data={data}
               onSelect={(next) => requestSafeAction(() => navigate(next))}
-              role={auth?.user.role ?? null}
-              showCounts={Boolean(auth && (data.isLive || triage))}
+              role={auth.user.role}
+              showCounts={Boolean(data.isLive || triage)}
               ticketPendingCount={scopedTickets?.pendingTotal}
               followupCount={followupCount}
               triageCount={locationPatients.length}
@@ -1345,13 +1354,8 @@ export function App() {
         onViewRaw={handleViewRaw}
         report={selectedReport}
       />
-      <LoginDialog
-        onOpenChange={setLoginOpen}
-        onSuccess={handleLogin}
-        open={loginOpen}
-      />
       <GuideDialog onOpenChange={setGuideOpen} open={guideOpen} />
-      {auth && triage && (
+      {triage && (
         <>
           <LocationPickerDialog
             activeId={resolvedLocationId}

@@ -1030,4 +1030,9 @@ export const enMessages: Record<string, string> = {
   "这个范围内没有复诊记录。": "No follow-ups in this range.",
   时间未定: "Time not set",
   "{{count}} 条待办": "Pending: {{count}}",
+  切换账号: "Change account",
+  隐藏密码: "Hide password",
+  显示密码: "Show password",
+  继续: "Continue",
+  "登录仅在当前标签页有效。": "Your session is limited to this tab.",
 }

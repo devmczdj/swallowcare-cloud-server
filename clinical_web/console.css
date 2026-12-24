@@ -159,6 +159,8 @@ main.frame { flex: 1 0 auto; }
 .footer-disclaimer .icon, .footer-meta .icon { margin-block-start: 1px; }
 .footer-disclaimer strong { flex: none; margin-inline-end: 3px; white-space: nowrap; color: var(--ink); font-weight: 600; }
 .footer-meta { flex-wrap: wrap; }
+.site-registration { color: inherit; text-underline-offset: 3px; white-space: nowrap; }
+@media print { .site-registration { display: none; } }
 .footer-meta > span { align-items: center; }
 #sync { display: inline-flex; align-items: center; gap: 5px; }
 .consent { color: var(--ink); font-weight: 600; }

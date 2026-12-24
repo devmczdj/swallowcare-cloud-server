@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ChevronDown, Languages, LogIn, LogOut } from "lucide-react"
+import { ChevronDown, Languages, LogOut } from "lucide-react"
 
 import { LanguageDialog } from "@/components/language-switcher"
 import { Button } from "@/components/ui/button"
@@ -17,9 +17,8 @@ import { formatClinicalRole } from "@/lib/clinical-data"
 import type { AuthSession } from "@/lib/live-data"
 
 type AccountMenuProps = {
-  auth: AuthSession | null
+  auth: AuthSession
   activeLocationLabel?: string
-  onLogin: () => void
   onLogout: () => void
 }
 
@@ -30,37 +29,9 @@ function initials(name: string): string {
 export function AccountMenu({
   auth,
   activeLocationLabel,
-  onLogin,
   onLogout,
 }: AccountMenuProps) {
   const [languageOpen, setLanguageOpen] = useState(false)
-
-  if (!auth) {
-    return (
-      <>
-        <Button
-          aria-label={translate("更改语言")}
-          onClick={() => setLanguageOpen(true)}
-          size="icon-sm"
-          title={translate("更改语言")}
-          variant="ghost"
-        >
-          <Languages />
-        </Button>
-        <Button
-          className="shrink-0"
-          onClick={onLogin}
-          size="sm"
-          variant="outline"
-        >
-          <LogIn />
-          <span className="hidden sm:inline">{translate("登录工作台")}</span>
-          <span className="sm:hidden">{translate("登录")}</span>
-        </Button>
-        {languageOpen && <LanguageDialog onOpenChange={setLanguageOpen} />}
-      </>
-    )
-  }
 
   return (
     <>

@@ -387,6 +387,18 @@ textarea:focus-visible {
   background: #FFFFFF;
 }
 
+.site-registration {
+  margin-top: auto;
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+.site-registration a { color: inherit; text-underline-offset: 3px; }
+.site-registration a:hover { color: var(--accent); }
+@media print { .site-registration { display: none; } }
+
 .top-bar {
   position: sticky;
   inset-block-start: 0;
