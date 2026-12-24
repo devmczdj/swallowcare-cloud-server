@@ -8,7 +8,6 @@ import {
   ShieldCheck,
 } from "lucide-react"
 
-import { LanguageDialog } from "@/components/language-switcher"
 import { SiteRegistration } from "@/components/site-registration"
 import { ThemeToggleButton } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
@@ -54,11 +53,25 @@ export function LoginPage({ notice, onSuccess }: Props) {
   const [consent, setConsent] = useState(false)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
-  const [languageOpen, setLanguageOpen] = useState(false)
+  const [language, setLanguage] = useState<
+    typeof import("./language-switcher") | null
+  >(null)
+  const [openingLanguage, setOpeningLanguage] = useState(false)
   const usernameRef = useRef<HTMLInputElement>(null)
   const passwordRef = useRef<HTMLInputElement>(null)
   const consentRef = useRef<HTMLInputElement>(null)
   const locale = currentLocale()
+
+  async function openLanguage() {
+    setOpeningLanguage(true)
+    try {
+      setLanguage(await import("./language-switcher"))
+    } catch {
+      setError(translate("语言设置加载失败，请重试。"))
+    } finally {
+      setOpeningLanguage(false)
+    }
+  }
 
   function changeAccount() {
     if (passwordRef.current) passwordRef.current.value = ""
@@ -129,7 +142,8 @@ export function LoginPage({ notice, onSuccess }: Props) {
           variant="ghost"
           size="sm"
           className="gap-2"
-          onClick={() => setLanguageOpen(true)}
+          loading={openingLanguage}
+          onClick={() => void openLanguage()}
         >
           <Languages />
           {getLocaleDisplayName(locale)}
@@ -313,7 +327,13 @@ export function LoginPage({ notice, onSuccess }: Props) {
         <span aria-hidden="true" className="h-3 w-px bg-border" />
         <SiteRegistration />
       </footer>
-      {languageOpen && <LanguageDialog onOpenChange={setLanguageOpen} />}
+      {language && (
+        <language.LanguageDialog
+          onOpenChange={(open) => {
+            if (!open) setLanguage(null)
+          }}
+        />
+      )}
     </div>
   )
 }

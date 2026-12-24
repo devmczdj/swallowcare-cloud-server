@@ -2,14 +2,18 @@ import { expect, test, type Page } from "@playwright/test"
 
 const preview = "/preview/?lang=zh"
 
-async function signIn(page: Page, url = preview, username = "dr_li") {
-  await page.goto(url)
+async function enterCredentials(page: Page, username: string) {
   const user = page.locator("#admin-username")
   await user.fill(username)
   await user.press("Enter")
   await page.locator("#admin-password").fill(process.env.SWALLOWCARE_E2E_LOGIN!)
   await page.locator("#admin-consent").check()
   await page.locator("#admin-login-form button[type=submit]").click()
+}
+
+async function signIn(page: Page, url = preview, username = "dr_li") {
+  await page.goto(url)
+  await enterCredentials(page, username)
   await expect(page.locator("[data-app-header]")).toBeVisible()
   if (username === "dr_li") {
     await page.getByRole("button", { name: /确认切换|Confirm switch/ }).click()
@@ -422,4 +426,71 @@ test("English stage tabs can scroll without widening a phone layout", async ({
   await page.getByRole("tab", { name: "Pending nurse follow-up" }).click()
   await expect(page.getByText("PAGE-00", { exact: true })).toBeVisible()
   await expectNoHorizontalOverflow(page)
+})
+
+test("the language picker works without downloading the authenticated application", async ({
+  page,
+}) => {
+  const scripts: string[] = []
+  page.on("request", (request) => {
+    if (request.resourceType() === "script")
+      scripts.push(new URL(request.url()).pathname)
+  })
+  await page.goto(preview)
+  await expect(page.locator("#admin-username")).toBeVisible()
+  expect(
+    scripts.filter((path) => /\/(App|language-switcher)-/.test(path))
+  ).toEqual([])
+  await page.getByRole("button", { name: "更改语言" }).click()
+  await page.getByRole("radio", { name: "English" }).check()
+  await page.getByRole("button", { name: "更改", exact: true }).click()
+  await expect(page.locator("html")).toHaveAttribute("lang", "en")
+  await expect(page.locator("#admin-username")).toBeVisible()
+  expect(scripts.some((path) => path.includes("/App-"))).toBeFalsy()
+  await enterCredentials(page, "admin")
+  await expect(page.locator("[data-app-shell]")).toBeVisible()
+  expect(scripts.some((path) => path.includes("/App-"))).toBeTruthy()
+})
+
+test("workspace download failure leaves a working retry and session exit", async ({
+  page,
+}) => {
+  await page.route("**/preview/assets/App-*.js", (route) => route.abort(), {
+    times: 1,
+  })
+  await page.goto(preview)
+  await enterCredentials(page, "admin")
+  await expect(page.getByRole("alert")).toContainText("工作台资源加载失败")
+  await expect(page.getByRole("button", { name: "退出登录" })).toBeVisible()
+  await page.getByRole("button", { name: "刷新页面" }).click()
+  await expect(page.locator("[data-app-shell]")).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: /已连接实时接口/ })
+  ).toBeVisible()
+})
+
+test("restoring a chart and changing accounts clears the previous patient and history", async ({
+  page,
+}) => {
+  await signIn(page, preview + "&view=followups")
+  await page
+    .locator("[data-followup-agenda] li button")
+    .filter({ hasText: "#1001" })
+    .click()
+  await expect(page.getByLabel("复制患者编号").first()).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel("复制患者编号").first()).toBeVisible()
+  await page
+    .locator("[data-app-header]")
+    .getByRole("button", { name: /李哲康/ })
+    .click()
+  await page.getByRole("menuitem", { name: "退出登录" }).click()
+  await expect(page.locator("#admin-username")).toBeVisible()
+  expect(new URL(page.url()).search).toBe("?lang=zh")
+  await enterCredentials(page, "dr_zhou")
+  await page.getByRole("button", { name: "全局患者速搜", exact: true }).click()
+  const search = page.getByRole("dialog", { name: "全局临床患者速搜" })
+  await expect(search.locator("[role=option]")).toHaveCount(2)
+  await expect(search).not.toContainText("#1001")
+  await expect(search).not.toContainText("最近查看")
 })

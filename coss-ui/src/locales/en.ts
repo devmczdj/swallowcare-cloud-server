@@ -1055,4 +1055,9 @@ export const enMessages: Record<string, string> = {
   "正在读取工单…": "Loading tasks…",
   "服务端仅提供最近 30 条工单，当前列表可能不完整。":
     "This server only returns the latest 30 tasks. Older tasks may be missing.",
+  "正在打开工作台…": "Opening workspace…",
+  "工作台资源加载失败，请检查网络并刷新页面。":
+    "Could not load the workspace. Check your connection and reload the page.",
+  刷新页面: "Reload page",
+  "语言设置加载失败，请重试。": "Could not load language settings. Try again.",
 }
