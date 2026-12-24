@@ -291,7 +291,7 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
         "linked_patients": linked_items,
         # Protocol features only. Clients must still check consent, their release settings and patient access.
         "interaction_capabilities": {
-            "checkin_revision": True, "meal_observations": True,
+            "checkin_revision": True, "meal_observations": True, "training_version": True,
             "message_replay": True, "ticket_messages": True,
             "claim_before_resolve": True, "record_cursor": True,
         },

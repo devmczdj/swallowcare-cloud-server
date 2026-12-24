@@ -327,10 +327,11 @@ class Prescription(Base):
         )
 
     @classmethod
-    def active_for_patient(cls, db: Session, patient_id: int) -> Optional[Prescription]:
-        return db.query(cls).filter(
+    def active_for_patient(cls, db: Session, patient_id: int, *, locked: bool = False) -> Optional[Prescription]:
+        query = db.query(cls).filter(
             cls.patient_id == patient_id, cls.signed_active_filter(),
-        ).order_by(cls.version_id.desc(), cls.id.desc()).first()
+        ).order_by(cls.version_id.desc(), cls.id.desc())
+        return (query.populate_existing().with_for_update() if locked else query).first()
 
 
 class ClinicalScale(Base):

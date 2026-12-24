@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, load_only
 
 from ..algorithm_plugin import format_data_watermark
 from ..care_messages import exchange_message, recent_window
-from ..checkins import blank_checkin, checkin_snapshot, recent_checkins
+from ..checkins import blank_checkin, checkin_snapshot, recent_checkins, window_start
 from ..clinical_queue import SUSPECTED_CATEGORIES, alert_levels, latest_sessions, suspected_counts
 from ..config import (
     HFR_HIGH_RISK_THRESHOLD, HFR_WARN_THRESHOLD,
@@ -908,6 +908,7 @@ def get_patient_clinical_profile(
         "five_scales": scales_grouped,
         "today_checkin": checkin_snapshot(db, current),
         "home_adherence": {
+            "checkin_timezone": "Asia/Shanghai", "start_date": window_start(today), "end_date": today,
             "days_tracked": len(checkins),
             "ctar_sets_target": target,
             "target_version": active_rx.version_id if active_rx else None,

@@ -9,14 +9,15 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from ..checkins import EDITABLE, checkin_on, checkin_snapshot, lock_patient, meal_entries, recent_checkins, save_checkin
+from ..checkins import (
+    EDITABLE, checkin_on, checkin_snapshot, lock_patient, meal_entries, recent_checkins, save_checkin, window_start,
+)
 from ..database import get_db
 from ..followups import FOLLOWUP_TIMEZONE, followup_for
 from ..models import (
@@ -275,7 +276,12 @@ def get_patient_ctar_plan(
         }
         for d in reversed(recent_days)
     ]
-    streak_days = sum(1 for item in calendar_14d if item["completed"])
+    completed_days = sum(1 for item in calendar_14d if item["completed"])
+    streak_days = 0
+    for item in reversed(calendar_14d):
+        if not item["completed"] or item["date"] != window_start(today, streak_days + 1):
+            break
+        streak_days += 1
 
     return {
         "patient_id": patient.id,
@@ -287,6 +293,8 @@ def get_patient_ctar_plan(
         "sets_target": sets_target,
         "checkin_date": today,
         "sets_completed_today": current.ctar_sets_completed if current else 0,
+        "checkin_timezone": "Asia/Shanghai", "start_date": window_start(today), "end_date": today,
+        "completed_days": completed_days,
         "reps_per_set": rx.ctar_reps_per_set,
         "hold_sec": rx.ctar_hold_sec,
         "streak_days": streak_days,
@@ -302,11 +310,12 @@ def complete_ctar_set(
 ):
     """14 -> 22 完成一组餐前跟练，达标后返回温暖赞许语与星星日历。"""
     patient = _get_medical_patient_or_404(db, patient_id, current_user)
-    rx = Prescription.active_for_patient(db, patient.id)
+    _require_self_or_family_reporter(db, current_user, patient_id)
+    lock_patient(db, patient.id)
+    rx = Prescription.active_for_patient(db, patient.id, locked=True)
     if rx is None:
         raise HTTPException(status_code=409, detail="请等待医护签发跟练方案。")
     target = rx.ctar_sets_per_day
-    lock_patient(db, patient.id)
     now = utc_now()
     checkin = checkin_on(db, patient.id, cn_date_key(now), locked=True)
     checkin.ctar_sets_completed = min(10, checkin.ctar_sets_completed + 1)
@@ -490,13 +499,12 @@ def get_checkin_history(
     patient = _get_patient_or_404(db, patient_id, current_user)
     if not _can_view_medical_details(db, current_user, patient):
         raise HTTPException(status_code=403, detail="无权查阅逐餐记录")
-    today = cn_datetime(utc_now()).date()
-    start = (today - timedelta(days=days - 1)).isoformat()
-    rows = [row for row in recent_checkins(db, patient_id, today.isoformat()) if row.checkin_date >= start]
+    today = cn_date_key(utc_now())
+    rows = recent_checkins(db, patient_id, today, days)
     entries = meal_entries(db, rows)
     return {
         "patient_id": patient_id, "checkin_timezone": "Asia/Shanghai",
-        "start_date": start, "end_date": today.isoformat(),
+        "start_date": window_start(today, days), "end_date": today,
         "records": [checkin_snapshot(db, row, entries=entries) for row in rows],
     }
 
@@ -553,7 +561,15 @@ def update_daily_checkin(
     changes = body.model_dump(include=set(EDITABLE), exclude_none=True)
     if not changes:
         raise HTTPException(status_code=422, detail="请至少选择一项打卡内容")
+    if body.expected_prescription_version is not None and "ctar_sets_completed" not in changes:
+        raise HTTPException(status_code=422, detail="提交训练组数时才能核对方案版本")
     lock_patient(db, patient_id)
+    if "ctar_sets_completed" in changes:
+        if not include_meals:
+            raise HTTPException(status_code=403, detail="当前账号无权更新跟练方案进度")
+        rx = Prescription.active_for_patient(db, patient_id, locked=True)
+        if rx is None or body.expected_prescription_version not in (None, rx.version_id):
+            raise HTTPException(status_code=409, detail="请刷新并核对当前已签发的跟练方案")
     now = utc_now()
     today = cn_date_key(now)
     if body.checkin_date is not None and body.checkin_date != today:

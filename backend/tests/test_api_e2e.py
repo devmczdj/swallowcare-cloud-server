@@ -4584,7 +4584,7 @@ def test_mobile_capabilities_describe_the_protocol_without_granting_access(clien
     family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=False)
     me = client.get("/api/v1/auth/me", headers=family).json()
     assert me["interaction_capabilities"] == {
-        "checkin_revision": True, "meal_observations": True, "message_replay": True,
+        "checkin_revision": True, "meal_observations": True, "message_replay": True, "training_version": True,
         "ticket_messages": True, "claim_before_resolve": True, "record_cursor": True,
     }
     assert me["linked_patients"][0]["can_view_medical"] is False
@@ -4745,3 +4745,57 @@ def test_mobile_contact_and_playback_receipts_require_actual_actions(client, pha
     monkeypatch.setattr(routes, "utc_now", lambda: datetime(2026, 12, 24, 12, 0, 5))
     assert client.post(url, headers=patient).json() == first
     assert client.get(base + "/home", headers=patient).json()["family_voice_card"]["is_played"]
+
+
+def test_mobile_training_counts_only_calendar_days_and_rejects_obsolete_plans(client, phase1_scope, monkeypatch):
+    from datetime import datetime
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, Prescription
+    from app.routers import hospital, patient
+
+    (org, pid, sn), _ = phase1_scope
+    actor = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    helper = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    restricted = _phase1_user("family", patient_id=pid, device_sn=sn)
+    staff = _phase1_user("nurse", org_id=org, badge=True)
+    for module in (hospital, patient):
+        monkeypatch.setattr(module, "utc_now", lambda: datetime(2027, 1, 13, 16, 3))
+    url = f"/api/v1/patient/{pid}"
+    diary = url + "/checkin"
+    before = client.get(diary, headers=actor).json()
+    body = {"patient_id": pid, "checkin_date": before["checkin_date"], "ctar_sets_completed": 2,
+            "expected_revision": before["revision"], "expected_prescription_version": 1}
+    assert client.put(diary, headers=actor, json=body).status_code == 409
+    assert client.get(diary, headers=actor).json() == before
+    with SessionLocal() as db:
+        db.add(Prescription(patient_id=pid, version_id=1, signed_by_doctor="测试", ctar_sets_per_day=2))
+        for day in ("2026-12-31", "2027-01-01", "2027-01-10", "2027-01-13"):
+            db.add(DailyCheckin(patient_id=pid, checkin_date=day, ctar_sets_completed=2))
+        db.commit()
+    assert client.post(url + "/ctar-complete", headers=staff).status_code == 403
+    assert client.put(diary, headers=restricted, json=body).status_code == 403
+    assert client.put(diary, headers=actor, json=body).status_code == 200
+    assert client.put(diary, headers=actor, json=body).status_code == 409
+    plan = client.get(url + "/ctar-plan", headers=actor).json()
+    profile = client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=staff).json()["home_adherence"]
+    history = client.get(diary + "/history?days=14", headers=helper).json()
+    for view in (plan, profile, history):
+        assert (view["start_date"], view["end_date"]) == ("2027-01-01", "2027-01-14")
+        assert view["checkin_timezone"] == "Asia/Shanghai"
+    assert [row["date"] for row in plan["calendar_14d"]] == [
+        record["checkin_date"] for record in reversed(history["records"])
+    ]
+    assert plan["streak_days"] == 2 and plan["completed_days"] == profile["days_tracked"] == 4
+    assert profile["ctar_adherence_pct"] == 100
+    old = client.get(diary, headers=helper).json()
+    with SessionLocal() as db:
+        db.add(Prescription(patient_id=pid, version_id=2, signed_by_doctor="测试", ctar_sets_per_day=3))
+        db.commit()
+    edit = {**body, "expected_revision": old["revision"], "ctar_sets_completed": 3, "lunch_done": True}
+    assert client.put(diary, headers=helper, json=edit).status_code == 409
+    assert client.get(diary, headers=actor).json() == old
+    edit["expected_prescription_version"] = 2
+    assert client.put(diary, headers=helper, json=edit).status_code == 200
+    updated = client.get(url + "/ctar-plan", headers=actor).json()
+    assert updated["version_id"] == 2 and updated["sets_completed_today"] == 3
+    assert updated["streak_days"] == updated["completed_days"] == 1

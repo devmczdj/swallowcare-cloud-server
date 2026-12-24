@@ -134,6 +134,9 @@ class DailyCheckinUpdateRequest(BaseModel):
                                        description="可选，读取打卡时的北京时间日期。跨日时返回 409。")
     expected_revision: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$",
                                             description="可选，沿用最近读取的 revision 防止覆盖另一台设备的更新。")
+    expected_prescription_version: Optional[int] = Field(
+        default=None, gt=0, strict=True, description="提交训练组数时，传入跟练方案的 version_id。",
+    )
     breakfast_done: Optional[bool] = None
     snack_done: Optional[bool] = None
     lunch_done: Optional[bool] = None

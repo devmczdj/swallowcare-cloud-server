@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from hashlib import sha256
 from typing import Optional
 
@@ -46,15 +47,22 @@ def blank_checkin(patient_id: int, day: str) -> DailyCheckin:
     )
 
 
-def recent_checkins(db: Session, patient_id: int, through: str) -> list[DailyCheckin]:
-    """Use the latest state per recorded day without modifying historical duplicates."""
+def window_start(through: str, days: int = 14) -> str:
+    return (date.fromisoformat(through) - timedelta(days=days - 1)).isoformat()
+
+
+def recent_checkins(db: Session, patient_id: int, through: str, days: int = 14) -> list[DailyCheckin]:
+    """One row per recorded day in the requested calendar window. Never fill gaps with older days."""
     ranked = db.query(
         DailyCheckin.id,
         func.row_number().over(partition_by=DailyCheckin.checkin_date, order_by=_newest()).label("position"),
-    ).filter(DailyCheckin.patient_id == patient_id, DailyCheckin.checkin_date <= through).subquery()
+    ).filter(
+        DailyCheckin.patient_id == patient_id,
+        DailyCheckin.checkin_date.between(window_start(through, days), through),
+    ).subquery()
     return (
         db.query(DailyCheckin).join(ranked, ranked.c.id == DailyCheckin.id)
-        .filter(ranked.c.position == 1).order_by(DailyCheckin.checkin_date.desc()).limit(14).all()
+        .filter(ranked.c.position == 1).order_by(DailyCheckin.checkin_date.desc()).limit(days).all()
     )
 
 
