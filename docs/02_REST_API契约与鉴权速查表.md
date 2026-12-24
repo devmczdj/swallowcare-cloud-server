@@ -1,6 +1,6 @@
 # 咽安护（SwallowCare）云端 REST API 契约与鉴权速查表
 
-> 启动本地服务后，可随时访问 `http://127.0.0.1:8000/docs` 查看交互式 Swagger UI，或请求 `http://127.0.0.1:8000/openapi.json` 导出最新机器可读 OpenAPI 3.0 Schema。
+> 启动本地服务后，可随时访问 `http://127.0.0.1:8000/docs` 查看交互式 Swagger UI，或请求 `http://127.0.0.1:8000/openapi.json` 导出当前版本的 OpenAPI 定义。
 
 ---
 
@@ -10,9 +10,25 @@
 | 调用方 | HTTP 请求头 | 配置项 / 获取方式 | 适用路由范围 |
 | :--- | :--- | :--- | :--- |
 | **PC 上位机临床工作站** | `X-Workstation-Key: <key>` | 环境变量 `WORKSTATION_API_KEY`（开发有默认值，生产须配置独立密钥） | 工作站上传及结果接口、`/api/v1/streams` 的业务接口（算法契约公开）、V2.0 `/api/v1/devices/telemetry/ingest`（默认关闭） |
-| **小程序四域用户 / Web 管理员** | `Authorization: Bearer <jwt>` | 调用 `POST /api/v1/auth/wx-login` 换取 JWT（含 `role`: `patient` \| `family` \| `doctor` \| `slp` \| `nurse` \| `admin` \| `researcher`） | `/api/v1/auth/*`, `/devices/*`, `/patient/*`, `/family/*`, `/hospital/*`, `/admin/*`, `/portal/*` |
+| **小程序用户 / Web 医护与管理员** | `Authorization: Bearer <jwt>` | 调用 `POST /api/v1/auth/login` 换取 JWT（含 `role`: `patient` \| `family` \| `doctor` \| `slp` \| `nurse` \| `admin` \| `researcher`） | `/api/v1/auth/*`, `/devices/*`, `/patient/*`, `/family/*`, `/hospital/*`, `/admin/*`, `/portal/*` |
 
-### 2. 标准 HTTP 响应码约定
+### 2. 真机与 Web 登录
+
+微信小程序联调使用 `https://api.swallowlab.cn`，Web 使用页面同源的 `/api`。用户同意后提交一次 `POST /api/v1/auth/login`，请求类型为 `application/json`。下例包含占位值。
+
+```json
+{
+  "username": "<分配的账号>",
+  "password": "<对应的密码>",
+  "accept_consent": true
+}
+```
+
+成功后取响应中的 `access_token`，后续业务请求使用 `Authorization: Bearer <access_token>`。同意字段为 `false` 时返回 `400`，账号或密码错误返回 `401`。切勿把口令和令牌放进 URL、截图或共享日志。
+
+[生产环境的微信登录](../backend/app/routers/auth.py) 仍待接入 `jscode2session`。`POST /api/v1/auth/wx-login` 在通过隐私同意校验后，`demo_role` 返回 `403`，`wx_code` 在未配置 `WECHAT_APP_SECRET` 时返回 `503`，已配置时仍返回 `501`。密钥只保留在服务端。域名及工具设置见 [小程序联调](../backend/DEPLOY_TENCENT_CLOUD.md)。
+
+### 3. 标准 HTTP 响应码约定
 - `200 / 201`：业务成功（幂等重试命中时返回 `200` 且含 `"deduplicated": true`）
 - `400`：请求参数业务校验不合法
 - `401`：缺失或无效的 `Bearer JWT` / `X-Workstation-Key`
@@ -52,7 +68,8 @@
 ### 4. 认证合规与设备接入（`routers/auth.py`, `routers/devices.py`）
 | Method | Path | 鉴权 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/auth/wx-login` | 公开 | 微信 code 登录（开发环境支持 `demo_role` 快捷签发各角色测试 Token） |
+| `POST` | `/api/v1/auth/login` | 公开 | 账号密码登录，隐私同意后返回访问令牌和用户资料 |
+| `POST` | `/api/v1/auth/wx-login` | 公开 | 开发环境可用 `demo_role` 和测试 code。生产状态见第一节 |
 | `GET` | `/api/v1/auth/me` | 全登录角色 | 获取当前用户信息、绑定患者与隐私设置；患者本人账号额外返回 `profile`（出生年份资料） |
 | `PATCH` | `/api/v1/auth/me/profile` | 仅患者本人绑定账号 | 在个人资料中补录或更正出生年份（1920–2020）；家属与医护返回 `403` |
 | `POST` | `/api/v1/auth/accept-self-invite` | 公开（一次性邀请码 + 微信 code） | 接受主照护人生成的本人邀请，创建 `role=patient` 账号并建立本人绑定；请求体必须包含非空 `wx_code` |
@@ -68,7 +85,41 @@
 | **家属看护端（域 2）** | `/api/v1/family/*` | 远程看护看板、恢复趋势、异常告警多亲属防重拨抢单回执（并发冲突 `409`）、增稠粉动态算勺器、粤语/普通话亲情语音叮嘱 |
 | **临床医护端（域 3）** | `/api/v1/hospital/*` | 姓名强制脱敏分诊台（如 `张*国`）、客观评估总览、5s 降采样四通道波形切片复核双签、在线签发 IDDSI + CTAR 处方（实时联动患者与家属端）、床旁 WST/V-VST/FOIS 量表与 MDT 工单 |
 
-### 6. 患者资料补录、自评与家属代填
+### 6. 临床分诊、复诊与 MDT 工单
+
+下列临床接口需携带 JWT，仅允许通过工牌核验的 `doctor`、`slp`、`nurse` 或管理员调用。服务端按当前账号的授权范围读取数据，前端诊区筛选只会缩小查询范围。
+
+**分诊和复诊日程** · `GET /api/v1/hospital/triage?daily_monitoring=true&include_followups=true`
+
+- 保留原有 `kpi` 和 `patients`。`daily_monitoring=true` 提供服务端的 `monitoring_date` 和当日监测数据，`include_followups=true` 额外返回 `followup_timezone: "Asia/Shanghai"` 及每位患者的 `followup`。省略后一个开关时不增加复诊字段。
+- 例如 `{"date":"2027-01-03","time":"09:00","source":"prescription","version":2}`。只填日期时 `time` 为 `null`。日期以北京时间解释，客户端直接按日历日比较。
+- 最新有效且已签的处方优先，以版本号和记录 ID 降序确定。缺失日期、非法日期或历史自由文本均返回 `date: null` 和 `time: null`，供医护核对。保留来源和版本，不返回原始自由文本，也不回退到较旧的日期。
+- 无有效已签处方时，使用档案 `next_followup_at` 的 UTC 时间，转换后返回 `source: "profile"` 和 `version: null`。两者都没有时 `followup` 为 `null`。历史处方记录保留原值。
+- 新签发处方的 `followup_date` 建议填 `YYYY-MM-DD HH:MM` 或 `YYYY-MM-DD`，省略时留空。计划日已过只表示时间关系，不能据此判定到诊或失约。
+
+**工单分页** · 默认 `GET /api/v1/hospital/mdt-tickets` 返回最近至多 30 条。添加 `?include_pagination=true` 可取得首屏分页元数据。筛选和翻页使用只读 `POST /api/v1/hospital/mdt-tickets/query`，将患者内部 ID 放在请求体中。
+
+```json
+{
+  "patient_ids": [12, 18],
+  "stage": "WAIT_NURSE",
+  "page": 1,
+  "page_size": 20
+}
+```
+
+| 字段 | 语义 |
+| --- | --- |
+| `patient_ids` | 允许省略或传 `null`，表示当前账号的完整授权范围。正整数数组最多 10000 项，按授权交集过滤，`[]` 只返回空结果。使用 `patient_id` 而非展示编号 |
+| `stage` | 可省略或传 `null`。可选 `WAIT_SLP`、`WAIT_DOCTOR`、`WAIT_NURSE`、`CLOSED` |
+| `page`、`page_size` | 从第 1 页开始，默认每页 30 条，可设 1–100。超出末页时返回最后一页，空结果返回第 1 页 |
+| `snapshot_id` | 首次查询省略，继续翻页时传上一页的 `pagination.snapshot_id`。新插入的工单在刷新后显示。工单状态和权限仍会随请求重新检查 |
+
+先筛选再按 `created_at` 与 `id` 降序分页。`total` 仍是本页条数，`pagination.matching_total` 才是符合全部筛选条件的条数。`pagination` 还包含 `page`、`page_size` 和 `snapshot_id`。未限定患者集合时，`pagination.by_patient` 提供有待办的患者 ID 和相应的 `pending_total`、`pending_high_risk`。
+
+`pending_total` 与 `pending_high_risk` 覆盖所选患者范围的全部待办和其中的高风险复核，独立于阶段筛选及页码。服务端会对每次查询重新鉴权。
+
+### 7. 患者资料补录、自评与家属代填
 
 | Method | Path | 鉴权 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -97,7 +148,7 @@
 
 ## 三、时间字段与小程序兼容约定
 
-- 后端数据库统一存储无时区 UTC；机器可读时间字段统一返回 ISO 8601 并以 `Z` 结尾。
+- 普通时间戳以无时区 UTC 存储，机器字段以 ISO 8601 和 `Z` 返回。处方复诊日期和日程的 `date`、`time` 是北京时间的日历值，见上文。
 - 临床控制台、旧数据中心和 coss UI 负责转换为 `Asia/Shanghai` 后显示。
 - 为避免破坏已有小程序，下列展示字段保持旧格式，同时新增 `_iso` 机器字段：
 

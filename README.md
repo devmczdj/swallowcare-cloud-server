@@ -4,7 +4,9 @@
 
 ---
 
-> **当前开发状态**：上游四通道采集设备为课题组样机；**PC 信号分析上位机尚未开发（in development / from scratch）**；本仓库云端平台**已上线并开源**（https://swallowlab.cn，当前 68 项 pytest 全绿）。另有并行硬件研究路线：面向四通道吞咽采集的下一代低功耗专用模拟前端/SoC（in research）。
+> **当前开发状态**：上游四通道采集设备为课题组样机；**PC 信号分析上位机尚未开发（in development / from scratch）**；本仓库云端平台**已上线并开源**（https://swallowlab.cn）。另有并行硬件研究路线：面向四通道吞咽采集的下一代低功耗专用模拟前端/SoC（in research）。
+
+**临床工作台预览** · 参阅 [OpenMRS 3 功能对照与验收](./docs/03_OpenMRS3对照与验收.md)、[本地启动和浏览器测试](./coss-ui/README.md) 及 [正式域名和小程序联调](./backend/DEPLOY_TENCENT_CLOUD.md)。新版 `/preview/` 独立构建，现有 `/web/` 和 `/console/` 保留。分支代码需由维护者合并、构建、部署后才会影响线上页面。
 
 ## 一、系统定位与 V1.0 架构红线
 
@@ -43,6 +45,8 @@ swallowcare-cloud-server/
 │   │   ├── schemas.py                     # Pydantic v2 请求/响应数据契约
 │   │   ├── security.py                    # JWT 签发校验与密码/令牌安全工具
 │   │   ├── simulator.py                   # 轻量启动期演示数据（SEED_DEMO_DATA=1 时才写入）
+│   │   ├── clinical_queue.py              # 按授权范围批量读取分诊、评估与复核数据
+│   │   ├── followups.py                   # 已签处方和档案中的复诊日期
 │   │   ├── clinical_seed.py               # 主临床演示数据集（仅本地 SQLite）
 │   │   └── routers/                       # 模块化业务路由（workstation / admin / auth / devices / patient / family / hospital / v1_portal / streams）
 │   ├── sdk/
@@ -65,12 +69,15 @@ swallowcare-cloud-server/
 │   ├── index.html
 │   ├── styles.css
 │   └── app.js
-├── coss-ui/                               # 开发中预览版数据中心（React + Vite + Tailwind v4 + coss UI）
+├── clinical_web/                          # 临床控制台（挂载于 /console/）
+├── coss-ui/                               # 临床工作台与数据中心（React + Vite，Nginx 挂载于 /preview/）
+│   ├── e2e/                               # 独立临时数据库与 Playwright 交互测试
 │   ├── src/                               # 页面、组件与实时 API 适配
 │   └── README.md                          # 启动方式与迁移边界
 └── docs/                                  # 服务端协作规范、REST API 契约与数据库血缘图
     ├── 01_云端架构与团队协作边界.md
     ├── 02_REST_API契约与鉴权速查表.md
+    ├── 03_OpenMRS3对照与验收.md
     └── diagrams/
         ├── 01_SwallowCare_EndToEnd_Data_Architecture.html
         └── 02_SwallowCare_Data_Lineage_and_DB_Map.html
@@ -83,12 +90,13 @@ swallowcare-cloud-server/
 ### 方式 1：使用根目录一键脚本（推荐，macOS / Linux）
 
 ```bash
+# 需要带 hashlib.scrypt 的 Python。首次安装可通过 SWALLOWCARE_PYTHON 指定解释器
 chmod +x ./start_server.sh
 
 # 1. 自动创建 backend/.venv 虚拟环境、安装依赖并启动服务（默认 127.0.0.1:8000）
 ./start_server.sh
 
-# 2. 另开终端：运行全套端到端自动化测试（当前 68 项 pytest，验证 RBAC 隔离、SHA-256 校验、跨端同步闭环）
+# 2. 另开终端：运行全套端到端自动化测试（验证 RBAC 隔离、SHA-256 校验、跨端同步闭环）
 ./start_server.sh --test
 
 # 3. 另开终端：模拟 PC 上位机向云端推送一次真实格式的原始文件与吞咽评估结果
@@ -108,12 +116,13 @@ python3 -m venv .venv
 # 启动开发服务器（零配置默认使用本地 SQLite）
 # 如需轻量演示数据，请显式设置 SEED_DEMO_DATA=1
 SEED_DEMO_DATA=1 \
-.venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+.venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 启动后可直接访问：
 - **当前演示版云端管理后台**：`http://127.0.0.1:8000/web/`
-- **coss UI 新版数据中心（开发预览）**：运行 `./start_coss_ui.sh`，默认把 `/api` 代理到 `http://127.0.0.1:8000`
+- **临床控制台** · `http://127.0.0.1:8000/console/`
+- **coss UI 临床工作台与数据中心（开发预览）**：运行 `./start_coss_ui.sh`，默认把 `/api` 代理到 `http://127.0.0.1:8000`
 - **Swagger / OpenAPI 交互文档**：`http://127.0.0.1:8000/docs`（JSON 契约导出：`http://127.0.0.1:8000/openapi.json`）
 - **云端汇总台账接口**：`http://127.0.0.1:8000/api/v1/cloud-hub/summary`
 - **系统健康与架构自检接口**：`http://127.0.0.1:8000/health`
@@ -148,16 +157,12 @@ cd backend
 
 ---
 
-## 五、生产环境 Docker 一键部署（MySQL 8 + FastAPI + Nginx HTTPS）
+## 五、生产部署与微信小程序联调
 
-详见 [`backend/DEPLOY_TENCENT_CLOUD.md`](./backend/DEPLOY_TENCENT_CLOUD.md)：
+按照 [腾讯云部署手册](./backend/DEPLOY_TENCENT_CLOUD.md) 构建 `coss-ui/dist`，保留服务器的 `.env`、两套证书及持久化数据。Compose 依赖相邻的三个 Web 目录。小程序使用 `https://api.swallowlab.cn`，Web 使用同源 `/api`。
 
 ```bash
-cd backend
-cp .env.example .env
-# 修改 .env 中的 JWT_SECRET_KEY、WORKSTATION_API_KEY、MYSQL_PASSWORD 等生产密钥
-# 将 SSL 证书 fullchain.pem / privkey.pem 放入 backend/certs/，并更新 nginx/swallowcare.conf 域名
-docker compose up -d --build
+curl -fsS https://api.swallowlab.cn/health
 ```
 
 ---
@@ -168,7 +173,7 @@ docker compose up -d --build
 2. **模块分工隔离**：
    - 云端管理台与院级组织管理：聚焦 `cloud_web/`、`backend/app/routers/admin.py` 与 `/api/v1/cloud-hub/summary`；
    - 小程序四域与上位机网关接口：聚焦 `backend/app/routers/{auth,devices,patient,family,hospital,workstation,v1_portal}.py`；
-3. **提交前必跑测试**：每次修改路由或模型后，请执行 `./start_server.sh --test`（当前 68 项 pytest）确保全套 E2E 测试 100% 通过后再提交 PR / Push。
+3. **提交前必跑测试**：每次修改路由或模型后，请执行 `./start_server.sh --test` 和 `git diff --check`。工作台改动另跑 [前端测试](./coss-ui/README.md)。
 
 ---
 
