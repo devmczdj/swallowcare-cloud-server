@@ -8,6 +8,8 @@
 
 **临床工作台预览** · 参阅 [OpenMRS 3 功能对照与验收](./docs/03_OpenMRS3对照与验收.md)、[本地启动和浏览器测试](./coss-ui/README.md) 及 [正式域名和小程序联调](./backend/DEPLOY_TENCENT_CLOUD.md)。新版 `/preview/` 独立构建，现有 `/web/` 和 `/console/` 保留。分支代码需由维护者合并、构建、部署后才会影响线上页面。
 
+**小程序三端联调**　从[接入顺序、请求示例和真机验收清单](./docs/04_小程序三端联调与验收.md)开始。当前分支支持本人逐餐记录、家属跟进与医护回访。升级前请先阅读[数据库迁移与回退说明](./backend/sql/README.md)。小程序的监测记录与报告仍为只读。
+
 ## 一、系统定位与 V1.0 架构红线
 
 ```text
@@ -78,6 +80,7 @@ swallowcare-cloud-server/
     ├── 01_云端架构与团队协作边界.md
     ├── 02_REST_API契约与鉴权速查表.md
     ├── 03_OpenMRS3对照与验收.md
+    ├── 04_小程序三端联调与验收.md
     └── diagrams/
         ├── 01_SwallowCare_EndToEnd_Data_Architecture.html
         └── 02_SwallowCare_Data_Lineage_and_DB_Map.html
