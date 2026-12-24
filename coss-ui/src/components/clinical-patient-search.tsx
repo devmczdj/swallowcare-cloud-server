@@ -87,7 +87,9 @@ export function GlobalPatientSearchDialog(
       if (open && !toggle) return
       if (
         !open &&
-        document.querySelector('[role="dialog"],[role="alertdialog"]')
+        Array.from(
+          document.querySelectorAll('[role="dialog"],[role="alertdialog"]')
+        ).some((dialog) => dialog.getClientRects().length > 0)
       )
         return
       event.preventDefault()

@@ -1,0 +1,282 @@
+import { expect, test, type Page } from "@playwright/test"
+
+const preview = "/preview/?lang=zh"
+
+async function signIn(page: Page, url = preview, username = "dr_li") {
+  await page.goto(url)
+  const user = page.locator("#admin-username")
+  await user.fill(username)
+  await user.press("Enter")
+  await page.locator("#admin-password").fill(process.env.SWALLOWCARE_E2E_LOGIN!)
+  await page.locator("#admin-consent").check()
+  await page.locator("#admin-login-form button[type=submit]").click()
+  await expect(page.locator("[data-app-header]")).toBeVisible()
+  if (username === "dr_li") {
+    await page.getByRole("button", { name: /确认切换|Confirm switch/ }).click()
+  }
+}
+
+async function expectNoHorizontalOverflow(page: Page) {
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth
+    )
+  ).toBeLessThanOrEqual(1)
+}
+
+test("all three public entries show the filing link before login", async ({
+  page,
+}) => {
+  for (const url of ["/web/", "/console/", preview]) {
+    await page.goto(url)
+    const filing = page.getByRole("link", {
+      name: "京ICP备2026092562号-1",
+      exact: true,
+    })
+    await expect(filing).toBeVisible()
+    await expect(filing).toHaveAttribute("href", "https://beian.miit.gov.cn/")
+    await expect(filing).toHaveAttribute("rel", /noreferrer/)
+  }
+})
+
+test("credentials stay local until consent and clear on account change", async ({
+  page,
+}) => {
+  const requests: string[] = []
+  page.on("request", (r) => {
+    if (r.method() === "POST") requests.push(new URL(r.url()).pathname)
+  })
+  await page.goto(preview)
+  const user = page.locator("#admin-username")
+  const password = page.locator("#admin-password")
+  const consent = page.locator("#admin-consent")
+  const submit = page.locator("#admin-login-form button[type=submit]")
+  await expect(page.locator("[data-app-shell]")).toHaveCount(0)
+  await user.fill(" dr_li ")
+  await user.press("Enter")
+  await password.fill("incorrect")
+  await page.getByRole("button", { name: "显示密码" }).click()
+  await expect(password).toHaveAttribute("type", "text")
+  await page.getByRole("button", { name: "隐藏密码" }).click()
+  await submit.click()
+  await expect(page.getByRole("alert")).toBeVisible()
+  expect(requests).toEqual([])
+  await consent.check()
+  await submit.click()
+  await expect(password).toHaveValue("")
+  expect(requests).toEqual(["/api/v1/auth/login"])
+  await password.fill("draft")
+  await page.getByRole("button", { name: "切换账号" }).click()
+  await user.fill("rn_lin")
+  await user.press("Enter")
+  await expect(password).toHaveValue("")
+  await expect(consent).not.toBeChecked()
+})
+
+test("location, masked search and keyboard navigation use only the loaded queue", async ({
+  page,
+}) => {
+  await signIn(page)
+  await page.getByRole("button", { name: "切换当前执业诊区" }).first().click()
+  await page
+    .getByRole("radio")
+    .filter({ hasText: "WS-REHAB-01" })
+    .last()
+    .click()
+  await page.getByRole("button", { name: "确认切换" }).click()
+  const quick = page.getByRole("button", { name: "全局患者速搜", exact: true })
+  const dialog = page.getByRole("dialog", { name: "全局临床患者速搜" })
+  const input = dialog.getByRole("combobox", { name: /搜索患者编号/ })
+  const rows = dialog.locator("[role=option]")
+  await quick.click()
+  await expect(rows).toHaveCount(3)
+  const requests: string[] = []
+  page.on("request", (r) => {
+    if (r.url().includes("/api/")) requests.push(new URL(r.url()).pathname)
+  })
+  await input.fill("＃１００２")
+  await expect(rows).toHaveCount(0)
+  await dialog.getByRole("button", { name: "查看全部诊区" }).click()
+  await expect(rows).toHaveCount(1)
+  await input.dispatchEvent("keydown", {
+    key: "Enter",
+    isComposing: true,
+    bubbles: true,
+  })
+  await expect(dialog).toBeVisible()
+  await input.fill("Ⅰ 级")
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText("#1005")
+  await input.fill("")
+  await dialog.getByRole("button", { name: "全部结果与筛选" }).click()
+  await expect(rows).toHaveCount(6)
+  await dialog.getByLabel("按分级筛选").selectOption("II")
+  await expect(rows).toHaveCount(2)
+  await dialog.getByRole("button", { name: "有待办工单" }).click()
+  await expect(rows).toHaveCount(0)
+  await dialog.getByRole("button", { name: "重置筛选" }).click()
+  await expect(rows).toHaveCount(6)
+  await input.press("Escape")
+  await expect(dialog).toBeHidden()
+  await page.keyboard.press("/")
+  await expect(rows).toHaveCount(3)
+  await input.press("ArrowDown")
+  const selected = await dialog.locator("[aria-selected=true]").innerText()
+  expect(requests).toEqual([])
+  await input.press("Enter")
+  await expect(page.getByLabel("复制患者编号").first()).toBeVisible()
+  await page.keyboard.press("Control+k")
+  await expect(rows.first()).toContainText(selected.match(/#\d+/)![0])
+  await dialog.getByRole("button", { name: "清除最近查看" }).click()
+  await expect(
+    dialog.getByRole("button", { name: "清除最近查看" })
+  ).toHaveCount(0)
+})
+
+test("a chart returns to its filtered schedule, including on a narrow display", async ({
+  page,
+}) => {
+  await signIn(page, preview + "&view=followups")
+  const agenda = page.locator("[data-followup-agenda]")
+  const patients = agenda.locator("li button")
+  await expect(patients.first()).toBeVisible()
+  const code = (await patients.first().innerText()).match(/#\d+/)![0]
+  const query = agenda.getByRole("searchbox")
+  await query.fill(code)
+  await expect(patients).toHaveCount(1)
+  await patients.first().click()
+  await expect(page.getByLabel("复制患者编号").first()).toBeVisible()
+  expect(decodeURIComponent(page.url())).not.toContain(code)
+  await page.getByRole("button", { name: "返回复诊日程" }).first().click()
+  await expect(query).toHaveValue(code)
+  await query.fill("")
+  await page.setViewportSize({ width: 360, height: 780 })
+  await agenda.locator("button[aria-label*='计划复诊']").nth(3).click()
+  await expect(agenda.locator("input[type=date]")).toHaveValue(
+    /\d{4}-\d{2}-\d{2}/
+  )
+  await agenda.getByRole("button", { name: "清除日期" }).click()
+  await expect(patients.first()).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+})
+
+test("English dark mode works with the deployed base path", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" })
+  await signIn(page, "/preview/?view=followups&lang=en")
+  await expect(page.locator("html")).toHaveClass(/dark/)
+  await expect(page.locator("[data-followup-agenda]")).toContainText("Beijing")
+  await page
+    .getByRole("button", { name: "Patient quick search", exact: true })
+    .click()
+  await page.getByRole("button", { name: "All results and filters" }).click()
+  await expect(page.getByLabel("Filter by grade")).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+})
+
+test("older API still shows the queue without making up a schedule", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/hospital/triage**", async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    delete json.followup_timezone
+    for (const patient of json.patients) delete patient.followup
+    await route.fulfill({ response, json })
+  })
+  await signIn(page, preview + "&view=followups")
+  await expect(page.getByText("当前服务端未提供复诊日程。")).toBeVisible()
+  await expect(page.locator("[data-followup-agenda]")).toHaveCount(0)
+  await page.getByRole("button", { name: "返回分诊队列" }).first().click()
+  await expect(
+    page.getByRole("heading", { name: "MDT 临床分诊队列" })
+  ).toBeVisible()
+})
+
+test("a hidden mobile drawer does not block keyboard search", async ({
+  page,
+}) => {
+  await signIn(page, preview + "&view=followups")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator("[data-followup-agenda] li button").first().click()
+  const openRx = page.getByRole("button", { name: "开处方", exact: true })
+  await expect(openRx).toBeVisible()
+  await page.keyboard.press("Control+k")
+  await expect(
+    page.getByRole("dialog", { name: "全局临床患者速搜" })
+  ).toBeVisible()
+  await page.keyboard.press("Escape")
+  await openRx.click()
+  await expect(page.locator("#rx-followup")).toBeVisible()
+  await page.keyboard.press("Control+k")
+  await expect(
+    page.getByRole("dialog", { name: "全局临床患者速搜" })
+  ).toHaveCount(0)
+})
+
+test("a local signed plan refreshes the chart and schedule in Beijing time", async ({
+  page,
+}) => {
+  await signIn(page, preview + "&view=followups")
+  const agenda = page.locator("[data-followup-agenda]")
+  const row = agenda.locator("li button").filter({ hasText: "#1001" })
+  await row.click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole("button", { name: "开处方", exact: true }).click()
+  const dateInput = page.locator("#rx-followup")
+  const day = new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10)
+  await dateInput.fill(day + "T00:15")
+  await page.getByRole("button", { name: "关闭临床工作区" }).click()
+  await page.getByRole("button", { name: "继续编辑" }).click()
+  await expect(dateInput).toHaveValue(day + "T00:15")
+  const signed = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/v1/hospital/prescriptions") &&
+      r.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "签发新版本处方并同步四域" }).click()
+  const response = await signed
+  expect(response.status()).toBe(200)
+  expect(response.request().postDataJSON().followup_date).toBe(day + " 00:15")
+  await expect(
+    page.getByText(day + " 00:15", { exact: false }).first()
+  ).toBeAttached()
+  await page.getByRole("button", { name: "关闭临床工作区" }).click()
+  await page.getByRole("button", { name: "返回复诊日程" }).first().click()
+  await expect(row).toContainText(day)
+  await expect(row).toContainText("00:15")
+  await expect(row).toContainText("处方 v" + (await response.json()).version_id)
+})
+
+test("expanded results are paged, and a new search starts on page one", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/hospital/triage**", async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const extra = json.patients.map((patient: object, index: number) => ({
+      ...patient,
+      patient_id: 9800 + index,
+      patient_code: "#" + (9800 + index),
+    }))
+    json.patients.push(...extra)
+    await route.fulfill({ response, json })
+  })
+  await signIn(page)
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.getByRole("button", { name: "全局患者速搜", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "全局临床患者速搜" })
+  const rows = dialog.locator("[role=option]")
+  await expect(rows).toHaveCount(5)
+  await dialog.getByRole("button", { name: "全部结果与筛选" }).click()
+  await expect(rows).toHaveCount(8)
+  await dialog.getByRole("button", { name: "下一页" }).click()
+  await expect(rows).toHaveCount(4)
+  await expect(dialog.getByRole("button", { name: "下一页" })).toBeDisabled()
+  await dialog.getByRole("combobox", { name: /搜索患者编号/ }).fill("#1001")
+  await expect(rows).toHaveCount(1)
+  await dialog.getByRole("button", { name: "清空搜索" }).click()
+  await expect(dialog.getByRole("button", { name: "上一页" })).toBeDisabled()
+  await expectNoHorizontalOverflow(page)
+})
