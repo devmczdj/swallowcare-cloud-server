@@ -1035,4 +1035,13 @@ export const enMessages: Record<string, string> = {
   显示密码: "Show password",
   继续: "Continue",
   "登录仅在当前标签页有效。": "Your session is limited to this tab.",
+  "编号、脱敏姓名、诊断或设备号": "ID, masked name, diagnosis or device",
+  仅当前诊区: "Current location only",
+  按分级筛选: "Filter by grade",
+  全部分级: "All grades",
+  清除最近查看: "Clear history",
+  "没有匹配的患者，请调整关键词或筛选条件。":
+    "No matches. Try different keywords or filters.",
+  返回速搜: "Quick search",
+  全部结果与筛选: "All results and filters",
 }

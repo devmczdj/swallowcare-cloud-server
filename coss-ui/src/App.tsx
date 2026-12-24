@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react"
 
+import { GlobalPatientSearchDialog } from "@/components/clinical-patient-search"
 import { ClinicalFollowups } from "@/components/clinical-followups"
 import { initialFollowupView } from "@/lib/followups"
 import { AccountMenu } from "@/components/account-menu"
@@ -17,7 +18,6 @@ import { SiteRegistration } from "@/components/site-registration"
 import { GuideDialog } from "@/components/app-dialogs"
 import {
   AppSwitcherMenu,
-  GlobalPatientSearchDialog,
   LocationPickerDialog,
   LocationTriggerButton,
   ResearchExportDialog,
@@ -85,6 +85,7 @@ import {
 } from "@/components/ui/tooltip"
 import {
   buildClinicalLocations,
+  clearRecentPatientIds,
   clearSessionClinicalState,
   fetchMdtTickets,
   fetchTriage,
@@ -1008,6 +1009,10 @@ export function App() {
                       requestSafeAction(() => openPatientChart(nextPid))
                     }
                     recentPatientIds={recentPatientIds}
+                    onClearRecent={() => {
+                      clearRecentPatientIds()
+                      setRecentPatientIds([])
+                    }}
                   />
                 )}
                 <Tooltip>

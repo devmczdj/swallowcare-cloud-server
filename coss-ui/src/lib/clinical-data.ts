@@ -619,27 +619,81 @@ export function sortTriagePatients(
   })
 }
 
+function searchKey(text: string): string {
+  return text.normalize("NFKC").toLowerCase().trim()
+}
+
 export function searchClinicalPatients(
   patients: TriagePatient[],
   query: string
 ): TriagePatient[] {
-  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const tokens = searchKey(query)
+    .replace(/(^|\s)(i{1,3}|iv)\s+级(?=\s|$)/g, "$1$2级")
+    .split(/\s+/)
+    .filter(Boolean)
   if (!tokens.length) return patients
+  const grades: string[] = []
+  const codes: string[] = []
+  const terms: string[] = []
+  for (const token of tokens) {
+    const grade = /^(i{1,3}|iv)级?$/.exec(token)
+    if (grade) grades.push(grade[1])
+    else if (token.startsWith("#")) codes.push(token)
+    else terms.push(token)
+  }
   return patients.filter((patient) => {
-    const haystack = [
-      patient.patientCode,
-      patient.maskedName,
-      patient.diagnosis,
-      patient.deviceSn,
-      patient.hospitalName,
-      patient.mdtGroup,
-      patient.workstationId,
-      patient.currentGrade,
-    ]
-      .join(" ")
-      .toLowerCase()
-    return tokens.every((token) => haystack.includes(token))
+    if (grades.some((g) => g !== patient.currentGrade.toLowerCase()))
+      return false
+    if (codes.some((c) => !searchKey(patient.patientCode).includes(c)))
+      return false
+    if (!terms.length) return true
+    // Only match fields visible to the current user, including the translated diagnosis.
+    const haystack = searchKey(
+      [
+        patient.patientCode,
+        patient.maskedName,
+        patient.diagnosis,
+        translate(patient.diagnosis),
+        patient.deviceSn,
+        patient.hospitalName,
+        patient.mdtGroup,
+        patient.workstationId,
+      ].join(" ")
+    )
+    return terms.every((term) => haystack.includes(term))
   })
+}
+
+export type PatientSearchFilter = {
+  grade: string
+  pendingOnly: boolean
+}
+
+export function patientSearchResults(
+  pool: TriagePatient[],
+  query: string,
+  recentIds: number[],
+  filters: PatientSearchFilter
+) {
+  const matches = searchClinicalPatients(pool, query).filter(
+    (patient) =>
+      (!filters.grade || patient.currentGrade === filters.grade) &&
+      (!filters.pendingOnly || patient.pendingTickets > 0)
+  )
+  const key = searchKey(query).replace(/^#/, "")
+  if (key) {
+    // An exact patient ID precedes a partial ID or a coincidental device match.
+    const exact = matches.findIndex(
+      (p) => searchKey(p.patientCode).replace(/^#/, "") === key
+    )
+    if (exact > 0) matches.unshift(...matches.splice(exact, 1))
+    return matches
+  }
+  const recentSet = new Set(recentIds)
+  const recent = [...recentSet]
+    .map((id) => matches.find((p) => p.patientId === id))
+    .filter((p): p is TriagePatient => Boolean(p))
+  return [...recent, ...matches.filter((p) => !recentSet.has(p.patientId))]
 }
 
 export function filterTriagePatients(
@@ -873,6 +927,14 @@ export function clearSessionClinicalState(): void {
     sessionStorage.removeItem(LOCATION_STORAGE_KEY)
   } catch {
     // Ignore private-browsing or quota errors.
+  }
+}
+
+export function clearRecentPatientIds(): void {
+  try {
+    sessionStorage.removeItem(RECENT_PATIENTS_KEY)
+  } catch {
+    // The caller still clears the in-memory history when storage is disabled.
   }
 }
 

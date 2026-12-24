@@ -6,6 +6,7 @@ import {
   buildClinicalLocations,
   canReviewWaveform,
   classifyTriageBucket,
+  clearRecentPatientIds,
   clearSessionClinicalState,
   clinicalQueueCounts,
   fetchPatientAssessment,
@@ -21,6 +22,7 @@ import {
   isLocationRemembered,
   isProfessionalReviewer,
   paginateItems,
+  patientSearchResults,
   readRecentPatientIds,
   readStoredLocation,
   readTriageViewState,
@@ -290,6 +292,10 @@ test("location picker, multi-token search, recent patients, and pagination helpe
   }
   assert.deepEqual(readRecentPatientIds(5), [6, 2, 5, 4, 3])
 
+  sessionStorage.setItem("other", "unchanged")
+  clearRecentPatientIds()
+  assert.deepEqual(readRecentPatientIds(), [])
+  assert.equal(sessionStorage.getItem("other"), "unchanged")
   const emptySlice = paginateItems([], 3, 5)
   assert.deepEqual(emptySlice, {
     pageItems: [],
@@ -724,4 +730,79 @@ test("triage requests plans explicitly but hides the schedule on older servers",
   } finally {
     globalThis.fetch = originalFetch
   }
+})
+
+test("patient search matches grade tokens exactly, including full-width input", () => {
+  const patients = ["IV", "III", "II", "I"].map((currentGrade, i) =>
+    makePatient({
+      patientId: i + 1,
+      patientCode: "#" + (1001 + i),
+      currentGrade,
+    })
+  )
+  for (const [i, patient] of patients.entries()) {
+    for (const grade of [
+      patient.currentGrade.toLowerCase(),
+      patient.currentGrade + "级",
+      patient.currentGrade + " 级",
+      "ⅣⅢⅡⅠ"[i],
+    ]) {
+      assert.deepEqual(searchClinicalPatients(patients, grade), [patient])
+    }
+  }
+  assert.deepEqual(searchClinicalPatients(patients, "＃１００２　卒中 Ⅲ级"), [
+    patients[1],
+  ])
+  assert.deepEqual(searchClinicalPatients(patients, "ns-1001 REHAB Ⅳ"), [
+    patients[0],
+  ])
+  assert.deepEqual(searchClinicalPatients(patients, "张建国"), [])
+  assert.deepEqual(searchClinicalPatients(patients, "#1001 II"), [])
+})
+
+test("full search respects its authorized pool and filters before ordering", () => {
+  const partial = makePatient({
+    patientId: 3,
+    patientCode: "#10010",
+    pendingTickets: 1,
+  })
+  const exact = makePatient({ patientId: 1, patientCode: "#1001" })
+  const other = makePatient({
+    patientId: 2,
+    patientCode: "#1002",
+    currentGrade: "III",
+    pendingTickets: 2,
+  })
+  const pool = [partial, other, exact]
+  const recent = [99, 1, 2, 2]
+  const filters = { grade: "", pendingOnly: false }
+  assert.deepEqual(patientSearchResults(pool, "", recent, filters), [
+    exact,
+    other,
+    partial,
+  ])
+  assert.deepEqual(patientSearchResults([partial], "", recent, filters), [
+    partial,
+  ])
+  assert.deepEqual(patientSearchResults(pool, "１００１", recent, filters), [
+    exact,
+    partial,
+    other,
+  ])
+  assert.deepEqual(patientSearchResults(pool, "#1001", recent, filters), [
+    exact,
+    partial,
+  ])
+  assert.deepEqual(
+    patientSearchResults(pool, "卒中", recent, {
+      grade: "II",
+      pendingOnly: true,
+    }),
+    [partial]
+  )
+  assert.deepEqual(
+    patientSearchResults(pool, "", recent, { grade: "", pendingOnly: true }),
+    [other, partial]
+  )
+  assert.deepEqual(pool, [partial, other, exact])
 })
