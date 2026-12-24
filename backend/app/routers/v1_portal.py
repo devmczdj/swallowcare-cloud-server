@@ -14,7 +14,8 @@ from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, load_only
 
 from ..algorithm_plugin import format_data_watermark
 from ..config import ARCHITECTURE_VERSION, CLOUD_SIGNAL_ANALYSIS_ENABLED, NON_DIAGNOSTIC_DISCLAIMER
@@ -22,6 +23,7 @@ from ..database import get_db
 from ..models import Device, Organization, Patient, RawDataFile, SwallowSession, User, WaveformClip
 from ..security import (
     CLINICIAN_ROLES,
+    RAW_FILE_ROLES,
     accessible_patient_ids,
     get_accessible_patient,
     get_current_user,
@@ -34,8 +36,7 @@ from ..timeutil import cn_label, utc_iso, utc_now
 router = APIRouter(prefix="/api/v1/portal", tags=["V1.0 微信小程序应用端（设备查看 · 监测记录 · 上位机结果与趋势只读展示）"])
 
 
-def _scope_devices(q, db: Session, user: User):
-    allowed = accessible_patient_ids(db, user)
+def _scope_devices(q, user: User, allowed: Optional[set[int]]):
     if allowed is None:
         return q
     if user.role in CLINICIAN_ROLES and user.badge_verified and user.organization_id is not None:
@@ -70,13 +71,50 @@ def _public_workstation_report(report: dict) -> dict:
     return projected
 
 
-def _get_org_info(db: Session, org_id: Optional[int]) -> Optional[dict]:
-    if not org_id:
-        return None
-    org = db.query(Organization).filter(Organization.id == org_id).first()
+def _org_info(org: Optional[Organization]) -> Optional[dict]:
     if org is None:
         return None
     return {"id": org.id, "org_code": org.org_code, "org_name": org.org_name, "org_type": org.org_type}
+
+
+def _raw_files_by_session(db: Session, user: User, ids: list[int]) -> dict[int, RawDataFile]:
+    """Choose one authorized file per session, excluding inconsistent legacy links."""
+    if not ids or user.role not in RAW_FILE_ROLES:
+        return {}
+    first_files = scope_raw_files(db.query(RawDataFile), db, user).join(
+        SwallowSession, RawDataFile.session_id == SwallowSession.id,
+    ).filter(
+        RawDataFile.session_id.in_(ids), RawDataFile.device_sn == SwallowSession.device_sn,
+        or_(RawDataFile.patient_id.is_(None), RawDataFile.patient_id == SwallowSession.patient_id),
+    ).with_entities(func.min(RawDataFile.id)).group_by(RawDataFile.session_id)
+    files = db.query(RawDataFile).options(load_only(
+        RawDataFile.session_id, RawDataFile.file_code, RawDataFile.file_name, RawDataFile.file_format,
+        RawDataFile.file_size_bytes, RawDataFile.sha256_checksum, RawDataFile.integrity_verified,
+    )).filter(RawDataFile.id.in_(first_files))
+    return {row.session_id: row for row in files}
+
+
+def _bound_counts(query, model, serials: list[str]) -> dict[tuple[str, int], int]:
+    # A transferred device must not count another patient's records in this binding.
+    counts = (
+        query.join(Device, (Device.device_sn == model.device_sn) & (Device.patient_id == model.patient_id))
+        .filter(model.device_sn.in_(serials))
+        .with_entities(model.device_sn, model.patient_id, func.count(model.id))
+        .group_by(model.device_sn, model.patient_id)
+    )
+    return {(serial, pid): count for serial, pid, count in counts}
+
+
+TREND_COLUMNS = (
+    SwallowSession.patient_id, SwallowSession.session_code, SwallowSession.started_at,
+    SwallowSession.total_swallows, SwallowSession.avg_duration_s, SwallowSession.avg_interval_s,
+    SwallowSession.smooth_rate_pct, SwallowSession.is_simulated, SwallowSession.data_origin,
+)
+RECORD_COLUMNS = (
+    *TREND_COLUMNS, SwallowSession.device_sn, SwallowSession.source_mode, SwallowSession.meal_label,
+    SwallowSession.workstation_id, SwallowSession.workstation_algo_version, SwallowSession.sync_status,
+    SwallowSession.abnormal_shutdown, SwallowSession.server_received_at,
+)
 
 
 @router.get("/overview")
@@ -86,19 +124,23 @@ def get_v1_portal_overview(
     db: Session = Depends(get_db),
 ):
     """V1.0 小程序首页汇总（对标：设备状态 + 监测记录数 + 最新上位机分析结果 + 趋势曲线）。"""
-    q_dev = _scope_devices(db.query(Device).order_by(Device.device_sn.asc()), db, current_user)
+    q_dev = _scope_devices(db.query(Device).order_by(Device.device_sn.asc()), current_user,
+                           accessible_patient_ids(db, current_user))
     if device_sn:
         q_dev = q_dev.filter(Device.device_sn == device_sn.strip().upper())
     primary_device = q_dev.first()
 
     sessions = []
     record_count = 0
-    if primary_device:
+    if primary_device and primary_device.patient_id:
         q_sess = _scope_sessions(db.query(SwallowSession), db, current_user).filter(
-            SwallowSession.device_sn == primary_device.device_sn
+            SwallowSession.device_sn == primary_device.device_sn,
+            SwallowSession.patient_id == primary_device.patient_id,
         )
-        record_count = q_sess.count()
-        sessions = q_sess.order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(14).all()
+        record_count = q_sess.with_entities(func.count(SwallowSession.id)).scalar()
+        sessions = q_sess.options(load_only(*RECORD_COLUMNS)).order_by(
+            SwallowSession.started_at.desc(), SwallowSession.id.desc(),
+        ).limit(14).all()
     latest = sessions[0] if sessions else None
 
     trend_points = [
@@ -122,7 +164,7 @@ def get_v1_portal_overview(
             "id": current_user.id,
             "display_name": current_user.display_name,
             "role": current_user.role,
-            "organization": _get_org_info(db, current_user.organization_id),
+            "organization": _org_info(db.get(Organization, current_user.organization_id)) if current_user.organization_id else None,
         },
         "device_summary": (
             {
@@ -162,22 +204,38 @@ def get_v1_portal_overview(
 
 @router.get("/devices")
 def list_v1_portal_devices(
+    patient_id: Optional[int] = Query(default=None, gt=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """V1.0 小程序「设备查看」模块：终端档案列表、绑定关系、连接方式（USB/SD卡经PC上位机）与基本状态。"""
-    devices = _scope_devices(db.query(Device).order_by(Device.device_sn.asc()), db, current_user).all()
     allowed = accessible_patient_ids(db, current_user)
-    raw_files = scope_raw_files(db.query(RawDataFile), db, current_user)
-    sessions = _scope_sessions(db.query(SwallowSession), db, current_user)
+    visible = _scope_devices(db.query(Device), current_user, allowed)
+    if patient_id is not None:
+        visible = visible.filter(Device.patient_id == patient_id, allowed is None or patient_id in allowed)
+    devices = visible.order_by(Device.device_sn.asc()).all()
+    if not devices:
+        return {"total": 0, "devices": []}
+    serials = [d.device_sn for d in devices]
+    patient_ids = {d.patient_id for d in devices if d.patient_id and (allowed is None or d.patient_id in allowed)}
+    patients = {
+        p.id: p for p in db.query(Patient.id, Patient.patient_code, Patient.call_name, Patient.full_name)
+        .filter(Patient.id.in_(patient_ids))
+    }
+    org_ids = {d.organization_id for d in devices if d.organization_id}
+    orgs = {org.id: _org_info(org) for org in db.query(Organization).filter(Organization.id.in_(org_ids))}
+    raw_counts = _bound_counts(
+        scope_raw_files(db.query(RawDataFile), db, current_user), RawDataFile, serials,
+    ) if current_user.role in RAW_FILE_ROLES else {}
+    record_counts = _bound_counts(
+        _scope_sessions(db.query(SwallowSession), db, current_user), SwallowSession, serials,
+    )
     items = []
     for d in devices:
-        p = db.get(Patient, d.patient_id) if d.patient_id and (allowed is None or d.patient_id in allowed) else None
-        raw_count = raw_files.filter(RawDataFile.device_sn == d.device_sn).count()
-        rec_count = sessions.filter(SwallowSession.device_sn == d.device_sn).count()
+        p = patients.get(d.patient_id)
         items.append({
             "device_sn": d.device_sn,
-            "organization": _get_org_info(db, d.organization_id),
+            "organization": orgs.get(d.organization_id),
             "lifecycle_status": d.lifecycle_status,
             "online_status": d.online_status,
             "battery_pct": d.battery_pct,
@@ -194,8 +252,8 @@ def list_v1_portal_devices(
                 if p
                 else None
             ),
-            "raw_file_count": raw_count,
-            "record_count": rec_count,
+            "raw_file_count": raw_counts.get((d.device_sn, p.id), 0) if p else 0,
+            "record_count": record_counts.get((d.device_sn, p.id), 0) if p else 0,
             "last_heartbeat_at": utc_iso(d.last_heartbeat_at),
         })
     return {"total": len(items), "devices": items}
@@ -207,6 +265,7 @@ def list_v1_monitoring_records(
     patient_id: Optional[int] = Query(default=None, gt=0),
     exclude_simulated: bool = Query(default=False),
     limit: int = Query(default=30, ge=1, le=200),
+    before_session_id: Optional[int] = Query(default=None, gt=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -217,11 +276,24 @@ def list_v1_monitoring_records(
     if exclude_simulated:
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
 
-    sessions = q.order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(limit).all()
-    raw_files = scope_raw_files(db.query(RawDataFile), db, current_user)
+    if before_session_id is not None:
+        anchor = q.with_entities(SwallowSession.id, SwallowSession.started_at).filter(
+            SwallowSession.id == before_session_id,
+        ).first()
+        if anchor is None:
+            raise HTTPException(status_code=404, detail="记录位置已失效，请刷新列表")
+        q = q.filter(or_(
+            SwallowSession.started_at < anchor.started_at,
+            (SwallowSession.started_at == anchor.started_at) & (SwallowSession.id < anchor.id),
+        ))
+    window = q.options(load_only(*RECORD_COLUMNS)).order_by(
+        SwallowSession.started_at.desc(), SwallowSession.id.desc(),
+    ).limit(limit + 1).all()
+    sessions = window[:limit]
+    raw_files = _raw_files_by_session(db, current_user, [s.id for s in sessions])
     records = []
     for s in sessions:
-        rf = raw_files.filter(RawDataFile.session_id == s.id).first()
+        rf = raw_files.get(s.id)
         records.append({
             "session_id": s.id,
             "session_code": s.session_code,
@@ -255,7 +327,11 @@ def list_v1_monitoring_records(
                 else None
             ),
         })
-    return {**scope, "total": len(records), "records": records}
+    return {
+        **scope, "total": len(records), "records": records,
+        "has_more": len(window) > limit,
+        "next_before_session_id": sessions[-1].id if len(window) > limit else None,
+    }
 
 
 @router.get("/records/{session_id}/report")
@@ -272,8 +348,10 @@ def get_v1_record_report(
     if sess is None:
         raise HTTPException(status_code=404, detail="监测记录不存在")
     patient = get_accessible_patient(db, current_user, sess.patient_id, "监测记录不存在", require_medical=True)
-    rf = scope_raw_files(db.query(RawDataFile), db, current_user).filter(RawDataFile.session_id == sess.id).first()
-    event_clip_count = db.query(WaveformClip).filter(WaveformClip.session_id == sess.id).count()
+    rf = _raw_files_by_session(db, current_user, [sess.id]).get(sess.id)
+    event_clip_count = db.query(func.count(WaveformClip.id)).filter(
+        WaveformClip.session_id == sess.id, WaveformClip.patient_id == sess.patient_id,
+    ).scalar()
 
     report_obj = sess.workstation_report()
     if not (current_user.role == "admin" or (current_user.role in {"doctor", "slp"} and current_user.badge_verified)):
@@ -366,14 +444,16 @@ def get_v1_historical_trends(
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
 
     now = utc_now()
-    rows = list(reversed(q.filter(
+    window = q.options(load_only(*TREND_COLUMNS)).filter(
         SwallowSession.started_at >= now - timedelta(days=days),
         SwallowSession.started_at <= now,
-    ).order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(days * 4).all()))
+    ).order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(days * 4 + 1).all()
+    rows = list(reversed(window[:days * 4]))
     return {
         **scope,
         "days": days,
         "point_count": len(rows),
+        "has_more": len(window) > days * 4,
         "series": [
             {
                 "session_id": s.id,

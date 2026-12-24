@@ -4462,3 +4462,78 @@ def test_mobile_retry_during_send_and_competing_closures_are_atomic(client, phas
         ticket = db.query(Alert).filter_by(patient_id=pid).one()
         assert ticket.resolution_note == body["reply_text"] and ticket.workflow_stage == "CLOSED"
         assert db.query(CareMessage).filter_by(patient_id=pid, channel="nurse_chat").count() == 2
+
+
+def test_mobile_portal_batches_lists_scopes_transfers_and_paginates_ties(client, phase1_scope):
+    from datetime import timedelta
+    from sqlalchemy import event
+
+    from app.database import SessionLocal, engine
+    from app.models import Device, RawDataFile
+    from app.timeutil import utc_now
+
+    (org, pid, sn), (_, other, _) = phase1_scope
+    doctor = _phase1_user("doctor", org_id=org, badge=True)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    now = (utc_now() - timedelta(minutes=1)).replace(microsecond=0)
+
+    def file(db, sid, subject, code, serial=sn):
+        db.add(RawDataFile(file_code=code, organization_id=org, patient_id=subject,
+                           device_sn=serial, session_id=sid, file_name="test.bin", storage_uri="local://test.bin",
+                           sha256_checksum="0" * 64, is_simulated=True))
+
+    def measured(endpoint, **params):
+        statements = []
+        def track(conn, cursor, statement, *args):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", track)
+        try:
+            response = client.get("/api/v1/portal/" + endpoint, headers=doctor, params={"patient_id": pid, **params})
+            assert response.status_code == 200, response.text
+        finally:
+            event.remove(engine, "before_cursor_execute", track)
+        assert not any("timeline_events_json" in q or "report_summary_json" in q or "storage_uri" in q
+                       for q in statements)
+        return response.json(), len(statements)
+
+    with SessionLocal() as db:
+        first = _phase1_session(db, pid, sn, "first", started_at=now).id
+        foreign = _phase1_session(db, other, sn, "prior", started_at=now).id
+        file(db, foreign, other, f"PAST-{pid}")
+        file(db, first, other, f"WRONG-{pid}")
+        file(db, first, pid, f"DISPLACED-{pid}", serial="OTHER-DEVICE")
+        file(db, first, pid, f"RIGHT-{pid}")
+        db.commit()
+    small, base_count = measured("records", limit=200)
+    assert small["records"][0]["raw_file"]["file_code"] == f"RIGHT-{pid}"
+    assert not small["has_more"] and small["next_before_session_id"] is None
+    devices, base_devices = measured("devices")
+    assert devices["total"] == 1 and devices["devices"][0]["raw_file_count"] == 1
+    assert devices["devices"][0]["record_count"] == 1
+    with SessionLocal() as db:
+        for n in range(16):
+            db.add(Device(device_sn=f"DEVICE-{pid}-{n}", patient_id=pid, organization_id=org))
+        ids = [first] + [_phase1_session(db, pid, sn, f"test{i}", started_at=now).id for i in range(40)]
+        db.commit()
+    large, large_count = measured("records", limit=200)
+    more_devices, large_devices = measured("devices")
+    assert len(large["records"]) == 41 and large_count == base_count
+    assert more_devices["total"] == 17 and large_devices == base_devices
+    assert sum(item["record_count"] for item in more_devices["devices"]) == 41
+    assert measured("trends", days=7)[0]["has_more"]
+    records = "/api/v1/portal/records"
+    first_page = measured("records", limit=3)[0]
+    assert first_page["has_more"] and first_page["next_before_session_id"] == ids[-3]
+    with SessionLocal() as db:
+        _phase1_session(db, pid, sn, "inserted", started_at=now)
+        db.commit()
+    rest = measured("records", limit=38, before_session_id=ids[-3])[0]
+    assert not rest["has_more"] and rest["next_before_session_id"] is None
+    assert [s["session_id"] for s in first_page["records"] + rest["records"]] == list(reversed(ids))
+    assert client.get(records, params={"before_session_id": foreign}, headers=doctor).status_code == 404
+    assert client.get("/api/v1/portal/devices", params={"patient_id": other}, headers=doctor).json()["total"] == 0
+    assert client.get(f"{records}/{first}/report", headers=doctor).json()["raw_file"]["file_code"] == f"RIGHT-{pid}"
+    assert client.get(f"{records}/{first}/report", headers=family).json()["raw_file"] is None
+    assert all(r["raw_file"] is None for r in client.get(records, headers=family).json()["records"])
