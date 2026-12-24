@@ -758,3 +758,29 @@ test("a ticket reply stays empty after earlier messages and a history retry", as
     drawer.getByRole("button", { name: "发送回访留言" })
   ).toBeDisabled()
 })
+
+test("a service without the conversation endpoint cannot accept an unverified reply", async ({
+  page,
+}) => {
+  let posts = 0
+  await page.route("**/hospital/mdt-tickets/*/messages", (route) =>
+    route.fulfill({ status: 404, json: { detail: "Not Found" } })
+  )
+  await page.route("**/hospital/mdt-tickets/*/reply", async (route) => {
+    posts += 1
+    await route.abort()
+  })
+  await signIn(page, preview + "&view=tickets", "rn_lin")
+  await page
+    .locator("[data-ticket-row]")
+    .getByRole("button", { name: "回访回复" })
+    .first()
+    .click()
+  const drawer = page.locator("[data-ticket-conversation]")
+  await expect(drawer).toContainText("已暂停发送")
+  await expect(drawer.locator("#ticket-reply")).toHaveCount(0)
+  await expect(
+    drawer.getByRole("button", { name: "发送回访留言" })
+  ).toHaveCount(0)
+  expect(posts).toBe(0)
+})

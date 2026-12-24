@@ -1912,9 +1912,14 @@ export async function replyMdtTicket(
     !isRecord(payload) ||
     payload.replied !== true ||
     payload.synced_to_family_28 !== true ||
-    (payload.patient_id !== undefined &&
-      payload.patient_id !== body.patient_id) ||
-    (payload.alert_id !== undefined && payload.alert_id !== alertId) ||
+    payload.patient_id !== body.patient_id ||
+    payload.alert_id !== alertId ||
+    typeof payload.message_id !== "number" ||
+    !Number.isSafeInteger(payload.message_id) ||
+    payload.message_id <= 0 ||
+    typeof payload.replayed !== "boolean" ||
+    typeof payload.ticket_status !== "string" ||
+    typeof payload.workflow_stage !== "string" ||
     (body.close_ticket && payload.workflow_stage !== "CLOSED")
   ) {
     throw new Error(translate("未能确认发送结果，请核对回访记录。"))

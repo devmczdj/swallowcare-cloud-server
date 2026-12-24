@@ -103,7 +103,8 @@ export function ClinicalTicketConversation({
   const canReply = canReplyToTicket(current)
   const stage = ticketStage(current)
   const replies = history?.messages.filter((item) => item.isReply) ?? []
-  const disabled = !canReply || !draft.trim() || readState !== "ready" || saving
+  const disabled =
+    !canReply || !history || !draft.trim() || readState !== "ready" || saving
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (disabled || inFlight.current) return
@@ -233,6 +234,12 @@ export function ClinicalTicketConversation({
       {!canReply ? (
         <p className="border-t pt-3 text-muted-foreground" role="status">
           {translate("此工单已处理，回访记录仅供查阅。")}
+        </p>
+      ) : readState === "ready" && !history ? (
+        <p className="border-t pt-3 text-muted-foreground" role="status">
+          {translate(
+            "无法核对这张工单的会话，已暂停发送。请刷新或联系管理员。"
+          )}
         </p>
       ) : (
         <form

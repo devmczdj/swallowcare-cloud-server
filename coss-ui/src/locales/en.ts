@@ -9,6 +9,8 @@ export const enMessages: Record<string, string> = {
   查看更早回复: "Show earlier replies",
   "正在读取回访记录…": "Loading follow-up history…",
   "回访记录暂不可用。": "Follow-up history is unavailable.",
+  "无法核对这张工单的会话，已暂停发送。请刷新或联系管理员。":
+    "Sending is paused because the conversation could not be verified. Refresh or contact your administrator.",
   "回访记录与当前工单不一致，请刷新。":
     "The history does not match the selected task. Refresh and try again.",
   "未能确认发送结果，请核对回访记录。":

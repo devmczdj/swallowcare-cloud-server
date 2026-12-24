@@ -74,7 +74,7 @@ test("conversation pages require matching IDs, unique messages and an in-page cu
   }
 })
 
-test("a reply requires confirmation from the matching task, while old receipts are supported", async () => {
+test("a reply needs a message ID and a receipt for this patient and task", async () => {
   const original = globalThis.fetch
   const sent = {
     patient_id: 3,
@@ -83,6 +83,10 @@ test("a reply requires confirmation from the matching task, while old receipts a
     close_ticket: true,
   }
   const receipt = {
+    patient_id: 3,
+    alert_id: 4,
+    message_id: 19,
+    replayed: false,
     replied: true,
     synced_to_family_28: true,
     ticket_status: "RESOLVED",
@@ -94,7 +98,14 @@ test("a reply requires confirmation from the matching task, while old receipts a
       return Response.json(receipt)
     }
     assert((await replyMdtTicket("test", 4, sent)).replied)
+    globalThis.fetch = async () => Response.json({ ...receipt, replayed: true })
+    assert((await replyMdtTicket("test", 4, sent)).replied)
     for (const bad of [
+      { message_id: undefined },
+      { patient_id: undefined },
+      { alert_id: undefined },
+      { message_id: 0 },
+      { replayed: "true" },
       { replied: false },
       { synced_to_family_28: false },
       { patient_id: 6 },
