@@ -13,6 +13,7 @@ from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from ..checkins import EDITABLE, checkin_on, checkin_snapshot, lock_patient, meal_entries, recent_checkins, save_checkin
@@ -382,7 +383,7 @@ def submit_comfort_7pt(
                 f"佩戴过紧人因反馈（{patient.patient_code} · 最低 {min_score}/7 分"
                 f"{f' · {proxy_label}代填' if on_behalf else ''}）"
             ),
-            detail_text=f"{reporter_label} 05 屏反馈部分区域偏紧，已同步引导家属查看 18 屏磁吸扣外调指引。",
+            detail_text=f"{reporter_label}反馈部分区域偏紧，已生成站内提醒。",
             status="PENDING",
             workflow_stage="WAIT_NURSE",
         )
@@ -392,13 +393,13 @@ def submit_comfort_7pt(
     db.commit()
     if on_behalf:
         calm_receipt = (
-            "已记录本次佩戴舒适度反馈，偏紧提醒已同步给照护圈。"
+            "已记录本次佩戴舒适度反馈，已生成站内提醒。"
             if tight_alert_code else
             "已记录本次佩戴舒适度反馈，感谢您的协助。"
         )
     else:
         calm_receipt = (
-            "已收到您的反馈，也已经同步告诉家人，马上帮您调到最舒服的松紧！"
+            "您的反馈已保存，家人可以在提醒列表中查看。"
             if tight_alert_code else
             "太好了，戴着舒服最重要，祝您今天胃口好！"
         )
@@ -410,6 +411,7 @@ def submit_comfort_7pt(
         "filled_by_relation": relation_label if on_behalf else None,
         "calm_receipt": calm_receipt,
         "family_adjust_notified": tight_alert_code is not None,
+        "external_notification_sent": False,
     }
 
 
@@ -419,19 +421,16 @@ def get_gentle_self_help(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """21 喝水偏急温和自助与一键呼叫家人（零焦虑鼠尾草绿版）。"""
+    """21 保留旧页面入口，当前服务未接入电话或自动通知。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
     return {
         "patient_id": patient.id,
-        "headline": "喝得有点急，先停一下歇一歇",
-        "subtitle": "别紧张，跟着语音做下面三件小事就好",
-        "steps": [
-            {"step": 1, "title": "放下水杯，坐直身子微微低头"},
-            {"step": 2, "title": "轻轻咳两声，清一清嗓子"},
-            {"step": 3, "title": "休息两分钟，再用小勺喝浓米汤"},
-        ],
-        "primary_call_label": "一键呼叫女儿晓芸",
-        "safe_ack_label": "我已经好多了",
+        "headline": "联系家人",
+        "subtitle": "此页面无法拨打电话或发送通知，需要联系家人时请自行拨号。",
+        "steps": [],
+        "can_call_family": False,
+        "primary_call_label": "未开通呼叫",
+        "safe_ack_label": "返回首页",
     }
 
 
@@ -442,18 +441,19 @@ def ack_gentle_self_help(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """21 温和自助回执。"""
-    patient = _get_patient_or_404(db, patient_id, current_user)
-    if body.action == "feeling_better":
-        return {
-            "recorded": True,
-            "next_screen": "03",
-            "calm_receipt": f"{patient.call_name}歇好了就好，待会记得用小勺慢慢喝。",
-        }
+    """21 兼容旧版点击回执，不能将未执行的操作标记为成功。"""
+    _require_matching_patient_id(body.patient_id, patient_id)
+    _get_patient_or_404(db, patient_id, current_user)
+    if current_user.role != "patient" or not _has_self_binding(db, current_user, patient_id):
+        raise HTTPException(status_code=403, detail="仅本人可以确认")
     return {
-        "recorded": True,
+        "patient_id": patient_id, "action": body.action,
+        "recorded": False, "delivered": False, "can_call_family": False,
         "next_screen": "03",
-        "calm_receipt": "正在为您联系女儿晓芸，请放心坐着休息。",
+        "calm_receipt": (
+            "未拨出电话，也未发送通知。请自行拨号联系家人。"
+            if body.action == "call_family" else "本次选择未保存，未向家人发送通知。"
+        ),
     }
 
 
@@ -621,9 +621,9 @@ def submit_patient_eat10(
         "filled_by": current_user.display_name if on_behalf else None,
         "filled_by_relation": relation_label if on_behalf else None,
         "calm_receipt": (
-            f"已完成本次进食自评（{'护工' if relation_role == 'caregiver' else '家属'}代填），结果已同步给家人和医护团队。"
+            f"已完成本次进食自评（{'护工' if relation_role == 'caregiver' else '家属'}代填），获授权的家人和医护团队可查看。"
             if on_behalf else
-            "已完成本周进食自评，结果已经同步给家人和医护团队，您放心休息！"
+            "本次自评已保存，获授权的家人和医护团队可查看。"
         ),
     }
 
@@ -635,20 +635,17 @@ def mark_family_voice_played(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """闭环 2 回执：长辈端 03 收听完家属粤语叮嘱后，实时回写 played_at 至家属端 15。"""
+    """只接受本人端的播放完成回执。重试保留首次确认时间。"""
     _get_patient_or_404(db, patient_id, current_user)
-    msg = (
-        db.query(CareMessage)
-        .filter(
-            CareMessage.id == message_id,
-            CareMessage.patient_id == patient_id,
-            CareMessage.channel == "family_voice",
-        )
-        .first()
+    if current_user.role != "patient" or not _has_self_binding(db, current_user, patient_id):
+        raise HTTPException(status_code=403, detail="播放回执仅接受本人账号提交")
+    scope = (
+        CareMessage.id == message_id, CareMessage.patient_id == patient_id, CareMessage.channel == "family_voice",
     )
+    db.execute(update(CareMessage).where(*scope, CareMessage.played_at.is_(None)).values(played_at=utc_now()))
+    msg = db.query(CareMessage).filter(*scope).with_for_update().first()
     if msg is None:
         raise HTTPException(status_code=404, detail="未找到该条亲情语音")
-    msg.played_at = utc_now()
     db.commit()
     return {
         "played": True,

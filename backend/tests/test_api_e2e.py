@@ -172,7 +172,7 @@ def test_loop2_family_voice_push_and_played_receipt(client: TestClient):
 
     spoon_view = client.get(f"/api/v1/family/{pid}/voice-and-spoon", headers=_headers(fam["access_token"])).json()
     matched = [m for m in spoon_view["voice_messages"] if m["id"] == msg_id][0]
-    assert "爸爸已收听" in matched["receipt_label"]
+    assert "本人端已播放" in matched["receipt_label"] and "爸爸" not in matched["receipt_label"]
 
 
 def test_loop3_4g_ingest_choking_alert_lock_and_mdt_waveform_review(client: TestClient, monkeypatch):
@@ -4682,3 +4682,51 @@ def test_mobile_device_cards_use_saved_state_and_never_invent_a_patient_device(c
     with SessionLocal() as db:
         generated = db.query(Alert).filter_by(patient_id=pid, alert_type="over_pressure_65kpa").one()
         assert generated.device_sn == ""
+
+
+def test_mobile_contact_and_playback_receipts_require_actual_actions(client, phase1_scope, monkeypatch):
+    from datetime import datetime
+    from app.routers import patient as routes
+
+    (org, pid, sn), (_, other, _) = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    clinician = _phase1_user("doctor", org_id=org, badge=True)
+    proxy = _phase1_user("patient", patient_id=pid, device_sn=sn, relation_role="collab_family")
+    base = f"/api/v1/patient/{pid}"
+    help_url = base + "/gentle-self-help"
+    info = client.get(help_url, headers=patient).json()
+    assert info["can_call_family"] is False and info["steps"] == [] and "晓芸" not in str(info)
+    circle = client.get(f"/api/v1/family/{pid}/care-circle", headers=family).json()
+    assert not circle["automatic_call_enabled"] and not circle["invite_share_code"]
+
+    def ack(actor, action, subject=pid):
+        return client.post(help_url + "/ack", headers=actor, json={"patient_id": subject, "action": action})
+
+    for action in ("call_family", "feeling_better"):
+        result = ack(patient, action)
+        assert result.status_code == 200
+        receipt = result.json()
+        assert receipt["recorded"] is receipt["delivered"] is receipt["can_call_family"] is False
+        assert "未" in receipt["calm_receipt"] and "晓芸" not in receipt["calm_receipt"]
+    assert ack(patient, "call_family", other).status_code == 422
+    assert ack(patient, "invalid").status_code == 422
+    assert ack(family, "call_family").status_code == 403
+    assert ack(proxy, "call_family").status_code == 403
+
+    endpoint = "/api/v1/family/voice-push"
+    body = {"patient_id": pid, "content_text": "测试卡片", "audio_duration_sec": 3}
+    assert client.post(endpoint, headers=clinician, json=body).status_code == 403
+    assert client.post(endpoint, headers=family, json={**body, "content_text": "  "}).status_code == 422
+    card = client.post(endpoint, headers=family, json=body).json()
+    assert card["pushed"] and not card["external_notification_sent"]
+    url = base + f"/voice/{card['message_id']}/played"
+    for actor in (family, clinician, proxy):
+        assert client.post(url, headers=actor).status_code == 403
+    assert not client.get(base + "/home", headers=patient).json()["family_voice_card"]["is_played"]
+    monkeypatch.setattr(routes, "utc_now", lambda: datetime(2026, 12, 24, 12, 0, 0))
+    first = client.post(url, headers=patient).json()
+    assert first["played_at"] == "2026-12-24T12:00:00Z"
+    monkeypatch.setattr(routes, "utc_now", lambda: datetime(2026, 12, 24, 12, 0, 5))
+    assert client.post(url, headers=patient).json() == first
+    assert client.get(base + "/home", headers=patient).json()["family_voice_card"]["is_played"]

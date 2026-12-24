@@ -166,8 +166,8 @@ class MealObservationRequest(BaseModel):
 
 
 class GentleSelfHelpAckRequest(BaseModel):
-    patient_id: int
-    action: str = Field(..., description="feeling_better | call_family")
+    patient_id: int = Field(gt=0)
+    action: Literal["feeling_better", "call_family"]
 
 
 # ---------- Family Guardian (06 / 07 / 08 / 15 / 25 / 26 / 27 / 28) ----------
@@ -179,6 +179,7 @@ class AlertClaimOrResolveRequest(BaseModel):
 
 
 class FamilyVoicePushRequest(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     patient_id: int
     content_text: str = Field(..., min_length=1, max_length=200)
     audio_duration_sec: int = Field(default=6, ge=1, le=60)

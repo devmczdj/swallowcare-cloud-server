@@ -399,7 +399,7 @@ def get_voice_and_spoon(
     voices = (
         db.query(CareMessage)
         .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "family_voice")
-        .order_by(CareMessage.created_at.desc())
+        .order_by(CareMessage.created_at.desc(), CareMessage.id.desc())
         .limit(10)
         .all()
     )
@@ -410,7 +410,7 @@ def get_voice_and_spoon(
             CareMessage.channel == "nurse_chat",
             CareMessage.sender_role == "nurse",
         )
-        .order_by(CareMessage.created_at.desc())
+        .order_by(CareMessage.created_at.desc(), CareMessage.id.desc())
         .first()
     )
     liq = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
@@ -432,7 +432,7 @@ def get_voice_and_spoon(
                 "created_at_iso": utc_iso(v.created_at),
                 "played_at": cn_label(v.played_at, "%H:%M"),
                 "played_at_iso": utc_iso(v.played_at),
-                "receipt_label": f"{cn_label(v.played_at, '%H:%M')} 爸爸已收听" if v.played_at else "已推送至长辈首页，待收听",
+                "receipt_label": f"{cn_label(v.played_at, '%H:%M')} 本人端已播放" if v.played_at else "暂无播放回执",
             }
             for v in voices
         ],
@@ -457,10 +457,10 @@ def get_voice_and_spoon(
 @router.post("/voice-push")
 def push_family_voice(
     body: FamilyVoicePushRequest,
-    current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
+    current_user: User = Depends(require_roles("family")),
     db: Session = Depends(get_db),
 ):
-    """闭环 2：家属 15 录制粤语/普通话叮嘱，实时推送至长辈端 03 首页。"""
+    """保存家属叮嘱的文字和时长，患者端刷新首页后可读取。"""
     _get_patient_or_404(db, body.patient_id, current_user)
     msg = CareMessage(
         patient_id=body.patient_id,
@@ -474,9 +474,10 @@ def push_family_voice(
     db.commit()
     db.refresh(msg)
     return {
-        "pushed": True,
+        "pushed": True,  # Legacy flag for publishing to the in-app home card.
+        "external_notification_sent": False,
         "message_id": msg.id,
-        "receipt_label": "已实时推送至长辈首页语音卡，待收听",
+        "receipt_label": "已保存，患者端刷新首页后可查看。",
     }
 
 
@@ -546,8 +547,9 @@ def get_care_circle(
     return {
         "patient_id": patient.id,
         "patient_call_name": patient.call_name,
-        "escalation_policy": "主照护人首响，3 分钟未认领自动升级呼叫协同家属；任一人认领后其余成员自动静默锁单防重复致电。",
-        "invite_share_code": f"SC-INV-{patient.patient_code.replace('#', '')}",
+        "escalation_policy": "家属可在提醒列表中认领。已认领的提醒由认领人处理，不会自动拨打电话。",
+        "automatic_call_enabled": False,
+        "invite_share_code": "",
         "members": members,
     }
 
