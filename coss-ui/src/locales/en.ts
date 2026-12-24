@@ -1,6 +1,25 @@
 // English messages for SwallowCare coss-ui.
 // Where OpenMRS 3 ships an official translation, its exact English string is used verbatim.
 export const enMessages: Record<string, string> = {
+  已处理: "Handled",
+  仅供查阅: "Read only",
+  医护: "Clinician",
+  查看回访: "View follow-up",
+  回访记录: "Follow-up history",
+  查看更早回复: "Show earlier replies",
+  "正在读取回访记录…": "Loading follow-up history…",
+  "回访记录暂不可用。": "Follow-up history is unavailable.",
+  "回访记录与当前工单不一致，请刷新。":
+    "The history does not match the selected task. Refresh and try again.",
+  "未能确认发送结果，请核对回访记录。":
+    "Delivery could not be confirmed. Check the follow-up history.",
+  "此工单已处理，回访记录仅供查阅。":
+    "This task has been handled. Its history is read-only.",
+  "填写本次回复，发送前请核对患者和工单。":
+    "Write a reply. Check the patient and task before sending.",
+  "MDT 工单回访": "MDT follow-up",
+  "回复将同步到这位患者的家属留言板。":
+    "The reply will appear in this patient’s family messages.",
   早餐: "Breakfast",
   午餐: "Lunch",
   晚餐: "Dinner",
@@ -869,8 +888,6 @@ export const enMessages: Record<string, string> = {
   已闭环: "Closed",
   "已导出 {{recordCount}} 条 0-PII 科研脱敏记录（{{filename}}）。":
     "Exported {{recordCount}} de-identified research records with zero PII ({{filename}}).",
-  "已电话联系照护者，请按最新增稠配比慢口喂食并观察呼吸声音。":
-    "Caregiver contacted by phone. Feed slowly using the latest thickening ratio and monitor breathing sounds.",
   "已定稿（{{signedBy}}）": "Finalized ({{signedBy}})",
   "已更新 V-VST 与 FOIS {{foisLevel}} 级评估。":
     "V-VST and FOIS level {{foisLevel}} assessment updated.",

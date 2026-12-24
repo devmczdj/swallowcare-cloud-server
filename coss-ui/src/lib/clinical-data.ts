@@ -396,6 +396,8 @@ export type WaveformReviewResult = {
 }
 
 export type TicketReplyPayload = {
+  patient_id: number
+  client_message_id: string
   reply_text: string
   close_ticket: boolean
 }
@@ -404,6 +406,42 @@ export type TicketReplyResult = {
   replied: boolean
   ticketStatus: string
   workflowStage: string
+}
+
+type TicketState = Pick<MdtTicketItem, "status" | "workflowStage">
+
+export type TicketMessage = {
+  id: number
+  isReply: boolean
+  role: string
+  content: string
+  createdAt: string
+}
+
+export type TicketConversation = TicketState & {
+  messages: TicketMessage[]
+  before: number | null
+}
+
+export function canReplyToTicket(ticket: TicketState) {
+  return (
+    ticket.workflowStage !== "CLOSED" &&
+    ["PENDING", "CLAIMED"].includes(ticket.status)
+  )
+}
+
+export function ticketStage(
+  ticket: TicketState
+): ReturnType<typeof formatMdtStage> {
+  if (ticket.workflowStage === "CLOSED" || canReplyToTicket(ticket))
+    return formatMdtStage(ticket.workflowStage)
+  return {
+    label:
+      ticket.status === "RESOLVED"
+        ? translate("已处理")
+        : translate("仅供查阅"),
+    tone: "outline",
+  }
 }
 
 export type TriageSortKey =
@@ -1667,10 +1705,7 @@ export function scopedTicketQueue(
   const counts = payload.pagination?.byPatient.filter((row) =>
     allowed.has(row.patientId)
   )
-  const pending = tickets.filter(
-    (t) =>
-      t.workflowStage !== "CLOSED" && ["PENDING", "CLAIMED"].includes(t.status)
-  )
+  const pending = tickets.filter(canReplyToTicket)
   return {
     ...payload,
     tickets,
@@ -1801,6 +1836,65 @@ async function readTickets(
   }
 }
 
+export async function fetchTicketMessages(
+  token: string,
+  patientId: number,
+  alertId: number,
+  before?: number
+): Promise<TicketConversation | null> {
+  const suffix = before ? "?before_message_id=" + before : ""
+  const payload = await requestJson(
+    `/api/v1/hospital/mdt-tickets/${alertId}/messages` + suffix,
+    { token, cache: "no-store", allowNotFound: before === undefined }
+  )
+  if (payload === null) return null
+  const invalid = () =>
+    new Error(translate("回访记录与当前工单不一致，请刷新。"))
+  if (
+    !isRecord(payload) ||
+    payload.alert_id !== alertId ||
+    payload.patient_id !== patientId ||
+    !Array.isArray(payload.messages) ||
+    typeof payload.ticket_status !== "string" ||
+    typeof payload.workflow_stage !== "string"
+  )
+    throw invalid()
+  const ids = new Set<number>()
+  const messages = payload.messages.map((raw): TicketMessage => {
+    if (
+      !isRecord(raw) ||
+      typeof raw.message_id !== "number" ||
+      !Number.isSafeInteger(raw.message_id) ||
+      raw.message_id <= 0 ||
+      ids.has(raw.message_id) ||
+      raw.message_id === before ||
+      typeof raw.is_reply !== "boolean" ||
+      typeof raw.content_text !== "string"
+    )
+      throw invalid()
+    ids.add(raw.message_id)
+    return {
+      id: raw.message_id,
+      isReply: raw.is_reply,
+      role: text(raw.sender_role),
+      content: raw.content_text,
+      createdAt: formatBeijingDateTime(text(raw.created_at_iso, "—")),
+    }
+  })
+  const cursor = payload.next_before_message_id
+  if (
+    cursor !== null &&
+    (typeof cursor !== "number" || cursor !== messages[0]?.id)
+  )
+    throw invalid()
+  return {
+    messages,
+    before: cursor,
+    status: payload.ticket_status,
+    workflowStage: payload.workflow_stage,
+  }
+}
+
 export async function replyMdtTicket(
   token: string,
   alertId: number,
@@ -1814,7 +1908,17 @@ export async function replyMdtTicket(
       body: JSON.stringify(body),
     }
   )
-  if (!isRecord(payload)) throw new Error(translate("工单回复返回格式不正确。"))
+  if (
+    !isRecord(payload) ||
+    payload.replied !== true ||
+    payload.synced_to_family_28 !== true ||
+    (payload.patient_id !== undefined &&
+      payload.patient_id !== body.patient_id) ||
+    (payload.alert_id !== undefined && payload.alert_id !== alertId) ||
+    (body.close_ticket && payload.workflow_stage !== "CLOSED")
+  ) {
+    throw new Error(translate("未能确认发送结果，请核对回访记录。"))
+  }
   return {
     replied: boolean(payload.replied),
     ticketStatus: text(payload.ticket_status),

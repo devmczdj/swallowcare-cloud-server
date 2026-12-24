@@ -15,7 +15,7 @@ async function signIn(page: Page, url = preview, username = "dr_li") {
   await page.goto(url)
   await enterCredentials(page, username)
   await expect(page.locator("[data-app-header]")).toBeVisible()
-  if (username === "dr_li") {
+  if (username === "dr_li" || username === "rn_lin") {
     await page.getByRole("button", { name: /确认切换|Confirm switch/ }).click()
   }
 }
@@ -641,4 +641,120 @@ test("a legacy chart does not manufacture missing daily records", async ({
     .click()
   await expect(page.getByText("居家打卡与处方预览")).toBeVisible()
   await expect(page.locator("[data-home-checkin]")).toHaveCount(0)
+})
+
+test("a family message can be answered once even if the close acknowledgement is lost", async ({
+  page,
+}) => {
+  const { headers, patientId } = await fixtureIdentity(page, "fam_zhang")
+  const sent = await page.request.post("/api/v1/family/nurse-message", {
+    headers,
+    data: {
+      patient_id: patientId,
+      content_text: "联调留言，请核对今天的打卡。",
+      client_message_id: "family_e2e_one",
+    },
+  })
+  expect(sent.ok()).toBe(true)
+  const ticket = await sent.json()
+  const bodyIds: string[] = []
+  const routePath = "/api/v1/hospital/mdt-tickets/" + ticket.alert_id + "/reply"
+  await page.route("**" + routePath, async (route) => {
+    const form = route.request().postDataJSON()
+    expect(form.patient_id).toBe(patientId)
+    bodyIds.push(form.client_message_id)
+    const actual = await route.fetch()
+    expect(actual.status()).toBe(200)
+    if (bodyIds.length === 1) {
+      await route.fulfill({ status: 503, json: { detail: "联调回执中断" } })
+    } else {
+      expect((await actual.json()).replayed).toBe(true)
+      await route.fulfill({ response: actual })
+    }
+  })
+  await signIn(page, preview + "&view=tickets", "rn_lin")
+  const row = page
+    .locator("[data-ticket-row]")
+    .filter({ hasText: ticket.mdt_ticket_code })
+  await row.getByRole("button", { name: "回访回复" }).click()
+  const drawer = page.locator("[data-ticket-conversation]")
+  await expect(drawer).toContainText("联调留言，请核对今天的打卡。")
+  const input = drawer.locator("#ticket-reply")
+  await expect(input).toHaveValue("")
+  const send = drawer.getByRole("button", { name: "发送回访留言" })
+  await input.fill("   ")
+  await expect(send).toBeDisabled()
+  const message = "今天的打卡记录已收到。"
+  await input.fill(message)
+  await drawer.getByRole("checkbox").check()
+  await send.click()
+  await expect(drawer.getByRole("alert")).toContainText("联调回执中断")
+  await expect(input).toHaveValue(message)
+  await send.click()
+  await expect(drawer).toHaveCount(0)
+  expect(bodyIds[0]).toMatch(/^[a-z0-9-]{36}$/)
+  expect(bodyIds).toEqual([bodyIds[0], bodyIds[0]])
+  const chat = await page.request.get(
+    "/api/v1/family/" +
+      patientId +
+      "/followup-and-chat?alert_id=" +
+      ticket.alert_id,
+    { headers }
+  )
+  const data = await chat.json()
+  expect(data.nurse_messages).toHaveLength(2)
+  expect(data.nurse_messages[1].content_text).toBe(message)
+  await expect(row).toContainText("已闭环")
+  await page.setViewportSize({ width: 360, height: 780 })
+  await row.getByRole("button", { name: "查看回访" }).click()
+  await expect(drawer.getByRole("list")).toContainText(message)
+  await expect(input).toHaveCount(0)
+  await expect(send).toHaveCount(0)
+  await expectNoHorizontalOverflow(page)
+})
+
+test("a ticket reply stays empty after earlier messages and a history retry", async ({
+  page,
+}) => {
+  const { headers, patientId } = await fixtureIdentity(page, "fam_zhang")
+  const nurse = await fixtureIdentity(page, "rn_lin")
+  const sent = await page.request.post("/api/v1/family/nurse-message", {
+    headers,
+    data: {
+      patient_id: patientId,
+      content_text: "联调留言二",
+      client_message_id: "family_e2e_two",
+    },
+  })
+  const ticket = await sent.json()
+  const path = "/api/v1/hospital/mdt-tickets/" + ticket.alert_id
+  expect(
+    (
+      await page.request.post(path + "/reply", {
+        headers: nurse.headers,
+        data: {
+          patient_id: patientId,
+          reply_text: "已收到您的上一条留言。",
+          close_ticket: false,
+        },
+      })
+    ).ok()
+  ).toBe(true)
+  let attempts = 0
+  await page.route("**" + path + "/messages", async (route) => {
+    if (++attempts === 1) return route.fulfill({ status: 503, json: {} })
+    await route.continue()
+  })
+  await signIn(page, preview + "&view=tickets")
+  const row = page
+    .locator("[data-ticket-row]")
+    .filter({ hasText: ticket.mdt_ticket_code })
+  await row.getByRole("button", { name: "回访回复" }).click()
+  const drawer = page.locator("[data-ticket-conversation]")
+  await drawer.getByRole("button", { name: "重试" }).click()
+  await expect(drawer.getByRole("list")).toContainText("已收到您的上一条留言。")
+  await expect(drawer.locator("#ticket-reply")).toHaveValue("")
+  await expect(
+    drawer.getByRole("button", { name: "发送回访留言" })
+  ).toBeDisabled()
 })

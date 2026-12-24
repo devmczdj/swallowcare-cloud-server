@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react"
 
+import { ClinicalTicketConversation } from "@/components/clinical-ticket-conversation"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -35,10 +36,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import {
   classifyTriageBucket,
-  formatMdtStage,
   issuePrescription,
   paginateItems,
-  replyMdtTicket,
   searchClinicalPatients,
   submitVvstFois,
   submitWstScale,
@@ -134,8 +133,8 @@ const MODE_META: Record<WorkspaceMode, { title: string; subtitle: string }> = {
     subtitle: translate("同步生成长辈端通俗食谱与家属 200mL 增稠冲调配比。"),
   },
   ticket: {
-    title: translate("MDT 预警工单回访"),
-    subtitle: translate("护师或医师回复将直接同步至家属端留言板并推进闭环。"),
+    title: translate("MDT 工单回访"),
+    subtitle: translate("回复将同步到这位患者的家属留言板。"),
   },
   queue: {
     title: translate("查房患者队列"),
@@ -267,12 +266,6 @@ function DrawerBody({
   const [doctorNote, setDoctorNote] = useState("")
   const [rxResult, setRxResult] = useState<PrescriptionIssueResult | null>(null)
 
-  const [replyText, setReplyText] = useState(
-    ticket?.resolutionNote ||
-      translate("已电话联系照护者，请按最新增稠配比慢口喂食并观察呼吸声音。")
-  )
-  const [closeTicket, setCloseTicket] = useState(false)
-
   const [queueQuery, setQueueQuery] = useState("")
   const [queuePage, setQueuePage] = useState(1)
 
@@ -366,33 +359,6 @@ function DrawerBody({
       )
     } catch (reason) {
       handleRequestError(reason, translate("处方签发失败。"))
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  async function handleTicketSubmit(event: FormEvent) {
-    event.preventDefault()
-    if (!ticket) return
-    setError("")
-    setSubmitting(true)
-    try {
-      const result = await replyMdtTicket(token, ticket.alertId, {
-        reply_text: replyText.trim(),
-        close_ticket: closeTicket,
-      })
-      clearDirty()
-      onSaved(
-        translate("工单 {{code}} 已回复（{{status}}）。", {
-          code: ticket.alertCode,
-          status:
-            result.workflowStage === "CLOSED"
-              ? translate("已闭环")
-              : translate("跟进中"),
-        })
-      )
-    } catch (reason) {
-      handleRequestError(reason, translate("工单回复失败。"))
     } finally {
       setSubmitting(false)
     }
@@ -535,39 +501,42 @@ function DrawerBody({
 
   return (
     <div className="space-y-4">
-      <div className="md:hidden">
-        <Tabs
-          onValueChange={(value) => {
-            if (
-              value === "wst" ||
-              value === "vvst" ||
-              value === "prescription" ||
-              value === "ticket"
-            ) {
-              onModeChange(value)
-            }
-          }}
-          value={mode}
-        >
-          <TabsList className="w-full" size="sm">
-            <TabsTab value="wst">
-              <ClipboardCheck />
-              WST
-            </TabsTab>
-            <TabsTab value="vvst">V-VST/FOIS</TabsTab>
-            <TabsTab value="prescription">
-              <Pill />
-              {translate("IDDSI 处方")}
-            </TabsTab>
-            {ticket && (
-              <TabsTab value="ticket">
-                <Ticket />
-                {translate("工单")}
+      {(mode !== "ticket" || onSelectPatient) && (
+        <div className="md:hidden">
+          <Tabs
+            className="max-w-full min-w-0 overflow-x-auto pb-1"
+            onValueChange={(value) => {
+              if (
+                value === "wst" ||
+                value === "vvst" ||
+                value === "prescription" ||
+                value === "ticket"
+              ) {
+                onModeChange(value)
+              }
+            }}
+            value={mode}
+          >
+            <TabsList className="w-full min-w-max" size="sm">
+              <TabsTab value="wst">
+                <ClipboardCheck />
+                WST
               </TabsTab>
-            )}
-          </TabsList>
-        </Tabs>
-      </div>
+              <TabsTab value="vvst">V-VST/FOIS</TabsTab>
+              <TabsTab value="prescription">
+                <Pill />
+                {translate("IDDSI 处方")}
+              </TabsTab>
+              {ticket && (
+                <TabsTab value="ticket">
+                  <Ticket />
+                  {translate("工单")}
+                </TabsTab>
+              )}
+            </TabsList>
+          </Tabs>
+        </div>
+      )}
 
       {error && (
         <p
@@ -1042,51 +1011,17 @@ function DrawerBody({
       )}
 
       {mode === "ticket" && ticket && (
-        <form className="clinical-form space-y-4" onSubmit={handleTicketSubmit}>
-          <div className="rounded-lg border bg-muted/35 p-3 text-xs leading-5">
-            <div className="flex flex-wrap items-center gap-1.5 font-semibold">
-              <span>{ticket.alertCode}</span>
-              <Badge variant="outline">
-                {formatMdtStage(ticket.workflowStage).label}
-              </Badge>
-            </div>
-            <p className="mt-1 font-medium text-foreground">
-              {ticket.titleDoctor}
-            </p>
-            <p className="mt-1 text-muted-foreground">{ticket.detailText}</p>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="ticket-reply">
-              {translate("护师 / 医师回访回复")}
-            </Label>
-            <Textarea
-              id="ticket-reply"
-              minLength={1}
-              onChange={(event) => {
-                markDirty()
-                setReplyText(event.target.value)
-              }}
-              required
-              rows={4}
-              value={replyText}
-            />
-          </div>
-          <label className="flex cursor-pointer items-center gap-2 text-xs">
-            <input
-              checked={closeTicket}
-              className="size-4 accent-primary"
-              onChange={(event) => {
-                markDirty()
-                setCloseTicket(event.target.checked)
-              }}
-              type="checkbox"
-            />
-            <span>{translate("回复后直接将本工单标记为已闭环")}</span>
-          </label>
-          <Button className="w-full" loading={submitting} type="submit">
-            {translate("发送回访留言")}
-          </Button>
-        </form>
+        <ClinicalTicketConversation
+          patientId={patientId}
+          token={token}
+          ticket={ticket}
+          onEdit={markDirty}
+          onAuthExpired={onAuthExpired}
+          onSaved={(message) => {
+            clearDirty()
+            onSaved(message)
+          }}
+        />
       )}
     </div>
   )

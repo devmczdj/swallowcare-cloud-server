@@ -54,7 +54,8 @@ import {
   fetchReviewAudit,
   fetchSessionWaveforms,
   formatLocalizedCtarSummary,
-  formatMdtStage,
+  canReplyToTicket,
+  ticketStage,
   isProfessionalReviewer,
   paginateItems,
   type MdtTicketItem,
@@ -346,10 +347,7 @@ export function ClinicalPatientChart({
     copyTimerRef.current = window.setTimeout(() => setCopiedField(null), 1500)
   }
 
-  const openTicket =
-    tickets.find(
-      (item) => item.workflowStage !== "CLOSED" && item.status !== "RESOLVED"
-    ) ?? null
+  const openTicket = tickets.find(canReplyToTicket) ?? null
 
   function toggleWorkspace(
     targetMode: WorkspaceMode,
@@ -404,6 +402,7 @@ export function ClinicalPatientChart({
       onDirtyChange(false)
       setDrawerDirty(false)
       setDrawerOpen(false)
+      setActiveTicket(null)
       setDrawerInstance((value) => value + 1)
     })
   }
@@ -412,6 +411,11 @@ export function ClinicalPatientChart({
     onDirtyChange(false)
     setDrawerDirty(false)
     onNotice(message)
+    if (drawerMode === "ticket") {
+      setDrawerOpen(false)
+      setActiveTicket(null)
+      setDrawerInstance((value) => value + 1)
+    }
     setReloadSeq((seq) => seq + 1)
   }
 
@@ -524,12 +528,7 @@ export function ClinicalPatientChart({
       icon: Ticket,
       badge:
         ticketPagination?.byPatient.find((row) => row.patientId === patientId)
-          ?.pendingTotal ??
-        tickets.filter(
-          (t) =>
-            t.workflowStage !== "CLOSED" &&
-            ["PENDING", "CLAIMED"].includes(t.status)
-        ).length,
+          ?.pendingTotal ?? tickets.filter(canReplyToTicket).length,
       disabled: tickets.length === 0,
     },
     { mode: "queue", label: translate("查房患者列表"), icon: Users },
@@ -1250,7 +1249,10 @@ export function ClinicalPatientChart({
                   )}
                   onAuthExpired={onAuthExpired}
                   onError={(msg) => onNotice(msg, "error")}
-                  onReviewed={handleSaved}
+                  onReviewed={(message) => {
+                    onNotice(message)
+                    setReloadSeq((seq) => seq + 1)
+                  }}
                   token={token}
                   waveforms={waveforms}
                 />
@@ -1534,7 +1536,7 @@ export function ClinicalPatientChart({
                             key={ticket.alertId}
                             className="flex flex-col gap-2 rounded-lg border p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
                           >
-                            <div className="min-w-0 space-y-1">
+                            <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-mono font-semibold">
                                   {ticket.alertCode}
@@ -1546,7 +1548,7 @@ export function ClinicalPatientChart({
                                       : "warning"
                                   }
                                 >
-                                  {formatMdtStage(ticket.workflowStage).label}
+                                  {ticketStage(ticket).label}
                                 </Badge>
                                 {ticket.watermarkLabel && (
                                   <Badge variant="outline">
@@ -1576,7 +1578,11 @@ export function ClinicalPatientChart({
                               size="sm"
                               variant="outline"
                             >
-                              {translate("回访回复")}
+                              {translate(
+                                canReplyToTicket(ticket)
+                                  ? "回访回复"
+                                  : "查看回访"
+                              )}
                             </Button>
                           </div>
                         ))}
@@ -1658,8 +1664,12 @@ export function ClinicalPatientChart({
         patientLabel={`${p.maskedName} (${p.patientCode})`}
         prescriptionPrefill={rxPrefill}
         ticket={
-          activeTicket ??
-          (drawerMode === "ticket" ? (openTicket ?? tickets[0] ?? null) : null)
+          activeTicket
+            ? (tickets.find((item) => item.alertId === activeTicket.alertId) ??
+              activeTicket)
+            : drawerMode === "ticket" && drawerOpen
+              ? (openTicket ?? tickets[0] ?? null)
+              : null
         }
         token={token}
       />

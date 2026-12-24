@@ -37,6 +37,8 @@ import {
   clinicalQueueCounts,
   filterTriagePatients,
   formatMdtStage,
+  ticketStage,
+  canReplyToTicket,
   paginateItems,
   readTriageViewState,
   sortTriagePatients,
@@ -987,11 +989,12 @@ export function MdtTicketsPage({
               <>
                 <div className="space-y-2.5">
                   {paged.pageItems.map((ticket) => {
-                    const st = formatMdtStage(ticket.workflowStage)
+                    const st = ticketStage(ticket)
                     return (
                       <div
                         key={ticket.alertId}
-                        className="flex flex-col gap-3 rounded-xl border p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                        data-ticket-row=""
+                        className="flex flex-col gap-3 rounded-xl border p-3.5 [overflow-wrap:anywhere] sm:flex-row sm:items-center sm:justify-between"
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1053,7 +1056,9 @@ export function MdtTicketsPage({
                             size="sm"
                           >
                             <Ticket />
-                            {translate("回访回复")}
+                            {translate(
+                              canReplyToTicket(ticket) ? "回访回复" : "查看回访"
+                            )}
                           </Button>
                         </div>
                       </div>
