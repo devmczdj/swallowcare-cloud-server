@@ -229,6 +229,25 @@ test("a local signed plan refreshes the chart and schedule in Beijing time", asy
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole("button", { name: "开处方", exact: true }).click()
   const dateInput = page.locator("#rx-followup")
+  const submit = page.getByRole("button", { name: "签发新版本处方并同步四域" })
+  const prescriptions: string[] = []
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      request.url().endsWith("/api/v1/hospital/prescriptions")
+    )
+      prescriptions.push(request.postDataJSON().followup_date)
+  })
+  await expect(dateInput).toHaveValue("")
+  await submit.click()
+  await expect(dateInput).toHaveJSProperty("required", true)
+  await expect(dateInput).toHaveValue("")
+  expect(
+    await dateInput.evaluate(
+      (field: HTMLInputElement) => field.validity.valueMissing
+    )
+  ).toBe(true)
+  expect(prescriptions).toEqual([])
   const day = new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10)
   await dateInput.fill(day + "T00:15")
   await page.getByRole("button", { name: "关闭临床工作区" }).click()
@@ -239,10 +258,10 @@ test("a local signed plan refreshes the chart and schedule in Beijing time", asy
       r.url().endsWith("/api/v1/hospital/prescriptions") &&
       r.request().method() === "POST"
   )
-  await page.getByRole("button", { name: "签发新版本处方并同步四域" }).click()
+  await submit.click()
   const response = await signed
   expect(response.status()).toBe(200)
-  expect(response.request().postDataJSON().followup_date).toBe(day + " 00:15")
+  expect(prescriptions).toEqual([day + " 00:15"])
   await expect(
     page.getByText(day + " 00:15", { exact: false }).first()
   ).toBeAttached()

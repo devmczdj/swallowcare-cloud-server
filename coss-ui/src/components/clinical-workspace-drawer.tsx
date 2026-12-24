@@ -35,7 +35,6 @@ import { Textarea } from "@/components/ui/textarea"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import {
   classifyTriageBucket,
-  defaultFollowupDateTime,
   formatMdtStage,
   issuePrescription,
   paginateItems,
@@ -264,9 +263,7 @@ function DrawerBody({
   const [voicePack, setVoicePack] = useState<"cantonese" | "mandarin">(
     "cantonese"
   )
-  const [followupDate, setFollowupDate] = useState(() =>
-    defaultFollowupDateTime(7)
-  )
+  const [followupDate, setFollowupDate] = useState("")
   const [doctorNote, setDoctorNote] = useState("")
   const [rxResult, setRxResult] = useState<PrescriptionIssueResult | null>(null)
 
@@ -993,7 +990,7 @@ function DrawerBody({
               }}
               required
               type="datetime-local"
-              value={followupDate.replace(" ", "T")}
+              value={followupDate}
             />
           </div>
 

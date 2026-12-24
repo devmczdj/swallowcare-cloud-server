@@ -488,22 +488,6 @@ export function formatClinicalRole(role: string): string {
   return map[role] ?? role
 }
 
-export function defaultFollowupDateTime(daysAhead = 7): string {
-  const target = new Date(Date.now() + daysAhead * 86_400_000)
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(target)
-  const map = Object.fromEntries(
-    parts
-      .filter((part) => part.type !== "literal")
-      .map((part) => [part.type, part.value])
-  )
-  return `${map.year ?? "2026"}-${map.month ?? "12"}-${map.day ?? "18"} 09:00`
-}
-
 export function classifyTriageBucket(
   patient: TriagePatient
 ): Exclude<TriageQueueTab, "all"> {
