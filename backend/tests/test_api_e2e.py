@@ -3610,3 +3610,112 @@ def test_clinical_seed_staging_rejects_nonempty_auxiliary_table_before_ddl(tmp_p
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='users'"
         ).fetchone() is None
+
+
+def test_scoped_triage_batching_and_tied_session_order(client, phase1_scope):
+    """The chart and queue must agree even when two recordings start simultaneously."""
+    from uuid import uuid4
+
+    from sqlalchemy import event
+
+    from app.database import SessionLocal, engine
+    from app.models import Alert, Patient, WaveformClip
+    from app.timeutil import utc_now
+
+    (org_id, pid, sn), (_, foreign_pid, foreign_sn) = phase1_scope
+    auth = _phase1_user("doctor", org_id=org_id, badge=True)
+    path = "/api/v1/hospital/triage"
+    now = utc_now()
+    with SessionLocal() as db:
+        _phase1_session(db, pid, sn, "old", started_at=now, abnormal_event_count=5)
+        latest = _phase1_session(db, pid, sn, "new", started_at=now)
+        latest_id = latest.id
+        db.add(WaveformClip(
+            clip_code=f"Q-{pid}", session_id=latest.id, patient_id=pid, clip_index=1,
+            trigger_time_label="test", ai_category="delay", ai_summary="test", channels_json="[]",
+        ))
+        for who, device in ((pid, sn), (foreign_pid, foreign_sn)):
+            db.add(Alert(
+                alert_code=f"T-{who}", patient_id=who, device_sn=device, title_family="test",
+                title_doctor="test", detail_text="", alert_type="wet_voice_aspiration", severity="high",
+            ))
+        db.commit()
+
+    def measured():
+        statements = []
+
+        def track(conn, cursor, statement, params, context, many):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", track)
+        try:
+            response = client.get(path, headers=auth, params={"daily_monitoring": True})
+            assert response.status_code == 200, response.text
+        finally:
+            event.remove(engine, "before_cursor_execute", track)
+        assert not any("channels_json" in sql for sql in statements)
+        return response.json(), len(statements)
+
+    small, initial_count = measured()
+    assert len(small["patients"]) == 1
+    card = small["patients"][0]
+    assert (card["patient_id"], card["latest_session_id"]) == (pid, latest_id)
+    assert card["latest_suspected_count"] == 1 and card["alert_level"] == "yellow"
+    assert card["daily_training"][0]["suspected_count"] == 6
+    assert card["pending_tickets"] == small["kpi"]["high_risk_pending"] == 1
+    assert client.get(path, headers=auth, params={"keyword": "测试受试者"}).json()["patients"] == []
+    assert client.get(path, headers=auth, params={"keyword": sn.lower()}).json()["patients"][0]["patient_id"] == pid
+
+    with SessionLocal() as db:
+        for i in range(20):
+            person = Patient(
+                patient_uuid=str(uuid4()), patient_code=f"B-{pid}-{i}", full_name="样本名",
+                call_name="样本", diagnosis="样本", organization_id=org_id,
+            )
+            db.add(person)
+            db.flush()
+            _phase1_session(db, person.id, f"B-{i}", str(i), started_at=now)
+        db.commit()
+    large, final_count = measured()
+    assert len(large["patients"]) == 21
+    assert initial_count == final_count and final_count <= 14
+    assert all(p["patient_id"] != foreign_pid for p in large["patients"])
+    assert large["kpi"] == small["kpi"]
+    assert client.get(path, headers=auth, params={"risk_filter": "IV"}).json()["kpi"] == small["kpi"]
+
+
+def test_legacy_streaks_and_ticket_watermarks_are_scoped_per_patient(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import Alert, Patient, RecordingStream, WaveformClip
+
+    (org_id, pid, sn), (_, foreign_pid, foreign_sn) = phase1_scope
+    auth = _phase1_user("nurse", org_id=org_id, badge=True)
+    with SessionLocal() as db:
+        other = db.get(Patient, foreign_pid)
+        other.organization_id = org_id
+        for who, device, indices in ((pid, sn, (1, 2)), (foreign_pid, foreign_sn, (3, 5))):
+            session = _phase1_session(db, who, device, "legacy", is_simulated=who == pid)
+            stream = RecordingStream(stream_code=f"ST-{who}", patient_id=who, session_id=session.id, device_sn=device)
+            db.add(stream)
+            db.flush()
+            for index in indices:
+                db.add(WaveformClip(
+                    clip_code=f"CL-{who}-{index}", patient_id=who, session_id=session.id, stream_id=stream.id,
+                    clip_index=index, trigger_time_label="test", ai_category="wet_voice", ai_summary="",
+                    channels_json="[]",
+                ))
+            db.add(Alert(
+                alert_code=f"AL-{who}", patient_id=who, device_sn=device, title_family="test",
+                title_doctor="test", detail_text="", alert_type="wet_voice_aspiration", severity="medium",
+                session_id=session.id,
+            ))
+        db.commit()
+    cards = client.get("/api/v1/hospital/triage", headers=auth).json()["patients"]
+    assert {p["patient_id"]: p["alert_level"] for p in cards} == {pid: "red", foreign_pid: "yellow"}
+    data = client.get("/api/v1/hospital/mdt-tickets", headers=auth).json()
+    assert data["pending_high_risk"] == 1
+    reviews = {row["patient_id"]: row for row in data["tickets"]}
+    assert reviews[pid]["review_alert_level"] == "red"
+    assert reviews[foreign_pid]["review_alert_level"] == "yellow"
+    assert reviews[pid]["watermark_label"] != reviews[foreign_pid]["watermark_label"]

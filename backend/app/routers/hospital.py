@@ -12,17 +12,20 @@ import csv
 import io
 import json
 import re
+from collections import defaultdict
 from datetime import timedelta, timezone
+from itertools import chain
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import update
-from sqlalchemy.orm import Session
+from sqlalchemy import case, func, update
+from sqlalchemy.orm import Session, load_only
 
 from ..algorithm_plugin import format_data_watermark
+from ..clinical_queue import SUSPECTED_CATEGORIES, alert_levels, latest_sessions, suspected_counts
 from ..config import (
-    CONSECUTIVE_SUSPECT_ALERT_COUNT, HFR_HIGH_RISK_THRESHOLD, HFR_WARN_THRESHOLD,
+    HFR_HIGH_RISK_THRESHOLD, HFR_WARN_THRESHOLD,
     IMPEDANCE_DETACH_BLOCK_KOHM, NON_DIAGNOSTIC_DISCLAIMER, PDT_FUSE_LIMIT_KPA,
 )
 from ..database import get_db
@@ -137,15 +140,8 @@ def _impedance(device: Optional[Device]) -> dict:
     }
 
 
-SUSPECTED_CATEGORIES = {"delay", "wet_cough", "wet_voice"}
 REVIEWED_SUSPECTED = {"confirmed_high_risk", "delay", "wet_voice"}
 REVIEWED_NON_SUSPECTED = {"artifact_dismissed", "artifact", "normal"}
-def _suspected_count(db: Session, sess: SwallowSession) -> int:
-    if sess.abnormal_event_count:
-        return sess.abnormal_event_count
-    return db.query(WaveformClip).filter(
-        WaveformClip.session_id == sess.id, WaveformClip.ai_category.in_(SUSPECTED_CATEGORIES),
-    ).count()
 
 
 def _needs_sync_attention(sess: SwallowSession) -> bool:
@@ -164,7 +160,7 @@ def _review_badge(clips: list[WaveformClip]) -> str:
     return "AI 初筛待复核"
 
 
-def _daily_training(db: Session, day_sessions: list[SwallowSession]) -> list[dict]:
+def _daily_training(day_sessions: list[SwallowSession], counts: dict[int, int]) -> list[dict]:
     groups = {}
     for sess in day_sessions:
         watermark = format_data_watermark(sess.is_simulated, sess.data_origin)
@@ -176,7 +172,7 @@ def _daily_training(db: Session, day_sessions: list[SwallowSession]) -> list[dic
         })
         group["session_count"] += 1
         group["total_swallows"] += sess.total_swallows
-        group["suspected_count"] += _suspected_count(db, sess)
+        group["suspected_count"] += counts[sess.id]
         group["sync_attention_count"] += _needs_sync_attention(sess)
         if sess.smooth_rate_pct is not None:
             group["weighted_smooth"] += sess.smooth_rate_pct * sess.total_swallows
@@ -188,32 +184,6 @@ def _daily_training(db: Session, day_sessions: list[SwallowSession]) -> list[dic
     return list(groups.values())
 
 
-def _alert_level(db: Session, sess: Optional[SwallowSession]) -> str:
-    if not sess:
-        return "normal"
-    hfr = sess.wet_voice_hfr
-    if sess.silent_aspiration_flag or (hfr is not None and hfr >= HFR_HIGH_RISK_THRESHOLD):
-        return "red"
-    report = sess.workstation_report()
-    streak = report.get("max_consecutive_suspected")
-    suspected_count = _suspected_count(db, sess)
-    if not isinstance(streak, int) and suspected_count >= CONSECUTIVE_SUSPECT_ALERT_COUNT:
-        labels = (
-            db.query(WaveformClip.clip_index, WaveformClip.ai_category)
-            .filter(WaveformClip.session_id == sess.id, WaveformClip.stream_id.is_not(None))
-            .order_by(WaveformClip.clip_index, WaveformClip.id)
-        )
-        streak = current = 0
-        previous = None
-        for index, label in labels:
-            current = (current + 1 if previous == index - 1 else 1) if label in SUSPECTED_CATEGORIES else 0
-            streak = max(streak, current)
-            previous = index
-    if isinstance(streak, int) and streak >= CONSECUTIVE_SUSPECT_ALERT_COUNT:
-        return "red"
-    return "yellow" if suspected_count or (hfr is not None and hfr >= HFR_WARN_THRESHOLD) else "normal"
-
-
 def _csv_cell(value):
     if isinstance(value, str):
         stripped = value.lstrip()
@@ -223,19 +193,10 @@ def _csv_cell(value):
     return value
 
 
-def _patient_masked_card(db: Session, p: Patient) -> dict:
-    device = db.query(Device).filter(Device.patient_id == p.id).first()
-    latest_sess = (
-        db.query(SwallowSession)
-        .filter(SwallowSession.patient_id == p.id)
-        .order_by(SwallowSession.started_at.desc())
-        .first()
-    )
-    pending_alerts = (
-        db.query(Alert)
-        .filter(Alert.patient_id == p.id, Alert.status.in_(["PENDING", "CLAIMED"]))
-        .count()
-    )
+def _patient_masked_card(
+    p: Patient, device: Optional[Device], latest_sess: Optional[SwallowSession],
+    pending_alerts: int, suspected: Optional[int], level: str,
+) -> dict:
     age = age_from_birth_year(p.birth_year)
     impedance = _impedance(device)
     max_impedance = max((v for v in impedance.values() if v is not None), default=None)
@@ -270,8 +231,8 @@ def _patient_masked_card(db: Session, p: Patient) -> dict:
         "pending_sync_count": device.pending_sync_count if device else 0,
         "latest_is_offline_capture": latest_sess.is_offline_capture if latest_sess else False,
         "latest_total_swallows": latest_sess.total_swallows if latest_sess else None,
-        "latest_suspected_count": _suspected_count(db, latest_sess) if latest_sess else None,
-        "alert_level": _alert_level(db, latest_sess),
+        "latest_suspected_count": suspected,
+        "alert_level": level,
         "latest_algorithm_plugin": latest_sess.algorithm_plugin if latest_sess else None,
     }
 
@@ -285,47 +246,80 @@ def get_mdt_triage(
     db: Session = Depends(get_db),
 ):
     """09 医治护 MDT 随访患者分诊台（红/黄/绿分级排序 + PII 脱敏开启标）。"""
-    patients = db.query(Patient).all()
     allowed = accessible_patient_ids(db, clinician, require_medical=True)
+    people = db.query(Patient)
+    alerts = db.query(Alert).filter(Alert.status.in_(["PENDING", "CLAIMED"]))
+    online = db.query(Device).filter(Device.online_status == "online")
     if allowed is not None:
-        patients = [p for p in patients if p.id in allowed]
-    cards = [_patient_masked_card(db, p) for p in patients]
-    cards.sort(key=lambda c: (GRADE_PRIORITY.get(c["current_grade"], 9), -c["pending_tickets"]))
+        people = people.filter(Patient.id.in_(allowed))
+        alerts = alerts.filter(Alert.patient_id.in_(allowed))
+        online = online.filter(Device.patient_id.in_(allowed))
+
+    # The KPI scope is the clinician's full caseload, independent of list filters.
+    pending = {}
+    high_risk_pending = 0
+    for patient_id, total, high in alerts.with_entities(
+        Alert.patient_id, func.count(Alert.id), func.sum(case((Alert.severity == "high", 1), else_=0)),
+    ).group_by(Alert.patient_id):
+        pending[patient_id] = total
+        high_risk_pending += int(high)
+    total_pending = sum(pending.values())
+    online_devices = online.count()
 
     if risk_filter and risk_filter != "ALL":
-        cards = [c for c in cards if c["current_grade"] == risk_filter]
+        people = people.filter(Patient.current_grade == risk_filter)
+    patients = people.order_by(Patient.id).all()
+    devices = {}
+    scoped_devices = db.query(Device).options(load_only(
+        Device.patient_id, Device.device_sn, Device.last_workstation_id, Device.online_status,
+        Device.pending_sync_count, Device.z_ref_kohm, Device.z_emg1_kohm, Device.z_emg2_kohm,
+        Device.z_mic_kohm, Device.z_pdt_kohm,
+    )).filter(Device.patient_id.in_([p.id for p in patients]))
+    for device in scoped_devices.order_by(Device.id):
+        devices.setdefault(device.patient_id, device)
     if keyword:
-        kw = keyword.strip()
-        cards = [
-            c for c in cards
-            if kw in c["patient_code"] or kw in c["masked_name"] or kw in c["diagnosis"] or kw in c["device_sn"]
+        kw = keyword.strip().casefold()
+        patients = [
+            p for p in patients if any(kw in value.casefold() for value in (
+                p.patient_code, mask_patient_name(p.full_name), p.diagnosis,
+                devices[p.id].device_sn if p.id in devices else "",
+            ))
         ]
-
+    patient_ids = [p.id for p in patients]
+    latest = latest_sessions(db, patient_ids)
     day_fields = {}
+    today = []
+    sessions_by_patient = defaultdict(list)
     if daily_monitoring:
         local_now = cn_datetime(utc_now())
         day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
         day_start = day_start.astimezone(timezone.utc).replace(tzinfo=None)
-        today = db.query(SwallowSession).filter(
-            SwallowSession.patient_id.in_([card["patient_id"] for card in cards]),
+        today = db.query(SwallowSession).options(load_only(
+            SwallowSession.patient_id, SwallowSession.is_simulated, SwallowSession.data_origin,
+            SwallowSession.total_swallows, SwallowSession.abnormal_event_count, SwallowSession.smooth_rate_pct,
+            SwallowSession.sync_status, SwallowSession.is_offline_capture, SwallowSession.abnormal_shutdown,
+        )).filter(
+            SwallowSession.patient_id.in_(patient_ids),
             SwallowSession.started_at >= day_start,
             SwallowSession.started_at < day_start + timedelta(days=1),
-        ).all()
-        sessions_by_patient = {}
+        ).order_by(SwallowSession.id).all()
         for sess in today:
-            sessions_by_patient.setdefault(sess.patient_id, []).append(sess)
-        for card in cards:
-            card["daily_training"] = _daily_training(db, sessions_by_patient.get(card["patient_id"], []))
+            sessions_by_patient[sess.patient_id].append(sess)
         day_fields = {"monitoring_date": local_now.date().isoformat(), "monitoring_timezone": "Asia/Shanghai"}
 
-    open_alerts = db.query(Alert).filter(Alert.status.in_(["PENDING", "CLAIMED"]))
-    scoped_devices = db.query(Device).filter(Device.online_status == "online")
-    if allowed is not None:
-        open_alerts = open_alerts.filter(Alert.patient_id.in_(allowed))
-        scoped_devices = scoped_devices.filter(Device.patient_id.in_(allowed))
-    high_risk_pending = open_alerts.filter(Alert.severity == "high").count()
-    online_devices = scoped_devices.count()
-    total_pending = open_alerts.count()
+    counts = suspected_counts(db, chain(latest.values(), today))
+    levels = alert_levels(db, latest.values(), counts)
+    cards = []
+    for p in patients:
+        session = latest.get(p.id)
+        card = _patient_masked_card(
+            p, devices.get(p.id), session, pending.get(p.id, 0),
+            counts[session.id] if session else None, levels[session.id] if session else "normal",
+        )
+        if daily_monitoring:
+            card["daily_training"] = _daily_training(sessions_by_patient[p.id], counts)
+        cards.append(card)
+    cards.sort(key=lambda c: (GRADE_PRIORITY.get(c["current_grade"], 9), -c["pending_tickets"]))
 
     return {
         "clinician": {
@@ -866,6 +860,7 @@ def get_patient_clinical_profile(
         .all()
     )
 
+    counts = suspected_counts(db, session_rows)
     scales_grouped = {"WST": [], "V_VST": [], "FOIS": [], "EAT_10": [], "COMFORT_7PT": []}
     for s in scales:
         if s.scale_type in scales_grouped:
@@ -931,7 +926,7 @@ def get_patient_clinical_profile(
                 "safety_score": s.safety_score,
                 "smooth_rate_pct": s.smooth_rate_pct,
                 "total_swallows": s.total_swallows,
-                "suspected_count": _suspected_count(db, s),
+                "suspected_count": counts[s.id],
                 "latency_ms": s.latency_ms,
                 "wet_voice_hfr": s.wet_voice_hfr,
                 "is_simulated": s.is_simulated,
@@ -1039,27 +1034,50 @@ def list_mdt_tickets(
         Alert.workflow_stage != "CLOSED", Alert.status.in_(["PENDING", "CLAIMED"]),
     )
     pending_total = open_alerts.count()
-    risk_by_session = {}
-
-    def high_risk(alert: Alert) -> bool:
-        if alert.severity == "high":
-            return True
-        if alert.session_id not in risk_by_session:
-            session = db.get(SwallowSession, alert.session_id) if alert.session_id else None
-            risk_by_session[alert.session_id] = _alert_level(db, session) == "red"
-        return risk_by_session[alert.session_id]
-
-    pending_high_risk = sum(high_risk(alert) for alert in open_alerts.filter(Alert.alert_type == "wet_voice_aspiration"))
+    # Totals cover every open ticket, including rows outside the 30-item display window.
+    open_reviews = open_alerts.filter(Alert.alert_type == "wet_voice_aspiration").with_entities(
+        Alert.patient_id, Alert.session_id, Alert.severity,
+    ).all()
     if stage:
         q = q.filter(Alert.workflow_stage == stage)
     rows = q.order_by(Alert.created_at.desc(), Alert.id.desc()).limit(30).all()
 
+    patient_ids = {row.patient_id for row in rows}
+    patients = {
+        p.id: p for p in db.query(Patient.id, Patient.patient_code, Patient.full_name)
+        .filter(Patient.id.in_(patient_ids))
+    }
+    session_ids = {row.session_id for row in chain(rows, open_reviews) if row.session_id}
+    sessions = {
+        s.id: s for s in db.query(SwallowSession).options(load_only(
+            SwallowSession.patient_id, SwallowSession.abnormal_event_count, SwallowSession.wet_voice_hfr,
+            SwallowSession.silent_aspiration_flag, SwallowSession.report_summary_json,
+            SwallowSession.is_simulated, SwallowSession.data_origin,
+        )).filter(
+            SwallowSession.id.in_(session_ids),
+            SwallowSession.patient_id.in_(patient_ids | {r.patient_id for r in open_reviews}),
+        )
+    }
+    clips = {
+        c.id: c for c in db.query(WaveformClip.id, WaveformClip.patient_id,
+                                  WaveformClip.is_simulated, WaveformClip.data_origin)
+        .filter(WaveformClip.id.in_([a.clip_id for a in rows if a.clip_id]), WaveformClip.patient_id.in_(patient_ids))
+    }
+    levels = alert_levels(db, sessions.values(), suspected_counts(db, sessions.values()))
+
+    def high_risk(alert) -> bool:
+        session = sessions.get(alert.session_id)
+        return alert.severity == "high" or bool(
+            session and session.patient_id == alert.patient_id and levels[session.id] == "red"
+        )
+
+    pending_high_risk = sum(high_risk(alert) for alert in open_reviews)
     items = []
     for a in rows:
-        p = db.query(Patient).filter(Patient.id == a.patient_id).first()
-        sess = db.get(SwallowSession, a.session_id) if a.session_id else None
-        clip = db.get(WaveformClip, a.clip_id) if a.clip_id else None
-        watermark = next((label for item in (sess, clip) if item
+        p = patients.get(a.patient_id)
+        sess = sessions.get(a.session_id)
+        clip = clips.get(a.clip_id)
+        watermark = next((label for item in (sess, clip) if item and item.patient_id == a.patient_id
                           if (label := format_data_watermark(item.is_simulated, item.data_origin))), "")
         review_alert_level = None
         if a.alert_type == "wet_voice_aspiration":
