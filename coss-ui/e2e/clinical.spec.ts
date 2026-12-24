@@ -280,3 +280,67 @@ test("expanded results are paged, and a new search starts on page one", async ({
   await expect(dialog.getByRole("button", { name: "上一页" })).toBeDisabled()
   await expectNoHorizontalOverflow(page)
 })
+
+test("an administrator can retry a failed queue even if the registry succeeded", async ({
+  page,
+}) => {
+  await page.route(
+    "**/api/v1/hospital/triage**",
+    (route) => route.fulfill({ status: 503, json: { detail: "fixture" } }),
+    { times: 1 }
+  )
+  await signIn(page, preview + "&view=followups", "admin")
+  await expect(page.locator("#dashboard-error-title")).toBeVisible()
+  await expect(page.getByRole("alert")).toContainText("临床分诊")
+  await expect(page.locator("#dashboard-loading-title")).toHaveCount(0)
+  await page.getByRole("button", { name: "重新同步" }).click()
+  await page.getByRole("button", { name: "确认切换" }).click()
+  await expect(page.locator("[data-followup-agenda]")).toBeVisible()
+  await expect(page.locator("#dashboard-error-title")).toHaveCount(0)
+})
+
+test("a failed ticket feed keeps the schedule usable and reloads without another chart request", async ({
+  page,
+}) => {
+  let calls = 0
+  await page.route("**/api/v1/hospital/mdt-tickets**", async (route) => {
+    calls++
+    if (calls === 1)
+      await route.fulfill({ status: 503, json: { detail: "fixture" } })
+    else await route.continue()
+  })
+  await signIn(page, preview + "&view=followups")
+  await expect(page.getByRole("alert")).toContainText("MDT 工单")
+  await page.locator("[data-followup-agenda] li button").first().click()
+  await expect(page.getByLabel("复制患者编号").first()).toBeVisible()
+  expect(calls).toBe(1)
+  await page.getByRole("button", { name: "重新同步" }).click()
+  await expect(
+    page.getByRole("button", { name: /已连接实时接口/ })
+  ).toBeVisible()
+  expect(calls).toBe(2)
+  await expect(page.getByRole("alert")).toHaveCount(0)
+})
+
+for (const status of [401, 403]) {
+  test(
+    "the whole workspace signs out when a clinical request returns " + status,
+    async ({ page }) => {
+      await signIn(page, preview, "admin")
+      const refresh = page.getByRole("button", { name: /已连接实时接口/ })
+      await expect(refresh).toBeVisible()
+      await page.route("**/api/v1/hospital/mdt-tickets**", (route) =>
+        route.fulfill({ status, json: { detail: "fixture" } })
+      )
+      await refresh.click()
+      await expect(page.locator("#admin-username")).toBeVisible()
+      await expect(page.getByRole("alert")).toContainText(
+        status === 401 ? "登录已失效" : "无临床工作台访问权限"
+      )
+      await expect(page.locator("[data-app-shell]")).toHaveCount(0)
+      await page.unrouteAll()
+      await page.reload()
+      await expect(page.locator("#admin-username")).toBeVisible()
+    }
+  )
+}

@@ -44,7 +44,6 @@ import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   canReviewWaveform,
-  fetchMdtTickets,
   fetchPatientAssessment,
   fetchPatientProfile,
   fetchReviewAudit,
@@ -84,6 +83,7 @@ type ClinicalPatientChartProps = {
   patientId: number
   printedBy: string
   locationPatients: TriagePatient[]
+  patientTickets: MdtTicketItem[] | null
   activeLocationLabel: string
   isOutOfLocation: boolean
   initialView?: ClinicalPatientInitialView | null
@@ -124,6 +124,7 @@ export function ClinicalPatientChart({
   patientId,
   printedBy,
   locationPatients,
+  patientTickets,
   activeLocationLabel,
   isOutOfLocation,
   initialView,
@@ -151,7 +152,7 @@ export function ClinicalPatientChart({
   const [assessment, setAssessment] = useState<PatientAssessment | null>(null)
   const [waveforms, setWaveforms] = useState<WaveformPayload | null>(null)
   const [reviewAudit, setReviewAudit] = useState<ReviewAuditItem[]>([])
-  const [tickets, setTickets] = useState<MdtTicketItem[]>([])
+  const tickets = patientTickets ?? []
   const [copiedField, setCopiedField] = useState<"code" | "device" | null>(null)
   const copyTimerRef = useRef<number | null>(null)
   const bannerRef = useRef<HTMLElement | null>(null)
@@ -237,19 +238,15 @@ export function ClinicalPatientChart({
     const professional = isProfessionalReviewer(role)
     void (async () => {
       try {
-        const [nextProfile, nextAssessment, allTickets] = await Promise.all([
+        const [nextProfile, nextAssessment] = await Promise.all([
           fetchPatientProfile(token, patientId),
           fetchPatientAssessment(
             token,
             patientId,
             professional ? selectedSessionId : null
           ),
-          fetchMdtTickets(token),
         ])
         if (cancelled) return
-        const patientTickets = allTickets.tickets.filter(
-          (item) => item.patientId === patientId
-        )
         const targetSessionId =
           selectedSessionId ?? nextAssessment?.sessionId ?? null
         let nextWaveforms: WaveformPayload | null = null
@@ -258,7 +255,10 @@ export function ClinicalPatientChart({
           const [wf, auditList] = await Promise.all([
             fetchSessionWaveforms(token, targetSessionId, professional),
             fetchReviewAudit(token, targetSessionId, professional).catch(
-              () => [] as ReviewAuditItem[]
+              (reason) => {
+                if (reason instanceof AuthExpiredError) throw reason
+                return [] as ReviewAuditItem[]
+              }
             ),
           ])
           if (cancelled) return
@@ -269,7 +269,6 @@ export function ClinicalPatientChart({
         setAssessment(nextAssessment)
         setWaveforms(nextWaveforms)
         setReviewAudit(nextAudit)
-        setTickets(patientTickets)
         setError(null)
       } catch (reason) {
         if (cancelled) return
@@ -464,9 +463,11 @@ export function ClinicalPatientChart({
     { mode: "prescription", label: translate("签发 IDDSI 处方"), icon: Pill },
     {
       mode: "ticket",
-      label: openTicket
-        ? translate("回访 MDT 工单")
-        : translate("暂无待办工单"),
+      label: !patientTickets
+        ? translate("工单暂不可用")
+        : openTicket
+          ? translate("回访 MDT 工单")
+          : translate("暂无待办工单"),
       icon: Ticket,
       badge: tickets.filter((t) => t.workflowStage !== "CLOSED").length,
       disabled: tickets.length === 0,
@@ -1394,7 +1395,9 @@ export function ClinicalPatientChart({
                   </h3>
                   {tickets.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted-foreground">
-                      {translate("当前患者名下暂无异常预警工单。")}
+                      {patientTickets
+                        ? translate("当前患者名下暂无异常预警工单。")
+                        : translate("工单暂不可用")}
                     </p>
                   ) : (
                     <>

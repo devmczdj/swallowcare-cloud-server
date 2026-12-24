@@ -1044,4 +1044,12 @@ export const enMessages: Record<string, string> = {
     "No matches. Try different keywords or filters.",
   返回速搜: "Quick search",
   全部结果与筛选: "All results and filters",
+  "{{modules}} 同步失败，相关内容可能缺失或已过期。":
+    "Could not sync {{modules}}. Related data may be missing or out of date.",
+  工单暂不可用: "Tasks unavailable",
+  当前页面数据读取失败: "Unable to load this page",
+  "请检查连接后重新同步，或从侧栏打开其他可用页面。":
+    "Check your connection and sync again, or open another available page in the sidebar.",
+  "当前账号无临床工作台访问权限，已退出登录。":
+    "This account cannot access the clinical workspace. You have been signed out.",
 }

@@ -106,25 +106,25 @@ export function NavigationList({
       id: "devices",
       label: translate("设备管理"),
       icon: Monitor,
-      count: activeDevices,
+      count: data.isLive ? activeDevices : undefined,
     },
     {
       id: "reports",
       label: translate("评估报告"),
       icon: FileText,
-      count: data.reports.length,
+      count: data.isLive ? data.reports.length : undefined,
     },
     {
       id: "raw",
       label: translate("原始文件"),
       icon: FolderOpen,
-      count: data.rawFiles.length,
+      count: data.isLive ? data.rawFiles.length : undefined,
     },
     {
       id: "members",
       label: translate("成员与记录"),
       icon: Users,
-      count: data.members.length,
+      count: data.isLive ? data.members.length : undefined,
     },
   ]
 

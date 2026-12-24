@@ -57,12 +57,10 @@ export function DashboardErrorGate({
             className="mt-6 text-xl font-semibold tracking-[-0.02em]"
             id="dashboard-error-title"
           >
-            {translate("实时账本读取失败")}
+            {translate("当前页面数据读取失败")}
           </h2>
           <p className="mt-2 text-[13px] leading-6 text-muted-foreground">
-            {translate(
-              "当前没有可展示的真实数据，页面不会回退到示例数据。请检查后端连接后重试。"
-            )}
+            {translate("请检查连接后重新同步，或从侧栏打开其他可用页面。")}
           </p>
           {message && (
             <p

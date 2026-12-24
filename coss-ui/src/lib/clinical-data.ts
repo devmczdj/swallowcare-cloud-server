@@ -1151,6 +1151,9 @@ export async function fetchTriage(token: string): Promise<TriagePayload> {
     "/api/v1/hospital/triage?daily_monitoring=true&include_followups=true",
     {
       token,
+      expiredOnForbidden: translate(
+        "当前账号无临床工作台访问权限，已退出登录。"
+      ),
       cache: "no-store",
     }
   )
@@ -1664,7 +1667,11 @@ export async function fetchMdtTickets(
   const url = stage
     ? `/api/v1/hospital/mdt-tickets?stage=${encodeURIComponent(stage)}`
     : "/api/v1/hospital/mdt-tickets"
-  const payload = await requestJson(url, { token, cache: "no-store" })
+  const payload = await requestJson(url, {
+    token,
+    cache: "no-store",
+    expiredOnForbidden: translate("当前账号无临床工作台访问权限，已退出登录。"),
+  })
   if (!isRecord(payload)) throw new Error(translate("MDT 工单列表格式不正确。"))
   const rows = Array.isArray(payload.tickets) ? payload.tickets : []
   return {

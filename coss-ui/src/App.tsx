@@ -329,14 +329,15 @@ export function App() {
           (patient) => patient.patientId === selectedPatientId
         ) ?? null)
       : null
+  const patientTickets =
+    selectedPatientId !== null && tickets
+      ? tickets.tickets.filter(
+          (ticket) => ticket.patientId === selectedPatientId
+        )
+      : null
   const activePatientOpenTickets =
-    selectedPatientId !== null
-      ? (tickets?.tickets.filter(
-          (ticket) =>
-            ticket.patientId === selectedPatientId &&
-            ticket.workflowStage !== "CLOSED"
-        ).length ?? 0)
-      : 0
+    patientTickets?.filter((ticket) => ticket.workflowStage !== "CLOSED")
+      .length ?? activePatientSummary?.pendingTickets
 
   useEffect(() => {
     try {
@@ -521,38 +522,47 @@ export function App() {
       activeScopeId: string
     ) => {
       try {
-        if (session.user.role === "admin") {
-          const [liveResult, triageResult, ticketsResult] =
-            await Promise.allSettled([
-              fetchLiveDashboard(session.token),
-              fetchTriage(session.token),
-              fetchMdtTickets(session.token),
-            ])
-          if (generation !== loadGeneration.current) return
-          if (liveResult.status === "rejected") {
-            throw liveResult.reason
+        // A failed module may be retried independently of the data already on screen.
+        // An expired session invalidates the entire workspace immediately.
+        const failed: string[] = []
+        async function readModule<T>(label: string, request: Promise<T>) {
+          try {
+            return await request
+          } catch (reason) {
+            if (reason instanceof AuthExpiredError) throw reason
+            failed.push(label)
+            return null
           }
-          setData(liveResult.value)
+        }
+        const [nextData, nextTriage, nextTickets] = await Promise.all([
+          session.user.role === "admin"
+            ? readModule(
+                translate("实时账本"),
+                fetchLiveDashboard(session.token)
+              )
+            : null,
+          readModule(translate("临床分诊"), fetchTriage(session.token)),
+          readModule(translate("MDT 工单"), fetchMdtTickets(session.token)),
+        ])
+        if (generation !== loadGeneration.current) return
+        if (nextData) {
+          setData(nextData)
           if (
             activeScopeId !== "all" &&
-            !liveResult.value.departments.some((d) => d.id === activeScopeId)
-          ) {
+            !nextData.departments.some((d) => d.id === activeScopeId)
+          )
             setScopeId("all")
-          }
-          if (triageResult.status === "fulfilled") {
-            setTriage(triageResult.value)
-          }
-          if (ticketsResult.status === "fulfilled") {
-            setTickets(ticketsResult.value)
-          }
-        } else {
-          const [nextTriage, nextTickets] = await Promise.all([
-            fetchTriage(session.token),
-            fetchMdtTickets(session.token),
-          ])
-          if (generation !== loadGeneration.current) return
-          setTriage(nextTriage)
-          setTickets(nextTickets)
+        }
+        if (nextTriage) setTriage(nextTriage)
+        if (nextTickets) setTickets(nextTickets)
+        if (failed.length) {
+          setSyncError(
+            translate("{{modules}} 同步失败，相关内容可能缺失或已过期。", {
+              modules: failed.join(" · "),
+            })
+          )
+          setSyncState("error")
+          return
         }
         setSyncState("live")
         setSyncError(null)
@@ -777,7 +787,7 @@ export function App() {
           : translate("登录后读取实时数据")
 
   const activeDataReady = isClinicalView
-    ? Boolean(triage && scopedTickets)
+    ? Boolean(triage && (activeView !== "tickets" || scopedTickets))
     : data.isLive
 
   if (!auth) {
@@ -878,7 +888,7 @@ export function App() {
                 showCounts={Boolean(data.isLive || triage)}
                 ticketPendingCount={scopedTickets?.pendingTotal}
                 followupCount={followupCount}
-                triageCount={locationPatients.length}
+                triageCount={triage ? locationPatients.length : undefined}
               />
             )}
           </div>
@@ -1102,6 +1112,22 @@ export function App() {
                     </div>
                   </div>
                 )}
+              {activeDataReady && syncState === "error" && syncError && (
+                <div
+                  role="alert"
+                  className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+                >
+                  <span>{syncError}</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void loadLive(auth)}
+                  >
+                    <RefreshCw />
+                    {translate("重新同步")}
+                  </Button>
+                </div>
+              )}
               {!activeDataReady ? (
                 syncState === "error" ? (
                   <DashboardErrorGate
@@ -1123,6 +1149,7 @@ export function App() {
                             activeLocationOption?.label ?? translate("全部诊区")
                           }
                           followup={activePatientSummary?.followup ?? null}
+                          patientTickets={patientTickets}
                           isOutOfLocation={isOutOfLocation}
                           initialView={patientInitialView}
                           locationPatients={locationPatients}
@@ -1288,7 +1315,7 @@ export function App() {
               showCounts={Boolean(data.isLive || triage)}
               ticketPendingCount={scopedTickets?.pendingTotal}
               followupCount={followupCount}
-              triageCount={locationPatients.length}
+              triageCount={triage ? locationPatients.length : undefined}
             />
             <div className="mt-5 border-t pt-4">
               <div className="mb-2 flex items-center justify-between px-2.5 text-sm sm:hidden">
