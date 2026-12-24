@@ -7,9 +7,11 @@ type MealSlot = (typeof slots)[number]
 
 export type MealEntry = {
   time: string | null
-  effort: 0 | 1 | 2
+  effort: 0 | 1 | 2 | null
   signs: (0 | 1 | 2)[]
   assisted: boolean
+  observed?: true
+  followup?: "PENDING" | "CLAIMED" | "RESOLVED"
 }
 export type HomeMeal = {
   slot: MealSlot
@@ -41,12 +43,20 @@ function timeOnDay(value: unknown, day: string): string | null {
   return local.startsWith(day + " ") ? local.slice(11, 16) : null
 }
 
-function report(value: unknown, day: string): MealEntry | null {
+function followupStatus(value: unknown): MealEntry["followup"] {
+  if (!isRecord(value) || integerInRange(value.alert_id, 1) == null) return
+  const status = value.status
+  if (status === "PENDING" || status === "CLAIMED" || status === "RESOLVED")
+    return status
+}
+
+function report(value: unknown, day: string, slot: MealSlot): MealEntry | null {
   if (!isRecord(value)) return null
   const { effort, signs, helper } = value
   if (
-    (effort !== 0 && effort !== 1 && effort !== 2) ||
-    (helper !== 0 && helper !== 1) ||
+    (effort !== 0 && effort !== 1 && effort !== 2 && effort !== null) ||
+    (helper !== 0 && helper !== 1 && helper !== 2) ||
+    (helper === 2 ? effort !== null || slot === "snack" : effort === null) ||
     !Array.isArray(signs) ||
     signs.length < 1 ||
     signs.length > 2 ||
@@ -55,10 +65,14 @@ function report(value: unknown, day: string): MealEntry | null {
     (signs.includes(2) && signs.length !== 1)
   )
     return null
+  const followup =
+    helper !== 2 ? followupStatus(value.family_followup) : undefined
   return {
     effort,
     signs: [...signs].sort(),
     assisted: helper === 1,
+    ...(helper === 2 ? { observed: true as const } : {}),
+    ...(followup ? { followup } : {}),
     time: timeOnDay(value.recorded_at_iso, day),
   }
 }
@@ -120,7 +134,7 @@ export function readHomeCheckin(
   const entries = isRecord(value.meal_entries) ? value.meal_entries : {}
   const meals = slots.map((slot) => {
     const done = recorded ? flag(value[slot + "_done"]) : null
-    const entry = done ? report(entries[slot], day) : null
+    const entry = done ? report(entries[slot], day, slot) : null
     return {
       slot,
       done,

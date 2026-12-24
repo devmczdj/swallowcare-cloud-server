@@ -595,6 +595,90 @@ test("an open chart refreshes a patient's meal, without fetching the waveform tw
   expect(stored).not.toContain("meal_entries")
 })
 
+test("a family observation stays distinct as the family follows up on another meal", async ({
+  page,
+}) => {
+  const patient = await fixtureIdentity(page, "pat_zhang")
+  const family = await fixtureIdentity(page, "fam_zhang")
+  const patient_id = patient.patientId
+  expect(family.patientId).toBe(patient_id)
+  const path = "/api/v1/patient/" + patient_id + "/checkin"
+  const read = async () =>
+    (await page.request.get(path, { headers: patient.headers })).json()
+  const initial = await read()
+  const checkin_date = initial.checkin_date
+  const observation = await page.request.put(
+    path + "/family-observations/dinner",
+    {
+      headers: family.headers,
+      data: {
+        patient_id,
+        checkin_date,
+        expected_revision: initial.revision,
+        effort: null,
+        helper: 2,
+        signs: [0],
+      },
+    }
+  )
+  expect(observation.status()).toBe(200)
+  const request = await page.request.put(path + "/meals/lunch", {
+    headers: patient.headers,
+    data: {
+      patient_id,
+      checkin_date,
+      expected_revision: (await observation.json()).revision,
+      effort: 1,
+      helper: 0,
+      signs: [2],
+      request_family_followup: true,
+    },
+  })
+  expect(request.status()).toBe(200)
+  const alert = (await request.json()).meal_entries.lunch.family_followup
+  await signIn(page, preview + "&view=followups")
+  await page
+    .locator("[data-followup-agenda] li button")
+    .filter({ hasText: "#1001" })
+    .click()
+  const card = page.locator("[data-home-checkin]")
+  const dinner = card.locator("[data-meal=dinner]")
+  const lunch = card.locator("[data-meal=lunch]")
+  await expect(dinner).toContainText("家属观察")
+  await expect(dinner).toContainText("费力程度未自述")
+  await expect(dinner).toContainText("清嗓")
+  await expect(dinner).not.toContainText("不费劲")
+  await expect(lunch).toContainText("待家属跟进")
+  for (const [action, label] of [
+    ["claim", "家属跟进中"],
+    ["resolve", "家属已处理"],
+  ]) {
+    const result = await page.request.post(
+      "/api/v1/family/alerts/" + alert.alert_id + "/action",
+      {
+        headers: family.headers,
+        data: {
+          patient_id,
+          action,
+          resolution_note: action === "resolve" ? "家属备注测试" : "",
+        },
+      }
+    )
+    expect(result.status()).toBe(200)
+    await page.getByRole("button", { name: /点击立即刷新/ }).click()
+    await expect(lunch).toContainText(label)
+  }
+  expect((await read()).meal_entries.lunch.family_followup.status).toBe(
+    "RESOLVED"
+  )
+  await page.setViewportSize({ width: 360, height: 780 })
+  await card.getByRole("button", { name: "近 7 天" }).click()
+  await expect(lunch).toContainText("家属已处理")
+  await expect(card).not.toContainText("家属备注测试")
+  await expect(dinner).toContainText("家属观察")
+  await expectNoHorizontalOverflow(page)
+})
+
 test("home check-ins work without a workstation session, with retry and English narrow layout", async ({
   page,
 }) => {

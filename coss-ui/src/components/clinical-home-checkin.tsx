@@ -27,6 +27,11 @@ const meals = {
 }
 const effort = ["不费劲", "有点费劲", "很费劲"]
 const signs = ["清嗓", "呛到", "清嗓和呛到都没有"]
+const followup = {
+  PENDING: "待家属跟进",
+  CLAIMED: "家属跟进中",
+  RESOLVED: "家属已处理",
+}
 
 function Meal({ meal }: { meal: HomeMeal }) {
   const { slot, done, entry } = meal
@@ -57,14 +62,27 @@ function Meal({ meal }: { meal: HomeMeal }) {
       {entry ? (
         <>
           <p className="mt-2 leading-5 font-medium">
-            {translate(effort[entry.effort])}
+            {translate(
+              entry.effort === null ? "费力程度未自述" : effort[entry.effort]
+            )}
           </p>
           <p className="leading-5">
             {entry.signs.map((code) => translate(signs[code])).join(" · ")}
           </p>
           <p className="mt-1 text-[11px] text-muted-foreground">
-            {translate(entry.assisted ? "家人协助" : "本人填写")}
+            {translate(
+              entry.observed
+                ? "家属观察"
+                : entry.assisted
+                  ? "家人协助"
+                  : "本人填写"
+            )}
           </p>
+          {entry.followup && (
+            <p className="mt-1 text-[11px] font-medium text-primary">
+              {translate(followup[entry.followup])}
+            </p>
+          )}
         </>
       ) : (
         <p className="mt-2 text-muted-foreground">

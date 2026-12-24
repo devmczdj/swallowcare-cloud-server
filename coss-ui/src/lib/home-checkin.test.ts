@@ -80,6 +80,8 @@ test("malformed answers never imply an absence of symptoms", () => {
     { signs: [] },
     { signs: [3] },
     { effort: true },
+    { helper: 2, effort: 0 },
+    { helper: 1, effort: null },
   ]) {
     const parsed = readHomeCheckin(
       { ...checkin, meal_entries: { breakfast: { ...entry, ...change } } },
@@ -101,6 +103,63 @@ test("malformed answers never imply an absence of symptoms", () => {
   assert.equal(legacy.meals[0].invalid, false)
   assert.equal(legacy.meals[3].done, null)
   assert.equal(legacy.cups, null)
+})
+
+test("family observations never contain a subjective score or inherit a follow-up", () => {
+  const observed = {
+    ...entry,
+    effort: null,
+    helper: 2,
+    family_followup: { alert_id: 7, status: "CLAIMED" },
+  }
+  const parsed = readHomeCheckin(
+    {
+      ...checkin,
+      snack_done: true,
+      meal_entries: { breakfast: observed, snack: observed },
+    },
+    5
+  )!
+  assert.deepEqual(parsed.meals[0].entry, {
+    effort: null,
+    observed: true,
+    assisted: false,
+    signs: [2],
+    time: "00:03",
+  })
+  assert.equal(parsed.meals[3].invalid, true)
+})
+
+test("only the confirmed follow-up status reaches a meal card", () => {
+  const parse = (status: unknown, alert_id = 42) =>
+    readHomeCheckin(
+      {
+        ...checkin,
+        meal_entries: {
+          breakfast: {
+            ...entry,
+            family_followup: {
+              alert_id,
+              status,
+              claimed_by_name: "redacted",
+              resolution_note: "private",
+            },
+          },
+        },
+      },
+      5
+    )!.meals[0].entry!
+  for (const state of ["PENDING", "CLAIMED", "RESOLVED"]) {
+    assert.deepEqual(parse(state), {
+      effort: 0,
+      signs: [2],
+      assisted: false,
+      time: "00:03",
+      followup: state,
+    })
+  }
+  assert.equal(parse("CLOSED").followup, undefined)
+  assert.equal(parse("RESOLVED", 0).followup, undefined)
 })
 
 test("a seven-day window rejects stale, duplicate and foreign records and keeps gaps", () => {
