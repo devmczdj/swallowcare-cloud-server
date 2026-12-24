@@ -12,10 +12,8 @@ import {
 import { AccountMenu } from "@/components/account-menu"
 import { GuideDialog, LoginDialog } from "@/components/app-dialogs"
 import {
-  AppSwitcherMenu,
   GlobalPatientSearchDialog,
   LocationPickerDialog,
-  LocationTriggerButton,
   ResearchExportDialog,
 } from "@/components/clinical-command-bar"
 import {
@@ -73,7 +71,6 @@ import {
   SheetPopup,
   SheetTitle,
 } from "@/components/ui/sheet"
-import { ThemeToggleButton } from "@/components/theme-toggle"
 import {
   Tooltip,
   TooltipPopup,
@@ -879,7 +876,7 @@ export function App() {
             className="sticky top-0 z-30 border-b bg-background/92 backdrop-blur-md"
             data-app-header
           >
-            <div className="flex min-h-16 items-center justify-between gap-3 px-4 lg:px-7">
+            <div className="flex min-h-16 items-center justify-between gap-1 px-2 sm:gap-3 sm:px-4 lg:px-7">
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <Button
                   aria-label={translate("打开目录")}
@@ -897,7 +894,7 @@ export function App() {
                         "回到顶部查看 {{maskedName}} 完整信息",
                         { maskedName: compactPatient.maskedName }
                       )}
-                      className="flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-accent"
+                      className="flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-1.5 py-1 text-left sm:flex-nowrap transition-colors hover:bg-accent"
                       onClick={() =>
                         window.scrollTo({ top: 0, behavior: "smooth" })
                       }
@@ -920,18 +917,14 @@ export function App() {
                         })}
                       </Badge>
                       {compactPatient.highRisk && (
-                        <Badge
-                          className="hidden shrink-0 md:inline-flex"
-                          size="sm"
-                          variant="error"
-                        >
+                        <Badge className="shrink-0" size="sm" variant="error">
                           {translate("误吸高危")}
                         </Badge>
                       )}
                     </button>
                   </h1>
                 ) : (
-                  <h1 className="shrink-0 truncate text-lg font-semibold tracking-[-0.025em] sm:text-xl">
+                  <h1 className="min-w-0 truncate text-lg font-semibold tracking-[-0.025em] sm:text-xl">
                     {auth
                       ? inPatientChart
                         ? translate("患者临床工作区")
@@ -939,22 +932,17 @@ export function App() {
                       : translate("咽安护工作台")}
                   </h1>
                 )}
-                {auth && triage && isClinicalView && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="hidden h-4 w-px bg-border sm:inline-block"
-                    />
-                    <LocationTriggerButton
-                      activeOption={activeLocationOption}
-                      onClick={() => setLocationDialogOpen(true)}
-                    />
-                  </>
+                {auth && triage && isClinicalView && activeLocationOption && (
+                  <span
+                    className="hidden min-w-0 truncate border-s ps-3 text-xs text-muted-foreground sm:block"
+                    title={activeLocationOption.label}
+                  >
+                    {activeLocationOption.label} · {activeLocationOption.count}
+                  </span>
                 )}
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
-                <ThemeToggleButton />
                 {auth && triage && (
                   <GlobalPatientSearchDialog
                     activeLocationId={resolvedLocationId}
@@ -970,56 +958,15 @@ export function App() {
                     recentPatientIds={recentPatientIds}
                   />
                 )}
-                {auth && (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          aria-label={translate("{{syncCopy}}，点击立即刷新", {
-                            syncCopy: syncCopy,
-                          })}
-                          className="relative"
-                          onClick={() => void loadLive(auth)}
-                          size="icon-sm"
-                          variant="ghost"
-                        />
-                      }
-                    >
-                      <RefreshCw
-                        className={cn(
-                          "size-4",
-                          syncState === "syncing" && "animate-spin"
-                        )}
-                      />
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          "absolute end-1 bottom-1 size-1.5 rounded-full ring-2 ring-background",
-                          syncState === "live" && "bg-success",
-                          syncState === "syncing" && "bg-primary",
-                          syncState === "error" && "bg-destructive",
-                          syncState === "signed-out" && "bg-muted-foreground/40"
-                        )}
-                      />
-                    </TooltipTrigger>
-                    <TooltipPopup>
-                      {translate("{{syncCopy}}· 点击刷新", {
-                        syncCopy: syncCopy,
-                      })}
-                    </TooltipPopup>
-                  </Tooltip>
-                )}
-                {auth && (
-                  <AppSwitcherMenu
-                    activeView={activeView}
-                    isAdmin={isAdmin}
-                    onOpenGuide={() => setGuideOpen(true)}
-                    onSelectView={(nextView) =>
-                      requestSafeAction(() => navigate(nextView))
-                    }
-                  />
-                )}
                 <AccountMenu
+                  isClinicalView={isClinicalView}
+                  syncState={syncState}
+                  syncCopy={syncCopy}
+                  onRefresh={() => auth && loadLive(auth)}
+                  onLocation={() => setLocationDialogOpen(true)}
+                  onGuide={() => setGuideOpen(true)}
+                  onNavigate={(view) => requestSafeAction(() => navigate(view))}
+                  requestSafeAction={requestSafeAction}
                   activeLocationLabel={
                     triage
                       ? (activeLocationOption?.label ?? translate("全部诊区"))
@@ -1033,6 +980,14 @@ export function App() {
             </div>
           </header>
 
+          {auth && activeDataReady && syncState === "error" && (
+            <div
+              role="alert"
+              className="border-b bg-destructive/5 px-4 py-2 text-sm text-destructive"
+            >
+              {syncError || syncCopy}
+            </div>
+          )}
           <main className="min-w-0 flex-1">
             <div className="mx-auto w-full max-w-[1440px] px-4 py-6 lg:px-7 lg:py-7">
               {auth &&

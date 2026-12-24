@@ -1,20 +1,11 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
 import {
-  Check,
-  ChevronDown,
-  CircleHelp,
   Download,
-  ExternalLink,
-  LayoutDashboard,
-  LayoutGrid,
-  MapPin,
   Search,
   ShieldCheck,
-  Stethoscope,
   X,
 } from "lucide-react"
 
-import type { ViewId } from "@/components/navigation-list"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -36,8 +27,6 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover"
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   classifyTriageBucket,
   fetchResearchExport,
@@ -51,41 +40,6 @@ import { formatAge, sanitizeDownloadFilename } from "@/lib/dashboard-data"
 import { AuthExpiredError } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
 import { translate } from "@/i18n"
-
-type LocationTriggerButtonProps = {
-  activeOption?: ClinicalLocationOption
-  onClick: () => void
-}
-
-export function LocationTriggerButton({
-  activeOption,
-  onClick,
-}: LocationTriggerButtonProps) {
-  if (!activeOption) return null
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            aria-label={translate("切换当前执业诊区")}
-            className="h-8 max-w-52 gap-1.5 px-2.5 text-xs sm:max-w-64"
-            onClick={onClick}
-            size="sm"
-            variant="outline"
-          />
-        }
-      >
-        <MapPin className="size-3.5 shrink-0 text-primary" />
-        <span className="truncate font-medium">{activeOption.label}</span>
-        <Badge className="px-1.5 tabular-nums" size="sm" variant="secondary">
-          {activeOption.count}
-        </Badge>
-        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-      </TooltipTrigger>
-      <TooltipPopup>{translate("切换执业诊区")}</TooltipPopup>
-    </Tooltip>
-  )
-}
 
 type LocationPickerDialogProps = {
   open: boolean
@@ -268,158 +222,6 @@ export function LocationPickerDialog({
         )}
       </DialogPopup>
     </Dialog>
-  )
-}
-
-type AppSwitcherMenuProps = {
-  activeView: ViewId
-  isAdmin: boolean
-  onSelectView: (view: ViewId) => void
-  onOpenGuide: () => void
-}
-
-export function AppSwitcherMenu({
-  activeView,
-  isAdmin,
-  onSelectView,
-  onOpenGuide,
-}: AppSwitcherMenuProps) {
-  const [open, setOpen] = useState(false)
-
-  const clinicalApps: Array<{
-    id: ViewId
-    label: string
-    icon: typeof Stethoscope
-  }> = [{ id: "triage", label: translate("临床工作台"), icon: Stethoscope }]
-  const adminApps: Array<{
-    id: ViewId
-    label: string
-    icon: typeof LayoutDashboard
-  }> = [
-    { id: "overview", label: translate("平台数据中心"), icon: LayoutDashboard },
-  ]
-  const clinicalActive = activeView === "triage" || activeView === "tickets"
-  const dataCenterActive = !clinicalActive
-
-  function trigger(fn: () => void) {
-    setOpen(false)
-    fn()
-  }
-
-  return (
-    <Popover onOpenChange={setOpen} open={open}>
-      <PopoverTrigger
-        render={
-          <Button
-            aria-expanded={open}
-            aria-label={translate("应用与工具切换")}
-            size="icon-sm"
-            title={translate("应用与工具切换")}
-            variant={open ? "secondary" : "ghost"}
-          />
-        }
-      >
-        {open ? <X /> : <LayoutGrid />}
-      </PopoverTrigger>
-      <PopoverPopup align="end" className="w-64 p-1.5">
-        <div className="space-y-2">
-          <div>
-            <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-              {translate("临床与科研工作台")}
-            </p>
-            <div className="space-y-0.5">
-              {clinicalApps.map((item) => {
-                const Icon = item.icon
-                const active =
-                  item.id === "triage" ? clinicalActive : dataCenterActive
-                return (
-                  <button
-                    key={item.id}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
-                      active && "bg-accent/85 font-semibold text-foreground"
-                    )}
-                    onClick={() => trigger(() => onSelectView(item.id))}
-                    type="button"
-                  >
-                    <Icon
-                      className={cn(
-                        "size-3.5 shrink-0",
-                        active ? "text-primary" : "text-muted-foreground"
-                      )}
-                    />
-                    <span className="flex-1 truncate">{item.label}</span>
-                    {active && <Check className="size-3.5 text-primary" />}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {isAdmin && (
-            <div className="border-t pt-1.5">
-              <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-                {translate("平台数据中心")}
-              </p>
-              <div className="space-y-0.5">
-                {adminApps.map((item) => {
-                  const Icon = item.icon
-                  const active =
-                    item.id === "overview" ? dataCenterActive : clinicalActive
-                  return (
-                    <button
-                      key={item.id}
-                      className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
-                        active && "bg-accent/85 font-semibold text-foreground"
-                      )}
-                      onClick={() => trigger(() => onSelectView(item.id))}
-                      type="button"
-                    >
-                      <Icon
-                        className={cn(
-                          "size-3.5 shrink-0",
-                          active ? "text-primary" : "text-muted-foreground"
-                        )}
-                      />
-                      <span className="flex-1 truncate">{item.label}</span>
-                      {active && <Check className="size-3.5 text-primary" />}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          <div className="border-t pt-1.5">
-            <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-              {translate("系统工具与帮助")}
-            </p>
-            <div className="space-y-0.5">
-              <a
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent"
-                href="/console/"
-              >
-                <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="flex-1 truncate">
-                  {translate("旧版临床控制台 (/console/)")}
-                </span>
-              </a>
-              <button
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent"
-                onClick={() => trigger(onOpenGuide)}
-                type="button"
-              >
-                <CircleHelp className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="flex-1 truncate">
-                  {translate("使用引导与权限边界")}
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </PopoverPopup>
-    </Popover>
   )
 }
 

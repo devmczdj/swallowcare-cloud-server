@@ -1,6 +1,11 @@
 // English messages for SwallowCare coss-ui.
 // Where OpenMRS 3 ships an official translation, its exact English string is used verbatim.
 export const enMessages: Record<string, string> = {
+  个人工作台: "My workspace",
+  工作环境: "Workspace",
+  偏好设置: "Preferences",
+  应用与工具: "Apps and tools",
+  立即刷新: "Refresh now",
   " · 待办 {{pendingTickets}}": " · Pending tasks: {{pendingTickets}}",
   " · 当前诊区：{{activeLocationLabel}}":
     " · Current location: {{activeLocationLabel}}",

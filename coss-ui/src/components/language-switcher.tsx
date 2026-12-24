@@ -23,6 +23,7 @@ import {
 } from "@/i18n"
 
 type LanguageDialogProps = {
+  requestSafeAction: (action: () => void) => void
   onOpenChange: (open: boolean) => void
 }
 
@@ -41,7 +42,10 @@ function readStoredPreference(
 
 // Mirrors O3 ChangeLanguageModal (title, radio list, default-locale checkbox, footer).
 // Mounted on demand by the caller so each open starts from a fresh selection.
-export function LanguageDialog({ onOpenChange }: LanguageDialogProps) {
+export function LanguageDialog({
+  onOpenChange,
+  requestSafeAction,
+}: LanguageDialogProps) {
   const [selectedLocale, setSelectedLocale] = useState<SupportedLocale>(() =>
     currentLocale()
   )
@@ -113,7 +117,12 @@ export function LanguageDialog({ onOpenChange }: LanguageDialogProps) {
           </DialogClose>
           <Button
             disabled={!canApply}
-            onClick={() => applyLocalePreference(selectedLocale, saveAsDefault)}
+            onClick={() => {
+              onOpenChange(false)
+              requestSafeAction(() =>
+                applyLocalePreference(selectedLocale, saveAsDefault)
+              )
+            }}
             type="button"
           >
             {translate("更改")}

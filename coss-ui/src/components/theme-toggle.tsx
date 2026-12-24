@@ -1,3 +1,7 @@
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/ui/segmented-control"
 import { useTheme } from "@/components/theme-provider"
 import { Button } from "@/components/ui/button"
 import { Monitor, Moon, Sun } from "lucide-react"
@@ -26,5 +30,36 @@ export function ThemeToggleButton() {
     >
       {theme === "light" ? <Sun /> : theme === "dark" ? <Moon /> : <Monitor />}
     </Button>
+  )
+}
+
+export function ThemeSelector() {
+  const { theme, setTheme } = useTheme()
+  return (
+    <SegmentedControl
+      className="w-full"
+      role="group"
+      aria-label={translate("外观")}
+    >
+      {(
+        [
+          ["light", Sun, translate("浅色")],
+          ["dark", Moon, translate("深色")],
+          ["system", Monitor, translate("跟随系统")],
+        ] as const
+      ).map(([value, Icon, label]) => (
+        <SegmentedControlItem
+          key={value}
+          className="flex-1 px-1 text-xs text-muted-foreground aria-pressed:text-foreground sm:text-xs"
+          aria-pressed={theme === value}
+          data-pressed={theme === value ? "" : undefined}
+          onClick={() => setTheme(value)}
+          type="button"
+        >
+          <Icon />
+          {label}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
   )
 }
