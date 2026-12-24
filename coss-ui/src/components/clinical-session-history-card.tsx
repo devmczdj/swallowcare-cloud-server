@@ -21,13 +21,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import {
-  Popover,
-  PopoverPopup,
-  PopoverTrigger,
-} from "@/components/ui/popover"
+import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover"
 import { paginateItems, type SessionHistoryItem } from "@/lib/clinical-data"
 import { cn } from "@/lib/utils"
+import { translate } from "@/i18n"
 
 type ClinicalSessionHistoryCardProps = {
   sessions: SessionHistoryItem[]
@@ -36,7 +33,8 @@ type ClinicalSessionHistoryCardProps = {
 }
 
 const PAGE_SIZE = 5
-type TrendMetricKey = "smoothRatePct" | "safetyScore" | "latencyMs" | "wetVoiceHfr"
+type TrendMetricKey =
+  "smoothRatePct" | "safetyScore" | "latencyMs" | "wetVoiceHfr"
 type TrendMetric = {
   key: TrendMetricKey
   label: string
@@ -52,67 +50,76 @@ type TrendMetric = {
 const TREND_METRICS: TrendMetric[] = [
   {
     key: "smoothRatePct",
-    label: "吞咽顺畅率",
-    shortLabel: "顺畅率",
+    label: translate("吞咽顺畅率"),
+    shortLabel: translate("顺畅率"),
     min: 0,
     max: 100,
     threshold: 80,
-    thresholdLabel: "临床参考 ≥80%",
+    thresholdLabel: translate("临床参考 ≥80%"),
     digits: 0,
-    color: "#2e535e",
+    color: "var(--primary)",
   },
   {
     key: "safetyScore",
-    label: "探索性安全分",
-    shortLabel: "安全分",
+    label: translate("探索性安全分"),
+    shortLabel: translate("安全分"),
     min: 0,
     max: 100,
     threshold: 70,
-    thresholdLabel: "探索性参考 ≥70 分（未验证）",
+    thresholdLabel: translate("探索性参考 ≥70 分（未验证）"),
     digits: 0,
-    color: "#b9791f",
+    color: "var(--warning)",
   },
   {
     key: "latencyMs",
-    label: "咽期启动潜伏期",
-    shortLabel: "潜伏期",
+    label: translate("咽期启动潜伏期"),
+    shortLabel: translate("潜伏期"),
     min: 0,
     max: 800,
     threshold: 380,
-    thresholdLabel: "关注阈值 ≥380 ms",
+    thresholdLabel: translate("关注阈值 ≥380 ms"),
     digits: 0,
-    color: "#2f6f62",
+    color: "var(--success)",
   },
   {
     key: "wetVoiceHfr",
-    label: "吞咽后湿音比",
-    shortLabel: "湿音 HFR",
+    label: translate("吞咽后湿音比"),
+    shortLabel: translate("湿音 HFR"),
     min: 0,
     max: 1,
     threshold: 0.45,
-    thresholdLabel: "关注阈值 ≥0.45",
+    thresholdLabel: translate("关注阈值 ≥0.45"),
     digits: 2,
-    color: "#8e3b2e",
+    color: "var(--series-danger)",
   },
 ]
 
-function metricValue(item: SessionHistoryItem, key: TrendMetricKey): number | null {
+function metricValue(
+  item: SessionHistoryItem,
+  key: TrendMetricKey
+): number | null {
   return item[key] ?? null
 }
 
 function metricText(value: number | null, metric: TrendMetric): string {
   if (value == null) return "—"
   const formatted = value.toFixed(metric.digits)
-  return metric.key === "wetVoiceHfr" ? formatted : `${formatted}${metric.key === "latencyMs" ? " ms" : ""}`
+  return metric.key === "wetVoiceHfr"
+    ? formatted
+    : `${formatted}${metric.key === "latencyMs" ? " ms" : ""}`
 }
 
 function sessionTimestamp(value: string): number | null {
-  const match = value.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}))?$/)
+  const match = value.match(
+    /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}))?$/
+  )
   if (!match) return null
   return Date.parse(`${match[1]}T${match[2]}:${match[3] ?? "00"}+08:00`)
 }
 
-function gradeVariant(grade: string): "error" | "warning" | "info" | "success" | "outline" {
+function gradeVariant(
+  grade: string
+): "error" | "warning" | "info" | "success" | "outline" {
   if (grade === "IV") return "error"
   if (grade === "III") return "warning"
   if (grade === "II") return "info"
@@ -160,7 +167,7 @@ export function ClinicalSessionHistoryCard({
     return (
       <Card>
         <CardPanel className="py-6 text-center text-xs text-muted-foreground">
-          暂无纵向历史监测会话记录。
+          {translate("暂无纵向历史监测会话记录。")}
         </CardPanel>
       </Card>
     )
@@ -189,7 +196,8 @@ export function ClinicalSessionHistoryCard({
     const clamped = Math.min(chartMetric.max, Math.max(chartMetric.min, value))
     return (
       padTop +
-      ((chartMetric.max - clamped) / (chartMetric.max - chartMetric.min)) * plotH
+      ((chartMetric.max - clamped) / (chartMetric.max - chartMetric.min)) *
+        plotH
     )
   }
   const metricLine = buildPolylinePoints(
@@ -204,7 +212,9 @@ export function ClinicalSessionHistoryCard({
     .filter((val): val is number => val != null)
   const smoothDelta =
     smoothValues.length >= 2
-      ? Number((smoothValues[smoothValues.length - 1] - smoothValues[0]).toFixed(1))
+      ? Number(
+          (smoothValues[smoothValues.length - 1] - smoothValues[0]).toFixed(1)
+        )
       : null
   const latestTimestamp = sessionTimestamp(
     chronological[chronological.length - 1]?.startedAt ?? ""
@@ -219,9 +229,11 @@ export function ClinicalSessionHistoryCard({
       <CardPanel className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold">纵向监测趋势与历史会话</h3>
+            <h3 className="text-sm font-semibold">
+              {translate("纵向监测趋势与历史会话")}
+            </h3>
             <Badge size="sm" variant="secondary">
-              {sessions.length} 次
+              {translate("{{length}}次", { length: sessions.length })}
             </Badge>
             {smoothDelta != null && (
               <Badge
@@ -229,41 +241,46 @@ export function ClinicalSessionHistoryCard({
                 variant={smoothDelta >= 0 ? "success" : "warning"}
               >
                 {smoothDelta >= 0 ? <TrendingUp /> : <TrendingDown />}
-                顺畅率 {smoothValues[0]}% → {smoothValues[smoothValues.length - 1]}%
+                {translate("顺畅率 {{v}}% → {{v1}}%", {
+                  v: smoothValues[0],
+                  v1: smoothValues[smoothValues.length - 1],
+                })}
               </Badge>
             )}
             {daysSinceLast != null && daysSinceLast > 7 && (
               <Badge size="sm" variant="warning">
                 <AlertTriangle />
-                距上次监测已 {daysSinceLast} 天
+                {translate("距上次监测已 {{daysSinceLast}}天", {
+                  daysSinceLast: daysSinceLast,
+                })}
               </Badge>
             )}
           </div>
 
           <div
-            aria-label="历史会话视图切换"
+            aria-label={translate("历史会话视图切换")}
             className="inline-flex rounded-lg border bg-muted/40 p-0.5"
             role="group"
           >
             <Button
-              aria-label="表格视图"
+              aria-label={translate("表格视图")}
               aria-pressed={viewMode === "table"}
               onClick={() => setViewMode("table")}
               size="xs"
               variant={viewMode === "table" ? "default" : "ghost"}
             >
               <Table2 />
-              表格
+              {translate("表格")}
             </Button>
             <Button
-              aria-label="趋势图视图"
+              aria-label={translate("趋势图视图")}
               aria-pressed={viewMode === "chart"}
               onClick={() => setViewMode("chart")}
               size="xs"
               variant={viewMode === "chart" ? "default" : "ghost"}
             >
               <LineChart />
-              趋势图
+              {translate("趋势图")}
             </Button>
           </div>
         </div>
@@ -273,18 +290,20 @@ export function ClinicalSessionHistoryCard({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>时间与餐次</TableHead>
-                  <TableHead>分级 / 评分</TableHead>
-                  <TableHead>顺畅率</TableHead>
-                  <TableHead>疑似 / 总吞咽</TableHead>
-                  <TableHead>潜伏期 / 湿音比</TableHead>
-                  <TableHead>来源</TableHead>
+                  <TableHead>{translate("时间与餐次")}</TableHead>
+                  <TableHead>{translate("分级 / 评分")}</TableHead>
+                  <TableHead>{translate("顺畅率")}</TableHead>
+                  <TableHead>{translate("疑似 / 总吞咽")}</TableHead>
+                  <TableHead>{translate("潜伏期 / 湿音比")}</TableHead>
+                  <TableHead>{translate("来源")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {sessions.map((row) => {
-                  const highLatency = row.latencyMs != null && row.latencyMs >= 380
-                  const highHfr = row.wetVoiceHfr != null && row.wetVoiceHfr >= 0.45
+                  const highLatency =
+                    row.latencyMs != null && row.latencyMs >= 380
+                  const highHfr =
+                    row.wetVoiceHfr != null && row.wetVoiceHfr >= 0.45
                   const isActive = activeSessionId === row.sessionId
                   const onCurrentPage = paged.pageItems.includes(row)
                   return (
@@ -293,7 +312,8 @@ export function ClinicalSessionHistoryCard({
                       className={cn(
                         onSelectSession && "cursor-pointer",
                         !onCurrentPage && "hidden print:table-row",
-                        isActive && "bg-primary/6 ring-1 ring-primary/20 ring-inset"
+                        isActive &&
+                          "bg-primary/6 ring-1 ring-primary/20 ring-inset"
                       )}
                       onClick={() => onSelectSession?.(row.sessionId)}
                     >
@@ -308,16 +328,16 @@ export function ClinicalSessionHistoryCard({
                               }}
                               type="button"
                             >
-                              {row.mealLabel}
+                              {translate(row.mealLabel)}
                             </button>
                           ) : (
                             <span className="text-xs font-medium text-foreground">
-                              {row.mealLabel}
+                              {translate(row.mealLabel)}
                             </span>
                           )}
                           {isActive && (
                             <Badge size="sm" variant="info">
-                              当前查阅
+                              {translate("当前查阅")}
                             </Badge>
                           )}
                         </div>
@@ -327,16 +347,27 @@ export function ClinicalSessionHistoryCard({
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1.5">
-                          <Badge size="sm" variant={gradeVariant(row.swallowGrade)}>
-                            {row.swallowGrade} 级
+                          <Badge
+                            size="sm"
+                            variant={gradeVariant(row.swallowGrade)}
+                          >
+                            {translate("{{swallowGrade}}级", {
+                              swallowGrade: row.swallowGrade,
+                            })}
                           </Badge>
                           <span className="font-mono text-xs tabular-nums">
-                            {row.safetyScore == null ? "—" : `${row.safetyScore} 分`}
+                            {row.safetyScore == null
+                              ? "—"
+                              : translate("{{safetyScore}} 分", {
+                                  safetyScore: row.safetyScore,
+                                })}
                           </span>
                         </div>
                       </TableCell>
                       <TableCell className="font-mono text-xs tabular-nums">
-                        {row.smoothRatePct == null ? "—" : `${row.smoothRatePct}%`}
+                        {row.smoothRatePct == null
+                          ? "—"
+                          : `${row.smoothRatePct}%`}
                       </TableCell>
                       <TableCell className="font-mono text-xs tabular-nums">
                         <span
@@ -347,7 +378,10 @@ export function ClinicalSessionHistoryCard({
                         >
                           {row.suspectedCount}
                         </span>
-                        <span className="text-muted-foreground"> / {row.totalSwallows}</span>
+                        <span className="text-muted-foreground">
+                          {" "}
+                          / {row.totalSwallows}
+                        </span>
                       </TableCell>
                       <TableCell className="font-mono text-xs tabular-nums">
                         <span
@@ -373,10 +407,12 @@ export function ClinicalSessionHistoryCard({
                       <TableCell>
                         {row.watermarkLabel ? (
                           <Badge size="sm" variant="outline">
-                            {row.watermarkLabel}
+                            {translate(row.watermarkLabel)}
                           </Badge>
                         ) : (
-                          <span className="text-xs text-muted-foreground">实测采集</span>
+                          <span className="text-xs text-muted-foreground">
+                            {translate("实测采集")}
+                          </span>
                         )}
                       </TableCell>
                     </TableRow>
@@ -387,26 +423,31 @@ export function ClinicalSessionHistoryCard({
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs text-muted-foreground">
               <span>
-                显示第 <span className="font-mono">{paged.start}–{paged.end}</span> 条，共{" "}
-                <span className="font-mono">{paged.total}</span> 次评估
+                {translate("显示第")}
+                <span className="font-mono">
+                  {paged.start}–{paged.end}
+                </span>{" "}
+                {translate("条，共{{v}}", { v: " " })}
+                <span className="font-mono">{paged.total}</span>{" "}
+                {translate("次评估")}
               </span>
               {paged.totalPages > 1 && (
                 <div className="flex items-center gap-1.5">
                   <Button
-                    aria-label="上一页历史会话"
+                    aria-label={translate("上一页历史会话")}
                     disabled={paged.page <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
                     size="xs"
                     variant="outline"
                   >
                     <ChevronLeft />
-                    上一页
+                    {translate("上一页")}
                   </Button>
                   <span className="font-mono">
                     {paged.page} / {paged.totalPages}
                   </span>
                   <Button
-                    aria-label="下一页历史会话"
+                    aria-label={translate("下一页历史会话")}
                     disabled={paged.page >= paged.totalPages}
                     onClick={() =>
                       setPage((p) => Math.min(paged.totalPages, p + 1))
@@ -414,7 +455,7 @@ export function ClinicalSessionHistoryCard({
                     size="xs"
                     variant="outline"
                   >
-                    下一页
+                    {translate("下一页")}
                     <ChevronRight />
                   </Button>
                 </div>
@@ -425,7 +466,7 @@ export function ClinicalSessionHistoryCard({
           <div className="space-y-3 rounded-xl border bg-muted/20 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div
-                aria-label="趋势指标切换"
+                aria-label={translate("趋势指标切换")}
                 className="inline-flex flex-wrap rounded-lg border bg-muted/40 p-0.5"
                 role="group"
               >
@@ -435,7 +476,9 @@ export function ClinicalSessionHistoryCard({
                     key={metric.key}
                     onClick={() => setChartMetricKey(metric.key)}
                     size="xs"
-                    variant={chartMetric.key === metric.key ? "default" : "ghost"}
+                    variant={
+                      chartMetric.key === metric.key ? "default" : "ghost"
+                    }
                   >
                     {metric.shortLabel}
                   </Button>
@@ -443,15 +486,17 @@ export function ClinicalSessionHistoryCard({
               </div>
               <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <span>
-                  虚线：{chartMetric.thresholdLabel}（时间从左向右）
+                  {translate("虚线：{{thresholdLabel}}（时间从左向右）", {
+                    thresholdLabel: chartMetric.thresholdLabel,
+                  })}
                 </span>
                 <Popover>
                   <PopoverTrigger
                     render={
                       <Button
-                        aria-label="查看全部趋势参考阈值"
+                        aria-label={translate("查看全部趋势参考阈值")}
                         size="icon-xs"
-                        title="参考阈值说明"
+                        title={translate("参考阈值说明")}
                         variant="ghost"
                       />
                     }
@@ -461,29 +506,36 @@ export function ClinicalSessionHistoryCard({
                   <PopoverPopup align="end" className="w-72">
                     <div className="space-y-2 text-xs">
                       <p className="font-semibold text-foreground">
-                        趋势参考阈值
+                        {translate("趋势参考阈值")}
                       </p>
                       <dl className="space-y-1.5 text-muted-foreground">
                         <div className="flex justify-between gap-3">
-                          <dt>吞咽顺畅率</dt>
+                          <dt>{translate("吞咽顺畅率")}</dt>
                           <dd className="font-mono text-foreground">≥80%</dd>
                         </div>
                         <div className="flex justify-between gap-3">
-                          <dt>探索性安全分</dt>
-                          <dd className="font-mono text-foreground">≥70（未验证）</dd>
+                          <dt>{translate("探索性安全分")}</dt>
+                          <dd className="font-mono text-foreground">
+                            {translate("≥70（未验证）")}
+                          </dd>
                         </div>
                         <div className="flex justify-between gap-3">
-                          <dt>咽期启动潜伏期</dt>
-                          <dd className="font-mono text-foreground">&lt;380 ms</dd>
+                          <dt>{translate("咽期启动潜伏期")}</dt>
+                          <dd className="font-mono text-foreground">
+                            &lt;380 ms
+                          </dd>
                         </div>
                         <div className="flex justify-between gap-3">
-                          <dt>吞咽后湿音比</dt>
-                          <dd className="font-mono text-foreground">&lt;0.45</dd>
+                          <dt>{translate("吞咽后湿音比")}</dt>
+                          <dd className="font-mono text-foreground">
+                            &lt;0.45
+                          </dd>
                         </div>
                       </dl>
                       <p className="border-t pt-2 text-[11px] leading-4 text-muted-foreground">
-                        阈值仅用于筛查与复核排序，不构成诊断结论；疑似异常需结合
-                        VFSS / FEES。
+                        {translate(
+                          "阈值仅用于筛查与复核排序，不构成诊断结论；疑似异常需结合 VFSS / FEES。"
+                        )}
                       </p>
                     </div>
                   </PopoverPopup>
@@ -492,7 +544,9 @@ export function ClinicalSessionHistoryCard({
             </div>
 
             <svg
-              aria-label={`${chartMetric.label}纵向趋势图`}
+              aria-label={translate("{{label}}纵向趋势图", {
+                label: chartMetric.label,
+              })}
               className="block h-auto w-full"
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
             >
@@ -504,7 +558,7 @@ export function ClinicalSessionHistoryCard({
                 return (
                   <g key={tickPct}>
                     <line
-                      stroke="#e2ddd3"
+                      stroke="var(--border)"
                       strokeWidth="1"
                       x1={padLeft}
                       x2={chartWidth - padRight}
@@ -512,7 +566,7 @@ export function ClinicalSessionHistoryCard({
                       y2={y}
                     />
                     <text
-                      fill="#767069"
+                      fill="var(--muted-foreground)"
                       fontSize="10"
                       textAnchor="end"
                       x={padLeft - 6}
@@ -525,7 +579,7 @@ export function ClinicalSessionHistoryCard({
               })}
 
               <line
-                stroke="#2f6f62"
+                stroke="var(--success)"
                 strokeDasharray="4 3"
                 strokeOpacity="0.6"
                 strokeWidth="1.2"
@@ -548,9 +602,12 @@ export function ClinicalSessionHistoryCard({
 
               {chronological.map((item, index) => {
                 const x = xAt(index)
-                const labelText = item.startedAt.slice(5, 10) || item.sessionCode
+                const labelText =
+                  item.startedAt.slice(5, 10) || item.sessionCode
                 const isActive = activeSessionId === item.sessionId
-                const clickHint = onSelectSession ? " · 点击切换到该会话" : ""
+                const clickHint = onSelectSession
+                  ? translate(" · 点击切换到该会话")
+                  : ""
                 const value = metricValue(item, chartMetric.key)
                 return (
                   <g
@@ -564,14 +621,18 @@ export function ClinicalSessionHistoryCard({
                         cy={yAt(value)}
                         fill={chartMetric.color}
                         r={isActive ? "5.2" : "3.8"}
-                        stroke={isActive ? "#1e293b" : "#ffffff"}
+                        stroke={isActive ? "var(--foreground)" : "var(--card)"}
                         strokeWidth={isActive ? "2" : "1.5"}
                       >
-                        <title>{`${item.startedAt} ${item.mealLabel} · ${chartMetric.label} ${metricText(value, chartMetric)}${clickHint}`}</title>
+                        <title>{`${item.startedAt} ${translate(item.mealLabel)} · ${chartMetric.label} ${metricText(value, chartMetric)}${clickHint}`}</title>
                       </circle>
                     )}
                     <text
-                      fill={isActive ? "#1e293b" : "#767069"}
+                      fill={
+                        isActive
+                          ? "var(--foreground)"
+                          : "var(--muted-foreground)"
+                      }
                       fontSize="10"
                       fontWeight={isActive ? "600" : "400"}
                       textAnchor="middle"

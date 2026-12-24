@@ -1,10 +1,5 @@
 import { useState } from "react"
-import {
-  ChevronDown,
-  Languages,
-  LogIn,
-  LogOut,
-} from "lucide-react"
+import { ChevronDown, Languages, LogIn, LogOut } from "lucide-react"
 
 import { LanguageDialog } from "@/components/language-switcher"
 import { Button } from "@/components/ui/button"
@@ -73,7 +68,7 @@ export function AccountMenu({
         <MenuTrigger
           render={
             <Button
-              className="h-10 max-w-56 gap-2 rounded-full pe-2.5 ps-1.5"
+              className="h-10 max-w-56 gap-2 rounded-full ps-1.5 pe-2.5"
               variant="ghost"
             />
           }
@@ -96,7 +91,9 @@ export function AccountMenu({
             <MenuGroupLabel>{translate("当前账号")}</MenuGroupLabel>
             <div className="px-2 pb-2 text-xs text-muted-foreground">
               {auth.user.username}
-              {auth.user.hospitalName ? ` · ${auth.user.hospitalName}` : ` · ${translate("只存不管算")}`}
+              {auth.user.hospitalName
+                ? ` · ${auth.user.hospitalName}`
+                : ` · ${translate("只存不管算")}`}
               {activeLocationLabel && (
                 <p className="mt-1 truncate text-[11px]">
                   {translate("执业诊区")}：{activeLocationLabel}

@@ -23,9 +23,7 @@ export function normalizeLocale(
 }
 
 export function currentLocale(): SupportedLocale {
-  return (
-    normalizeLocale(i18n.resolvedLanguage || i18n.language) ?? "zh"
-  )
+  return normalizeLocale(i18n.resolvedLanguage || i18n.language) ?? "zh"
 }
 
 export function getLocaleDisplayName(locale: SupportedLocale): string {
@@ -46,8 +44,8 @@ void i18n.use(initReactI18next).init({
     en: { translation: enMessages },
     zh: { translation: {} },
   },
-  // Explicit Chinese keys never collide with O3 keys; missing keys stay Chinese.
-  fallbackLng: false,
+  // Explicit Chinese keys never collide with O3 keys; zh bundle falls back to key.
+  fallbackLng: "zh",
   supportedLngs: ["en", "zh"],
   load: "currentOnly",
   keySeparator: false,
@@ -62,8 +60,9 @@ void i18n.use(initReactI18next).init({
           lookupLocalStorage: O3_LOCALE_STORAGE_KEY,
           lookupSessionStorage: SESSION_LOCALE_STORAGE_KEY,
           caches: [],
-          convertDetectedLanguage: (lng: string) =>
-            normalizeLocale(lng) ?? "zh",
+          // Return unsupported codes unchanged so getBestMatchFromCodes skips them
+          // and continues to saved/session preferences before zh fallback.
+          convertDetectedLanguage: (lng: string) => normalizeLocale(lng) ?? lng,
         },
       }
     : { lng: "zh" }),
@@ -86,22 +85,51 @@ export function translate(
   return i18n.t(key, { ...options, defaultValue: key }) as string
 }
 
+export function hasLocalePreferenceChange(input: {
+  selected: SupportedLocale
+  saveAsDefault: boolean
+  current: SupportedLocale
+  savedDefault: string | null
+  sessionLocale: string | null
+}): boolean {
+  const { selected, saveAsDefault, current } = input
+  const savedDefault = normalizeLocale(input.savedDefault)
+  const sessionLocale = normalizeLocale(input.sessionLocale)
+  if (selected !== current) return true
+  if (saveAsDefault) {
+    return savedDefault !== selected || sessionLocale !== null
+  }
+  return savedDefault !== selected && sessionLocale !== selected
+}
+
 export function applyLocalePreference(
   locale: SupportedLocale,
   saveAsDefault: boolean
 ): void {
-  if (saveAsDefault) {
-    window.localStorage.setItem(O3_LOCALE_STORAGE_KEY, locale)
-    window.sessionStorage.removeItem(SESSION_LOCALE_STORAGE_KEY)
-  } else {
-    // Session-only switch must not overwrite the saved default locale.
-    window.sessionStorage.setItem(SESSION_LOCALE_STORAGE_KEY, locale)
+  if (typeof window === "undefined") return
+
+  let persisted: boolean
+  try {
+    if (saveAsDefault) {
+      window.localStorage.setItem(O3_LOCALE_STORAGE_KEY, locale)
+      window.sessionStorage.removeItem(SESSION_LOCALE_STORAGE_KEY)
+      persisted = window.localStorage.getItem(O3_LOCALE_STORAGE_KEY) === locale
+    } else {
+      window.sessionStorage.setItem(SESSION_LOCALE_STORAGE_KEY, locale)
+      persisted =
+        window.sessionStorage.getItem(SESSION_LOCALE_STORAGE_KEY) === locale
+    }
+  } catch {
+    persisted = false
   }
 
-  // O3 reloads after locale persistence so every label and API-driven state renders
-  // in the selected locale. Drop a stale ?lang= override before reloading.
+  // Storage unavailable or write blocked: fall back to ?lang= in URL.
   const url = new URL(window.location.href)
-  url.searchParams.delete("lang")
+  if (persisted) {
+    url.searchParams.delete("lang")
+  } else {
+    url.searchParams.set("lang", locale)
+  }
   window.history.replaceState(window.history.state, "", url.toString())
   window.location.reload()
 }

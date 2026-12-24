@@ -1,3 +1,4 @@
+import { translate } from "../i18n.ts"
 export type ReportStatus = "normal" | "attention" | "unknown"
 
 export type Department = {
@@ -125,29 +126,44 @@ export const EMPTY_DASHBOARD: DashboardData = {
 }
 
 export function formatAge(age: number | null): string {
-  return age == null ? "未登记（待本人补录）" : `约 ${Math.round(age)} 岁`
+  return age == null
+    ? translate("未登记（待本人补录）")
+    : translate("约 {{v}} 岁", { v: Math.round(age) })
 }
 
 export const DEFAULT_ROLE_BOUNDARIES: RoleBoundary[] = [
   {
-    role: "平台系统管理员",
-    scope: ["科室名录", "设备绑定", "成员账号", "操作记录"],
-    boundary: ["不改指标", "不重算信号"],
+    role: translate("平台系统管理员"),
+    scope: [
+      translate("科室名录"),
+      translate("设备绑定"),
+      translate("成员账号"),
+      translate("操作记录"),
+    ],
+    boundary: [translate("不改指标"), translate("不重算信号")],
   },
   {
-    role: "临床医生 / 言语治疗师",
-    scope: ["导出报告", "复核波形", "签发处方"],
-    boundary: ["跨院隔离", "原始字节只读"],
+    role: translate("临床医生 / 言语治疗师"),
+    scope: [
+      translate("导出报告"),
+      translate("复核波形"),
+      translate("签发处方"),
+    ],
+    boundary: [translate("跨院隔离"), translate("原始字节只读")],
   },
   {
-    role: "临床护士",
-    scope: ["电极阻抗", "离线导入", "床旁回访"],
-    boundary: ["不签发诊断", "不改波形分段"],
+    role: translate("临床护士"),
+    scope: [
+      translate("电极阻抗"),
+      translate("离线导入"),
+      translate("床旁回访"),
+    ],
+    boundary: [translate("不签发诊断"), translate("不改波形分段")],
   },
   {
-    role: "受试者与家属",
-    scope: ["本人报告", "历史趋势"],
-    boundary: ["纯只读", "不下载原始波形"],
+    role: translate("受试者与家属"),
+    scope: [translate("本人报告"), translate("历史趋势")],
+    boundary: [translate("纯只读"), translate("不下载原始波形")],
   },
 ]
 
@@ -216,20 +232,20 @@ export function sanitizeDownloadFilename(value: string): string {
 
 export function buildReportCsv(report: Report): string {
   const rows = [
-    ["报告编号", report.id],
-    ["受试者", report.subjectName],
-    ["性别", report.gender],
-    ["年龄", formatAge(report.age)],
-    ["采集时间", report.collectedAt],
-    ["协作科室", report.deptName],
-    ["设备编号", report.deviceId],
-    ["吞咽次数", String(report.swallowCount)],
-    ["平均用时（秒）", report.avgDurationSec?.toFixed(2) ?? "—"],
-    ["最慢单次（秒）", report.maxDurationSec?.toFixed(2) ?? "—"],
-    ["肌肉响应（秒）", report.muscleResponseSec?.toFixed(2) ?? "—"],
-    ["最高咽后残留水声", report.residueSound?.toFixed(2) ?? "—"],
-    ["校验尾号", report.checksumTail || "—"],
-    ["数据来源", formatDataSourceLabel(report)],
+    [translate("报告编号"), report.id],
+    [translate("受试者"), report.subjectName],
+    [translate("性别"), report.gender],
+    [translate("年龄"), formatAge(report.age)],
+    [translate("采集时间"), report.collectedAt],
+    [translate("协作科室"), report.deptName],
+    [translate("设备编号"), report.deviceId],
+    [translate("吞咽次数"), String(report.swallowCount)],
+    [translate("平均用时（秒）"), report.avgDurationSec?.toFixed(2) ?? "—"],
+    [translate("最慢单次（秒）"), report.maxDurationSec?.toFixed(2) ?? "—"],
+    [translate("肌肉响应（秒）"), report.muscleResponseSec?.toFixed(2) ?? "—"],
+    [translate("最高咽后残留水声"), report.residueSound?.toFixed(2) ?? "—"],
+    [translate("校验尾号"), report.checksumTail || "—"],
+    [translate("数据来源"), formatDataSourceLabel(report)],
   ]
   return `\ufeff${rows
     .map((row) => row.map((cell) => escapeCsvCell(cell)).join(","))
@@ -243,11 +259,13 @@ export function dataWatermark(item: {
 }): string {
   const explicit = item.watermarkLabel?.trim()
   if (explicit) return explicit
-  if (item.dataOrigin === "open_dataset") return "[开源数据集 · 仅作开发验证]"
+  if (item.dataOrigin === "open_dataset")
+    return translate("[开源数据集 · 仅作开发验证]")
   if (item.isSimulated || item.dataOrigin === "simulated") {
-    return "[模拟数据 · 仅供联调演示]"
+    return translate("[模拟数据 · 仅供联调演示]")
   }
-  if (item.dataOrigin === "sd_offline_import") return "[离线 SD 卡导入]"
+  if (item.dataOrigin === "sd_offline_import")
+    return translate("[离线 SD 卡导入]")
   return ""
 }
 
@@ -256,7 +274,7 @@ export function formatDataSourceLabel(item: {
   dataOrigin?: string
   watermarkLabel?: string
 }): string {
-  return dataWatermark(item) || "实测设备数据"
+  return dataWatermark(item) || translate("实测设备数据")
 }
 
 export function totalReports(departments: Department[]): number {
@@ -347,7 +365,11 @@ export function trendFromReports(
   const endKey = typeof endDate === "string" ? endDate : beijingDateKey(endDate)
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endKey)
   if (!match) return []
-  const endUtc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  const endUtc = Date.UTC(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3])
+  )
 
   return Array.from({ length: 14 }, (_, index) => {
     const date = new Date(endUtc - (13 - index) * 86_400_000)
@@ -360,13 +382,13 @@ export function trendFromReports(
 }
 
 export function statusLabel(status: ReportStatus): string {
-  if (status === "attention") return "需关注"
-  if (status === "normal") return "未见异常"
-  return "未标注"
+  if (status === "attention") return translate("需关注")
+  if (status === "normal") return translate("未见异常")
+  return translate("未标注")
 }
 
 export function deviceStatusLabel(status: Device["status"]): string {
-  if (status === "active") return "运行中"
-  if (status === "idle") return "空闲"
-  return "已停用"
+  if (status === "active") return translate("运行中")
+  if (status === "idle") return translate("空闲")
+  return translate("已停用")
 }

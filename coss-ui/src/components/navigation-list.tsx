@@ -19,15 +19,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import { isClinicianRole } from "@/lib/clinical-data"
 import type { DashboardData } from "@/lib/dashboard-data"
 import { cn } from "@/lib/utils"
+import { translate } from "@/i18n"
 
 export type ViewId =
-  | "triage"
-  | "tickets"
-  | "overview"
-  | "devices"
-  | "reports"
-  | "raw"
-  | "members"
+  "triage" | "tickets" | "overview" | "devices" | "reports" | "raw" | "members"
 
 export type ChartSection = "summary" | "waveforms" | "scales" | "orders"
 
@@ -36,10 +31,10 @@ export const PATIENT_CHART_SECTIONS: Array<{
   label: string
   icon: LucideIcon
 }> = [
-  { id: "summary", label: "临床摘要", icon: FileText },
-  { id: "waveforms", label: "四通道示波", icon: Activity },
-  { id: "scales", label: "量表与档案", icon: ClipboardCheck },
-  { id: "orders", label: "处方与工单", icon: Pill },
+  { id: "summary", label: translate("临床摘要"), icon: FileText },
+  { id: "waveforms", label: translate("四通道示波"), icon: Activity },
+  { id: "scales", label: translate("量表与档案"), icon: ClipboardCheck },
+  { id: "orders", label: translate("处方与工单"), icon: Pill },
 ]
 
 type NavigationListProps = {
@@ -74,27 +69,42 @@ export function NavigationList({
     (device) => device.status === "active"
   ).length
   const clinicalItems: NavigationItem[] = [
-    { id: "triage", label: "临床分诊", icon: Stethoscope, count: triageCount },
-    { id: "tickets", label: "MDT 工单", icon: Ticket, count: ticketPendingCount },
+    {
+      id: "triage",
+      label: translate("临床分诊"),
+      icon: Stethoscope,
+      count: triageCount,
+    },
+    {
+      id: "tickets",
+      label: translate("MDT 工单"),
+      icon: Ticket,
+      count: ticketPendingCount,
+    },
   ]
   const adminItems: NavigationItem[] = [
-    { id: "overview", label: "数据总览", icon: LayoutDashboard },
-    { id: "devices", label: "设备管理", icon: Monitor, count: activeDevices },
+    { id: "overview", label: translate("数据总览"), icon: LayoutDashboard },
+    {
+      id: "devices",
+      label: translate("设备管理"),
+      icon: Monitor,
+      count: activeDevices,
+    },
     {
       id: "reports",
-      label: "评估报告",
+      label: translate("评估报告"),
       icon: FileText,
       count: data.reports.length,
     },
     {
       id: "raw",
-      label: "原始文件",
+      label: translate("原始文件"),
       icon: FolderOpen,
       count: data.rawFiles.length,
     },
     {
       id: "members",
-      label: "成员与记录",
+      label: translate("成员与记录"),
       icon: Users,
       count: data.members.length,
     },
@@ -102,14 +112,14 @@ export function NavigationList({
 
   const sections: Array<{ title: string; items: NavigationItem[] }> = []
   if (!role || isClinicianRole(role)) {
-    sections.push({ title: "临床工作台", items: clinicalItems })
+    sections.push({ title: translate("临床工作台"), items: clinicalItems })
   }
   if (!role || role === "admin") {
-    sections.push({ title: "数据中心", items: adminItems })
+    sections.push({ title: translate("数据中心"), items: adminItems })
   }
 
   return (
-    <nav aria-label="平台工作台目录" className="space-y-4">
+    <nav aria-label={translate("平台工作台目录")} className="space-y-4">
       {sections.map((section) => (
         <div key={section.title} className="space-y-1">
           {!collapsed && (
@@ -150,15 +160,17 @@ export function NavigationList({
                   <span className={cn("truncate", collapsed && "sr-only")}>
                     {item.label}
                   </span>
-                  {!collapsed && showCounts && typeof item.count === "number" && (
-                    <Badge
-                      className="ms-auto min-w-5 px-1.5 tabular-nums"
-                      size="sm"
-                      variant="secondary"
-                    >
-                      {item.count}
-                    </Badge>
-                  )}
+                  {!collapsed &&
+                    showCounts &&
+                    typeof item.count === "number" && (
+                      <Badge
+                        className="ms-auto min-w-5 px-1.5 tabular-nums"
+                        size="sm"
+                        variant="secondary"
+                      >
+                        {item.count}
+                      </Badge>
+                    )}
                 </Button>
               )
 
@@ -203,7 +215,7 @@ export function PatientChartNav({
 }: PatientChartNavProps) {
   const backButton = (
     <Button
-      aria-label="返回分诊队列"
+      aria-label={translate("返回分诊队列")}
       className={cn(
         "h-10 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
         collapsed && "justify-center px-0"
@@ -213,17 +225,17 @@ export function PatientChartNav({
     >
       <ArrowLeft className="size-4.5 shrink-0" />
       <span className={cn("truncate", collapsed && "sr-only")}>
-        返回分诊队列
+        {translate("返回分诊队列")}
       </span>
     </Button>
   )
 
   return (
-    <nav aria-label="患者病历目录" className="space-y-3">
+    <nav aria-label={translate("患者病历目录")} className="space-y-3">
       {collapsed ? (
         <Tooltip>
           <TooltipTrigger render={backButton} />
-          <TooltipPopup side="right">返回分诊队列</TooltipPopup>
+          <TooltipPopup side="right">{translate("返回分诊队列")}</TooltipPopup>
         </Tooltip>
       ) : (
         backButton
@@ -231,7 +243,7 @@ export function PatientChartNav({
 
       {!collapsed && (
         <p className="truncate px-2.5 text-[11px] font-medium text-muted-foreground">
-          {patientLabel || "患者病历"}
+          {patientLabel || translate("患者病历")}
         </p>
       )}
 

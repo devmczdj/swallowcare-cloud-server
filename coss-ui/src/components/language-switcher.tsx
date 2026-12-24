@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogClose,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPanel,
@@ -15,6 +14,9 @@ import {
   applyLocalePreference,
   currentLocale,
   getLocaleDisplayName,
+  hasLocalePreferenceChange,
+  O3_LOCALE_STORAGE_KEY,
+  SESSION_LOCALE_STORAGE_KEY,
   SUPPORTED_LOCALES,
   translate,
   type SupportedLocale,
@@ -24,22 +26,39 @@ type LanguageDialogProps = {
   onOpenChange: (open: boolean) => void
 }
 
+function readStoredPreference(
+  scope: "local" | "session",
+  key: string
+): string | null {
+  try {
+    const storage =
+      scope === "local" ? window.localStorage : window.sessionStorage
+    return storage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
 // Mirrors O3 ChangeLanguageModal (title, radio list, default-locale checkbox, footer).
 // Mounted on demand by the caller so each open starts from a fresh selection.
 export function LanguageDialog({ onOpenChange }: LanguageDialogProps) {
-  const [selectedLocale, setSelectedLocale] = useState<SupportedLocale>(
-    () => currentLocale()
+  const [selectedLocale, setSelectedLocale] = useState<SupportedLocale>(() =>
+    currentLocale()
   )
   const [saveAsDefault, setSaveAsDefault] = useState(true)
+  const canApply = hasLocalePreferenceChange({
+    selected: selectedLocale,
+    saveAsDefault,
+    current: currentLocale(),
+    savedDefault: readStoredPreference("local", O3_LOCALE_STORAGE_KEY),
+    sessionLocale: readStoredPreference("session", SESSION_LOCALE_STORAGE_KEY),
+  })
 
   return (
     <Dialog onOpenChange={onOpenChange} open>
       <DialogPopup className="max-w-sm">
         <DialogHeader>
           <DialogTitle>{translate("更改语言")}</DialogTitle>
-          <DialogDescription className="sr-only">
-            {translate("更改语言")}
-          </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div
@@ -71,16 +90,14 @@ export function LanguageDialog({ onOpenChange }: LanguageDialogProps) {
           </div>
           <div className="mt-4 rounded-lg bg-muted/45 p-3">
             <label
-              className="flex cursor-pointer items-center gap-2 text-xs font-medium leading-5"
+              className="flex cursor-pointer items-center gap-2 text-xs leading-5 font-medium"
               htmlFor="change-default-locale"
             >
               <input
                 checked={saveAsDefault}
                 className="size-4 accent-primary"
                 id="change-default-locale"
-                onChange={(event) =>
-                  setSaveAsDefault(event.target.checked)
-                }
+                onChange={(event) => setSaveAsDefault(event.target.checked)}
                 type="checkbox"
               />
               <span>{translate("更新您的默认语言环境")}</span>
@@ -95,10 +112,8 @@ export function LanguageDialog({ onOpenChange }: LanguageDialogProps) {
             {translate("取消")}
           </DialogClose>
           <Button
-            disabled={selectedLocale === currentLocale()}
-            onClick={() =>
-              applyLocalePreference(selectedLocale, saveAsDefault)
-            }
+            disabled={!canApply}
+            onClick={() => applyLocalePreference(selectedLocale, saveAsDefault)}
             type="button"
           >
             {translate("更改")}

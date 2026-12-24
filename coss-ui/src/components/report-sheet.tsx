@@ -17,9 +17,7 @@ import {
   SheetPopup,
   SheetTitle,
 } from "@/components/ui/sheet"
-import {
-  ReportStatusBadge,
-} from "@/components/dashboard-pages"
+import { ReportStatusBadge } from "@/components/dashboard-pages"
 import {
   buildReportCsv,
   dataWatermark,
@@ -28,6 +26,7 @@ import {
   type Report,
 } from "@/lib/dashboard-data"
 import { cn } from "@/lib/utils"
+import { translate } from "@/i18n"
 
 type ReportSheetProps = {
   report: Report | null
@@ -35,11 +34,7 @@ type ReportSheetProps = {
   onViewRaw: (report: Report) => void
 }
 
-export function ReportSheet({
-  report,
-  onClose,
-  onViewRaw,
-}: ReportSheetProps) {
+export function ReportSheet({ report, onClose, onViewRaw }: ReportSheetProps) {
   const hasRawFile = Boolean(report?.rawFileId)
   const rawVerified = Boolean(
     hasRawFile && report?.rawFileAvailable && report?.checksumTail
@@ -50,10 +45,10 @@ export function ReportSheet({
       ? "error"
       : "warning"
   const rawBadgeLabel = rawVerified
-    ? "一致"
+    ? translate("一致")
     : hasRawFile
-      ? "校验未通过"
-      : "未登记"
+      ? translate("校验未通过")
+      : translate("未登记")
 
   return (
     <Sheet
@@ -77,10 +72,10 @@ export function ReportSheet({
                 <ReportStatusBadge status={report.status} />
                 {report.powerCutMark && (
                   <Badge
-                    title="采集中断标记；上位机结果状态保持不变"
+                    title={translate("采集中断标记；上位机结果状态保持不变")}
                     variant="outline"
                   >
-                    采集中断
+                    {translate("采集中断")}
                   </Badge>
                 )}
                 {dataWatermark(report) && (
@@ -99,33 +94,38 @@ export function ReportSheet({
 
               <section aria-labelledby="metric-heading">
                 <div className="flex items-center justify-between">
-                  <h3
-                    className="text-[13px] font-semibold"
-                    id="metric-heading"
-                  >
-                    本次评估指标
+                  <h3 className="text-[13px] font-semibold" id="metric-heading">
+                    {translate("本次评估指标")}
                   </h3>
                   <span className="text-[11px] text-muted-foreground">
-                    上位机结果只读
+                    {translate("上位机结果只读")}
                   </span>
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-2">
-                  <Metric label="吞咽次数" value={`${report.swallowCount} 次`} />
                   <Metric
-                    label="平均用时"
-                    value={formatMetric(report.avgDurationSec, "秒")}
+                    label={translate("吞咽次数")}
+                    value={translate("{{swallowCount}} 次", {
+                      swallowCount: report.swallowCount,
+                    })}
                   />
                   <Metric
-                    label="最慢单次"
-                    value={formatMetric(report.maxDurationSec, "秒")}
+                    label={translate("平均用时")}
+                    value={formatMetric(report.avgDurationSec, translate("秒"))}
                   />
                   <Metric
-                    label="肌肉响应"
-                    value={formatMetric(report.muscleResponseSec, "秒")}
+                    label={translate("最慢单次")}
+                    value={formatMetric(report.maxDurationSec, translate("秒"))}
+                  />
+                  <Metric
+                    label={translate("肌肉响应")}
+                    value={formatMetric(
+                      report.muscleResponseSec,
+                      translate("秒")
+                    )}
                   />
                   <Metric
                     className="col-span-2"
-                    label="最高咽后残留水声"
+                    label={translate("最高咽后残留水声")}
                     value={
                       report.residueSound == null
                         ? "—"
@@ -136,11 +136,8 @@ export function ReportSheet({
               </section>
 
               <section aria-labelledby="checksum-heading">
-                <h3
-                  className="text-[13px] font-semibold"
-                  id="checksum-heading"
-                >
-                  校验与归档
+                <h3 className="text-[13px] font-semibold" id="checksum-heading">
+                  {translate("校验与归档")}
                 </h3>
                 <div className="mt-3 rounded-xl border bg-muted/35 p-4">
                   <div className="flex items-start gap-3">
@@ -159,7 +156,7 @@ export function ReportSheet({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[13px] font-medium">
-                          上位机校验码
+                          {translate("上位机校验码")}
                         </span>
                         <Badge variant={rawBadgeVariant}>{rawBadgeLabel}</Badge>
                       </div>
@@ -167,16 +164,16 @@ export function ReportSheet({
                         SHA-256 ·•••• {report.checksumTail || "—"}
                       </p>
                       <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
-                        原始文件{" "}
+                        {translate("原始文件{{v}}", { v: " " })}
                         {report.rawSizeMB == null
-                          ? "未登记"
+                          ? translate("未登记")
                           : `${report.rawSizeMB.toFixed(1)} MB`}
                         <span className="mx-1.5 text-border">|</span>
                         {rawVerified
-                          ? "采集、上传与落盘校验已完成"
+                          ? translate("采集、上传与落盘校验已完成")
                           : hasRawFile
-                            ? "磁盘原件缺失或未通过完整性校验"
-                            : "当前会话未关联原始波形文件"}
+                            ? translate("磁盘原件缺失或未通过完整性校验")
+                            : translate("当前会话未关联原始波形文件")}
                       </p>
                     </div>
                   </div>
@@ -190,14 +187,20 @@ export function ReportSheet({
                     className="text-[13px] font-semibold"
                     id="channels-heading"
                   >
-                    原始通道
+                    {translate("原始通道")}
                   </h3>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  <Badge variant="secondary">喉部起伏 200Hz</Badge>
-                  <Badge variant="secondary">吞咽声音 8kHz</Badge>
-                  <Badge variant="secondary">双路肌电 1kHz</Badge>
-                  <Badge variant="outline">微秒单时钟轴</Badge>
+                  <Badge variant="secondary">
+                    {translate("喉部起伏 200Hz")}
+                  </Badge>
+                  <Badge variant="secondary">
+                    {translate("吞咽声音 8kHz")}
+                  </Badge>
+                  <Badge variant="secondary">
+                    {translate("双路肌电 1kHz")}
+                  </Badge>
+                  <Badge variant="outline">{translate("微秒单时钟轴")}</Badge>
                 </div>
                 {report.note && (
                   <p className="mt-3 text-xs leading-5 text-muted-foreground">
@@ -208,7 +211,9 @@ export function ReportSheet({
 
               <div className="flex items-start gap-2 rounded-lg border border-primary/15 bg-primary/5 p-3 text-[11px] leading-5 text-muted-foreground">
                 <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                云端只保存上位机生成的结果与原始字节，不提供信号重算入口。
+                {translate(
+                  "云端只保存上位机生成的结果与原始字节，不提供信号重算入口。"
+                )}
               </div>
             </div>
           </SheetPanel>
@@ -219,11 +224,13 @@ export function ReportSheet({
               variant="outline"
             >
               <FolderOpen />
-              {hasRawFile ? "查看原始文件" : "无关联原始文件"}
+              {hasRawFile
+                ? translate("查看原始文件")
+                : translate("无关联原始文件")}
             </Button>
             <Button onClick={() => exportReport(report)}>
               <Download />
-              导出摘要
+              {translate("导出摘要")}
             </Button>
           </SheetFooter>
         </SheetPopup>
@@ -256,12 +263,12 @@ function formatMetric(value: number | null, unit: string): string {
 function exportReport(report: Report): void {
   const csv = buildReportCsv(report)
   const url = URL.createObjectURL(
-    new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    new Blob([csv], { type: "text/csv;charset=utf-8" })
   )
   const anchor = document.createElement("a")
   anchor.href = url
   anchor.download = sanitizeDownloadFilename(
-    `${report.id}-${report.subjectName}.csv`,
+    `${report.id}-${report.subjectName}.csv`
   )
   document.body.appendChild(anchor)
   anchor.click()

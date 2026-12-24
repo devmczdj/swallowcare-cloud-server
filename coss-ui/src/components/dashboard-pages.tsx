@@ -52,6 +52,7 @@ import {
 } from "@/lib/dashboard-data"
 import { cn } from "@/lib/utils"
 import type { ViewId } from "@/components/navigation-list"
+import { translate } from "@/i18n"
 
 type PageProps = {
   data: DashboardData
@@ -86,37 +87,43 @@ export function OverviewPage({
 
   return (
     <div className="space-y-6">
-      <PageIntro description="各协作科室上位机单向加密上传后的只读账本，云端不重算信号。" />
+      <PageIntro
+        description={translate(
+          "各协作科室上位机单向加密上传后的只读账本，云端不重算信号。"
+        )}
+      />
 
       <section
-        aria-label="关键指标"
+        aria-label={translate("关键指标")}
         className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
       >
         <KpiCard
-          hint={`${departments.length} 个协作科室`}
+          hint={translate("{{length}} 个协作科室", {
+            length: departments.length,
+          })}
           icon={Database}
-          label="累计存档"
+          label={translate("累计存档")}
           value={reportTotal}
         />
         <KpiCard
-          hint="最近一次有成功入账的记录"
+          hint={translate("最近一次有成功入账的记录")}
           icon={CloudUpload}
-          label="最近一日"
-          unit="份"
+          label={translate("最近一日")}
+          unit={translate("份")}
           value={latestTrendValue(trend)}
         />
         <KpiCard
-          hint="空闲或停用设备不计入"
+          hint={translate("空闲或停用设备不计入")}
           icon={Monitor}
-          label="使用中设备"
+          label={translate("使用中设备")}
           value={`${activeDevices} / ${allDevices}`}
         />
         <KpiCard
-          hint="上位机标记，待临床复核"
+          hint={translate("上位机标记，待临床复核")}
           icon={AlertTriangle}
-          label="需关注"
+          label={translate("需关注")}
           tone="warning"
-          unit="份"
+          unit={translate("份")}
           value={attentionTotal}
         />
       </section>
@@ -126,18 +133,27 @@ export function OverviewPage({
           <CardPanel className="p-5 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-[15px] font-semibold">近 14 天上传量</h2>
+                <h2 className="text-[15px] font-semibold">
+                  {translate("近 14 天上传量")}
+                </h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  按每日成功入账的评估报告统计
+                  {translate("按每日成功入账的评估报告统计")}
                 </p>
               </div>
-              <Badge variant="secondary">单位：份</Badge>
+              <Badge variant="secondary">{translate("单位：份")}</Badge>
             </div>
             {trend.length ? (
               <div
-                aria-label={`近 14 天上传量：${trend
-                  .map((point) => `${point.date} ${point.value} 份`)
-                  .join("，")}`}
+                aria-label={translate("近 14 天上传量：{{items}}", {
+                  items: trend
+                    .map((point) =>
+                      translate("{{date}} {{value}} 份", {
+                        date: point.date,
+                        value: point.value,
+                      })
+                    )
+                    .join(", "),
+                })}
                 className="mt-6 grid h-52 items-end gap-1.5 sm:gap-2"
                 role="img"
                 style={{
@@ -162,7 +178,10 @@ export function OverviewPage({
                             latest && "bg-primary hover:bg-primary"
                           )}
                           style={{ height: `${height}%` }}
-                          title={`${point.date} · ${point.value} 份`}
+                          title={translate("{{date}} · {{value}} 份", {
+                            date: point.date,
+                            value: point.value,
+                          })}
                         />
                       </div>
                       <span
@@ -182,15 +201,15 @@ export function OverviewPage({
                 <div>
                   <CloudUpload className="mx-auto size-6 text-muted-foreground/60" />
                   <p className="mt-2 text-xs text-muted-foreground">
-                    暂无上传记录
+                    {translate("暂无上传记录")}
                   </p>
                 </div>
               </div>
             )}
             <p className="mt-4 border-t pt-3 text-xs text-muted-foreground">
-              最近一次同步：
+              {translate("最近一次同步：")}
               <span className="ms-1 font-medium text-foreground">
-                {data.isLive ? "实时账本" : "尚未同步"}
+                {data.isLive ? translate("实时账本") : translate("尚未同步")}
               </span>
             </p>
           </CardPanel>
@@ -200,12 +219,14 @@ export function OverviewPage({
           <CardPanel className="p-5 sm:p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-[15px] font-semibold">协作科室存档</h2>
+                <h2 className="text-[15px] font-semibold">
+                  {translate("协作科室存档")}
+                </h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  按全平台报告数计算，只读统计
+                  {translate("按全平台报告数计算，只读统计")}
                 </p>
               </div>
-              <Badge variant="outline">只读</Badge>
+              <Badge variant="outline">{translate("只读")}</Badge>
             </div>
             {data.departments.length ? (
               <ul className="mt-4 space-y-2">
@@ -223,11 +244,17 @@ export function OverviewPage({
                           {department.shortName}
                         </span>
                         <span className="shrink-0 text-muted-foreground tabular-nums">
-                          {department.reportCount} 份 · {percent}%
+                          {translate("{{reportCount}}份 · {{percent}}%", {
+                            reportCount: department.reportCount,
+                            percent: percent,
+                          })}
                         </span>
                       </span>
                       <span
-                        aria-label={`${department.shortName}占 ${percent}%`}
+                        aria-label={translate("{{shortName}}占 {{percent}}%", {
+                          shortName: department.shortName,
+                          percent: percent,
+                        })}
                         aria-valuemax={100}
                         aria-valuemin={0}
                         aria-valuenow={percent}
@@ -250,10 +277,11 @@ export function OverviewPage({
                         <button
                           className={cn(
                             "w-full cursor-pointer rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent/70",
-                            active && "bg-accent text-accent-foreground ring-1 ring-primary/25"
+                            active &&
+                              "bg-accent text-accent-foreground ring-1 ring-primary/25"
                           )}
                           onClick={() => onSelectScope(department.id)}
-                          title="点击筛选或取消筛选该协作科室"
+                          title={translate("点击筛选或取消筛选该协作科室")}
                           type="button"
                         >
                           {inner}
@@ -276,7 +304,7 @@ export function OverviewPage({
               <div className="mt-4 rounded-lg border border-dashed px-4 py-10 text-center">
                 <Database className="mx-auto size-6 text-muted-foreground/60" />
                 <p className="mt-2 text-xs text-muted-foreground">
-                  当前实时账本暂无协作科室
+                  {translate("当前实时账本暂无协作科室")}
                 </p>
               </div>
             )}
@@ -286,9 +314,9 @@ export function OverviewPage({
 
       <CardFrame>
         <CardFrameHeader>
-          <CardFrameTitle>最近上传登记簿</CardFrameTitle>
+          <CardFrameTitle>{translate("最近上传登记簿")}</CardFrameTitle>
           <CardFrameDescription>
-            点击受试者可查看指标、校验码与原始文件摘要
+            {translate("点击受试者可查看指标、校验码与原始文件摘要")}
           </CardFrameDescription>
           <CardFrameAction>
             <Button
@@ -296,7 +324,7 @@ export function OverviewPage({
               size="sm"
               variant="outline"
             >
-              全部报告
+              {translate("全部报告")}
               <ArrowRight />
             </Button>
           </CardFrameAction>
@@ -350,17 +378,23 @@ export function ReportsPage({
 
   return (
     <div className="space-y-6">
-      <PageIntro description="评估指标由临床工作站生成，云端只负责归档、校验与权限隔离。" />
+      <PageIntro
+        description={translate(
+          "评估指标由临床工作站生成，云端只负责归档、校验与权限隔离。"
+        )}
+      />
       <CardFrame>
         <CardFrameHeader>
-          <CardFrameTitle>报告台账</CardFrameTitle>
+          <CardFrameTitle>{translate("报告台账")}</CardFrameTitle>
           <CardFrameDescription>
-            共 {filtered.length} 条符合当前筛选的存档
+            {translate("共 {{length}}条符合当前筛选的存档", {
+              length: filtered.length,
+            })}
           </CardFrameDescription>
           <CardFrameAction>
             <Badge variant="outline">
               <ShieldCheck />
-              只读
+              {translate("只读")}
             </Badge>
           </CardFrameAction>
         </CardFrameHeader>
@@ -368,22 +402,22 @@ export function ReportsPage({
           <div className="relative min-w-56 flex-1 sm:max-w-80">
             <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              aria-label="搜索评估报告"
+              aria-label={translate("搜索评估报告")}
               className="ps-9"
               onChange={(event) => {
                 setQuery(event.target.value)
                 setPageState(null)
               }}
-              placeholder="搜索受试者、科室、设备或日期"
+              placeholder={translate("搜索受试者、科室、设备或日期")}
               value={query}
             />
           </div>
           <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
             {(
               [
-                ["all", "全部"],
-                ["attention", "需关注"],
-                ["normal", "未见异常"],
+                ["all", translate("全部")],
+                ["attention", translate("需关注")],
+                ["normal", translate("未见异常")],
               ] as const
             ).map(([value, label]) => (
               <Button
@@ -411,7 +445,7 @@ export function ReportsPage({
             <ReportTable reports={pageReports} onSelect={onSelectReport} />
             <PaginationBar
               currentPage={currentPage}
-              noun="份报告"
+              noun={translate("份报告")}
               onPageChange={(page) => setPageState({ key: filterKey, page })}
               totalItems={filtered.length}
               totalPages={totalPages}
@@ -420,9 +454,11 @@ export function ReportsPage({
         ) : (
           <div className="border-t px-6 py-16 text-center">
             <FileText className="mx-auto size-7 text-muted-foreground/60" />
-            <p className="mt-3 text-sm font-medium">没有匹配的报告</p>
+            <p className="mt-3 text-sm font-medium">
+              {translate("没有匹配的报告")}
+            </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              调整搜索词或筛选条件后重试。
+              {translate("调整搜索词或筛选条件后重试。")}
             </p>
           </div>
         )}
@@ -440,27 +476,42 @@ export function DevicesPage({
     "all" | "active" | "idle" | "disabled"
   >("all")
   const allDevices = scopedDevices(data, scopeId)
-  const active = allDevices.filter((device) => device.status === "active").length
+  const active = allDevices.filter(
+    (device) => device.status === "active"
+  ).length
   const normalizedQuery = query.trim().toLowerCase()
   const devices = allDevices.filter((device) => {
     const matchesStatus =
       statusFilter === "all" || device.status === statusFilter
     const matchesQuery =
       !normalizedQuery ||
-      [device.id, device.deptName, device.station, device.firmware].some((field) =>
-        field.toLowerCase().includes(normalizedQuery)
+      [device.id, device.deptName, device.station, device.firmware].some(
+        (field) => field.toLowerCase().includes(normalizedQuery)
       )
     return matchesStatus && matchesQuery
   })
 
   return (
     <div className="space-y-6">
-      <PageIntro description="设备归属、工位与同步状态。设备密钥和原始字节不在浏览器端保存。" />
+      <PageIntro
+        description={translate(
+          "设备归属、工位与同步状态。设备密钥和原始字节不在浏览器端保存。"
+        )}
+      />
       <div className="grid gap-3 sm:grid-cols-3">
-        <MiniStat label="当前列出" value={`${devices.length} / ${allDevices.length} 台`} />
-        <MiniStat label="运行中" value={`${active} 台`} />
         <MiniStat
-          label="最近心跳"
+          label={translate("当前列出")}
+          value={translate("{{length}} / {{length1}} 台", {
+            length: devices.length,
+            length1: allDevices.length,
+          })}
+        />
+        <MiniStat
+          label={translate("运行中")}
+          value={translate("{{active}} 台", { active: active })}
+        />
+        <MiniStat
+          label={translate("最近心跳")}
           value={latestDeviceHeartbeat(allDevices)}
         />
       </div>
@@ -468,10 +519,10 @@ export function DevicesPage({
         <div className="relative min-w-56 flex-1 sm:max-w-80">
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            aria-label="搜索采集设备"
+            aria-label={translate("搜索采集设备")}
             className="ps-9"
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索设备编号、所在工位或科室"
+            placeholder={translate("搜索设备编号、所在工位或科室")}
             size="sm"
             value={query}
           />
@@ -479,10 +530,10 @@ export function DevicesPage({
         <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
           {(
             [
-              ["all", "全部"],
-              ["active", "运行中"],
-              ["idle", "空闲"],
-              ["disabled", "已停用"],
+              ["all", translate("全部")],
+              ["active", translate("运行中")],
+              ["idle", translate("空闲")],
+              ["disabled", translate("已停用")],
             ] as const
           ).map(([value, label]) => (
             <Button
@@ -530,21 +581,31 @@ export function DevicesPage({
                 </div>
                 <dl className="mt-5 grid grid-cols-2 gap-3 border-t pt-4 text-xs">
                   <div className="col-span-2">
-                    <dt className="text-muted-foreground">所在工位</dt>
+                    <dt className="text-muted-foreground">
+                      {translate("所在工位")}
+                    </dt>
                     <dd className="mt-1 text-[13px]">{device.station}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">待同步</dt>
+                    <dt className="text-muted-foreground">
+                      {translate("待同步")}
+                    </dt>
                     <dd className="mt-1 tabular-nums">
-                      {device.pendingSyncCount} 项
+                      {translate("{{pendingSyncCount}}项", {
+                        pendingSyncCount: device.pendingSyncCount,
+                      })}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">固件</dt>
+                    <dt className="text-muted-foreground">
+                      {translate("固件")}
+                    </dt>
                     <dd className="mt-1 font-mono">{device.firmware}</dd>
                   </div>
                   <div className="col-span-2">
-                    <dt className="text-muted-foreground">最近心跳</dt>
+                    <dt className="text-muted-foreground">
+                      {translate("最近心跳")}
+                    </dt>
                     <dd className="mt-1 tabular-nums">
                       {device.lastHeartbeatAt}
                     </dd>
@@ -558,11 +619,13 @@ export function DevicesPage({
             <CardPanel className="grid min-h-40 place-items-center text-center">
               <div>
                 <Monitor className="mx-auto size-7 text-muted-foreground/60" />
-                <p className="mt-3 text-sm font-medium">没有匹配的设备</p>
+                <p className="mt-3 text-sm font-medium">
+                  {translate("没有匹配的设备")}
+                </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {(query || statusFilter !== "all")
-                    ? "调整搜索词或设备状态后再试。"
-                    : "切换协作科室范围后再试。"}
+                  {query || statusFilter !== "all"
+                    ? translate("调整搜索词或设备状态后再试。")
+                    : translate("切换协作科室范围后再试。")}
                 </p>
                 {(query || statusFilter !== "all") && (
                   <Button
@@ -574,7 +637,7 @@ export function DevicesPage({
                     size="xs"
                     variant="outline"
                   >
-                    清空设备筛选
+                    {translate("清空设备筛选")}
                   </Button>
                 )}
               </div>
@@ -598,8 +661,7 @@ export function RawFilesPage({
   const allFiles = scopedRawFiles(data, scopeId)
   const normalizedQuery = query.trim().toLowerCase()
   const files = allFiles.filter((file) => {
-    const matchesStatus =
-      statusFilter === "all" || file.status === statusFilter
+    const matchesStatus = statusFilter === "all" || file.status === statusFilter
     const matchesQuery =
       !normalizedQuery ||
       [
@@ -611,9 +673,7 @@ export function RawFilesPage({
       ].some((field) => field.toLowerCase().includes(normalizedQuery))
     return matchesStatus && matchesQuery
   })
-  const pending = files.filter(
-    (file) => file.status !== "archived"
-  ).length
+  const pending = files.filter((file) => file.status !== "archived").length
   const focusKey = `${scopeId}:${focusRawId ?? ""}:${statusFilter}:${query}`
   const [pageState, setPageState] = useState<{
     key: string
@@ -643,12 +703,19 @@ export function RawFilesPage({
 
   return (
     <div className="space-y-6">
-      <PageIntro description="原始波形按文件独立归档，浏览器端只显示校验尾号与归档状态。" />
+      <PageIntro
+        description={translate(
+          "原始波形按文件独立归档，浏览器端只显示校验尾号与归档状态。"
+        )}
+      />
       <CardFrame>
         <CardFrameHeader>
-          <CardFrameTitle>原始文件台账</CardFrameTitle>
+          <CardFrameTitle>{translate("原始文件台账")}</CardFrameTitle>
           <CardFrameDescription>
-            {files.length} 个文件 · {pending} 个待处理
+            {translate("{{length}}个文件 · {{pending}}个待处理", {
+              length: files.length,
+              pending: pending,
+            })}
           </CardFrameDescription>
           <CardFrameAction>
             <Badge
@@ -657,10 +724,10 @@ export function RawFilesPage({
               }
             >
               {pending
-                ? "有待处理"
+                ? translate("有待处理")
                 : files.length
-                  ? "全部已归档"
-                  : "暂无文件"}
+                  ? translate("全部已归档")
+                  : translate("暂无文件")}
             </Badge>
           </CardFrameAction>
         </CardFrameHeader>
@@ -668,23 +735,23 @@ export function RawFilesPage({
           <div className="relative min-w-56 flex-1 sm:max-w-80">
             <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              aria-label="搜索原始文件"
+              aria-label={translate("搜索原始文件")}
               className="ps-9"
               onChange={(event) => {
                 setQuery(event.target.value)
                 setPageState(null)
               }}
-              placeholder="搜索文件名、受试者、科室或校验尾号"
+              placeholder={translate("搜索文件名、受试者、科室或校验尾号")}
               value={query}
             />
           </div>
           <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
             {(
               [
-                ["all", "全部"],
-                ["archived", "已归档"],
-                ["reupload_pending", "待重传"],
-                ["verification_failed", "校验失败"],
+                ["all", translate("全部")],
+                ["archived", translate("已归档")],
+                ["reupload_pending", translate("待重传")],
+                ["verification_failed", translate("校验失败")],
               ] as const
             ).map(([value, label]) => (
               <Button
@@ -712,83 +779,85 @@ export function RawFilesPage({
             <Table variant="card">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="ps-4">文件</TableHead>
-                  <TableHead>受试者</TableHead>
-                  <TableHead>协作科室</TableHead>
-                  <TableHead>体积</TableHead>
-                  <TableHead>校验尾号</TableHead>
-                  <TableHead>归档状态</TableHead>
-                  <TableHead className="pe-4">采集时间</TableHead>
+                  <TableHead className="ps-4">{translate("文件")}</TableHead>
+                  <TableHead>{translate("受试者")}</TableHead>
+                  <TableHead>{translate("协作科室")}</TableHead>
+                  <TableHead>{translate("体积")}</TableHead>
+                  <TableHead>{translate("校验尾号")}</TableHead>
+                  <TableHead>{translate("归档状态")}</TableHead>
+                  <TableHead className="pe-4">
+                    {translate("采集时间")}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {pageFiles.map((file) => (
-                <TableRow
-                  className={cn(
-                    "scroll-mt-24",
-                    focusRawId === file.id &&
-                      "bg-primary/6 ring-1 ring-primary/20 ring-inset"
-                  )}
-                  id={`raw-file-${file.id}`}
-                  key={file.id}
-                >
-                  <TableCell className="max-w-80 ps-4">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <HardDrive className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate font-mono text-[12px]">
-                        {file.fileName}
-                      </span>
-                    </span>
-                    {dataWatermark(file) && (
-                      <div className="mt-1">
-                        <Badge variant="outline">{dataWatermark(file)}</Badge>
-                      </div>
+                  <TableRow
+                    className={cn(
+                      "scroll-mt-24",
+                      focusRawId === file.id &&
+                        "bg-primary/6 ring-1 ring-primary/20 ring-inset"
                     )}
-                  </TableCell>
-                  <TableCell>{file.subjectName}</TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {file.deptName}
-                  </TableCell>
-                  <TableCell className="tabular-nums">
-                    {file.sizeMB.toFixed(1)} MB
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {file.checksumTail || "—"}
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={
-                        file.status === "reupload_pending"
-                          ? "warning"
+                    id={`raw-file-${file.id}`}
+                    key={file.id}
+                  >
+                    <TableCell className="max-w-80 ps-4">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <HardDrive className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="truncate font-mono text-[12px]">
+                          {file.fileName}
+                        </span>
+                      </span>
+                      {dataWatermark(file) && (
+                        <div className="mt-1">
+                          <Badge variant="outline">{dataWatermark(file)}</Badge>
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell>{file.subjectName}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {file.deptName}
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {file.sizeMB.toFixed(1)} MB
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {file.checksumTail || "—"}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          file.status === "reupload_pending"
+                            ? "warning"
+                            : file.status === "verification_failed"
+                              ? "error"
+                              : "success"
+                        }
+                      >
+                        {file.status === "reupload_pending"
+                          ? translate("待重传")
                           : file.status === "verification_failed"
-                            ? "error"
-                            : "success"
-                      }
-                    >
-                      {file.status === "reupload_pending"
-                        ? "待重传"
-                        : file.status === "verification_failed"
-                          ? "校验未通过"
-                          : "已归档"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="pe-4 text-muted-foreground tabular-nums">
-                    {file.collectedAt}
-                  </TableCell>
-                </TableRow>
+                            ? translate("校验未通过")
+                            : translate("已归档")}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="pe-4 text-muted-foreground tabular-nums">
+                      {file.collectedAt}
+                    </TableCell>
+                  </TableRow>
                 ))}
               </TableBody>
             </Table>
             <PaginationBar
               currentPage={currentPage}
-              noun="个文件"
+              noun={translate("个文件")}
               onPageChange={(page) => setPageState({ key: focusKey, page })}
               totalItems={files.length}
               totalPages={totalPages}
             />
           </>
         ) : (
-          <EmptyTable label="当前范围暂无原始文件" />
+          <EmptyTable label={translate("当前范围暂无原始文件")} />
         )}
       </CardFrame>
     </div>
@@ -840,7 +909,10 @@ export function MembersPage({
     (memberPage - 1) * PAGE_SIZE,
     memberPage * PAGE_SIZE
   )
-  const auditTotalPages = Math.max(1, Math.ceil(auditEntries.length / PAGE_SIZE))
+  const auditTotalPages = Math.max(
+    1,
+    Math.ceil(auditEntries.length / PAGE_SIZE)
+  )
   const auditPage = Math.min(
     auditPageState?.scope === auditKey ? auditPageState.page : 1,
     auditTotalPages
@@ -852,13 +924,17 @@ export function MembersPage({
 
   return (
     <div className="space-y-6">
-      <PageIntro description="角色权限按最小必要原则拆分，所有导出与签发动作均写入操作记录。" />
+      <PageIntro
+        description={translate(
+          "角色权限按最小必要原则拆分，所有导出与签发动作均写入操作记录。"
+        )}
+      />
       <div className="grid gap-3 md:grid-cols-2">
-        {data.roles.map((role) => {
+        {data.roles.map((role, roleIndex) => {
           const Icon =
-            role.role.includes("管理员") || role.role.includes("医生")
+            roleIndex === 0 || roleIndex === 1
               ? ShieldCheck
-              : role.role.includes("护士")
+              : roleIndex === 2
                 ? Users
                 : FileText
           return (
@@ -869,18 +945,24 @@ export function MembersPage({
                     <Icon className="size-4.5" />
                   </span>
                   <div>
-                    <h3 className="text-sm font-semibold">{role.role}</h3>
+                    <h3 className="text-sm font-semibold">
+                      {translate(role.role)}
+                    </h3>
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {role.scope.map((tag) => (
-                        <Badge key={tag} size="sm" variant="secondary">
-                          {tag}
+                        <Badge
+                          key={translate(tag)}
+                          size="sm"
+                          variant="secondary"
+                        >
+                          {translate(tag)}
                         </Badge>
                       ))}
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {role.boundary.map((tag) => (
-                        <Badge key={tag} size="sm" variant="outline">
-                          {tag}
+                        <Badge key={translate(tag)} size="sm" variant="outline">
+                          {translate(tag)}
                         </Badge>
                       ))}
                     </div>
@@ -893,25 +975,27 @@ export function MembersPage({
       </div>
       <CardFrame>
         <CardFrameHeader>
-          <CardFrameTitle>协作成员</CardFrameTitle>
+          <CardFrameTitle>{translate("协作成员")}</CardFrameTitle>
           <CardFrameDescription>
-            成员归属、角色与执业工牌核验状态。
+            {translate("成员归属、角色与执业工牌核验状态。")}
           </CardFrameDescription>
           <CardFrameAction>
-            <Badge variant="outline">{members.length} 人</Badge>
+            <Badge variant="outline">
+              {translate("{{length}}人", { length: members.length })}
+            </Badge>
           </CardFrameAction>
         </CardFrameHeader>
         <div className="border-t px-4 py-3">
           <div className="relative max-w-sm">
             <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              aria-label="搜索协作成员"
+              aria-label={translate("搜索协作成员")}
               className="ps-9"
               onChange={(event) => {
                 setMemberQuery(event.target.value)
                 setMemberPageState(null)
               }}
-              placeholder="搜索成员姓名、账号、角色或工牌"
+              placeholder={translate("搜索成员姓名、账号、角色或工牌")}
               value={memberQuery}
             />
           </div>
@@ -921,85 +1005,93 @@ export function MembersPage({
             <Table variant="card">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="ps-4">成员</TableHead>
-                  <TableHead>角色</TableHead>
-                  <TableHead>协作科室</TableHead>
-                  <TableHead>工牌</TableHead>
-                  <TableHead className="pe-4">联系方式</TableHead>
+                  <TableHead className="ps-4">{translate("成员")}</TableHead>
+                  <TableHead>{translate("角色")}</TableHead>
+                  <TableHead>{translate("协作科室")}</TableHead>
+                  <TableHead>{translate("工牌")}</TableHead>
+                  <TableHead className="pe-4">
+                    {translate("联系方式")}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {pageMembers.map((member) => (
-                <TableRow key={member.id}>
-                  <TableCell className="ps-4">
-                    <span className="block text-[13px] font-medium">
-                      {member.displayName}
-                    </span>
-                    <span className="mt-1 block text-[11px] text-muted-foreground">
-                      {member.username}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">{member.roleLabel}</Badge>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {member.deptName}
-                  </TableCell>
-                  <TableCell>
-                    {![
-                      "admin",
-                      "doctor",
-                      "slp",
-                      "nurse",
-                      "researcher",
-                    ].includes(member.role) ? (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    ) : member.badgeVerified ? (
-                      <Badge variant="success">{member.badgeNo}</Badge>
-                    ) : (
-                      <Badge variant="warning">待核验</Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="pe-4 font-mono text-xs text-muted-foreground">
-                    {member.phoneMasked}
-                  </TableCell>
-                </TableRow>
+                  <TableRow key={member.id}>
+                    <TableCell className="ps-4">
+                      <span className="block text-[13px] font-medium">
+                        {member.displayName}
+                      </span>
+                      <span className="mt-1 block text-[11px] text-muted-foreground">
+                        {member.username}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="secondary">{member.roleLabel}</Badge>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {member.deptName}
+                    </TableCell>
+                    <TableCell>
+                      {![
+                        "admin",
+                        "doctor",
+                        "slp",
+                        "nurse",
+                        "researcher",
+                      ].includes(member.role) ? (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      ) : member.badgeVerified ? (
+                        <Badge variant="success">{member.badgeNo}</Badge>
+                      ) : (
+                        <Badge variant="warning">{translate("待核验")}</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="pe-4 font-mono text-xs text-muted-foreground">
+                      {member.phoneMasked}
+                    </TableCell>
+                  </TableRow>
                 ))}
               </TableBody>
             </Table>
             <PaginationBar
               currentPage={memberPage}
-              noun="位成员"
-              onPageChange={(page) => setMemberPageState({ scope: memberKey, page })}
+              noun={translate("位成员")}
+              onPageChange={(page) =>
+                setMemberPageState({ scope: memberKey, page })
+              }
               totalItems={members.length}
               totalPages={memberTotalPages}
             />
           </>
         ) : (
-          <EmptyTable label="当前范围暂无协作成员" />
+          <EmptyTable label={translate("当前范围暂无协作成员")} />
         )}
       </CardFrame>
       <CardFrame>
         <CardFrameHeader>
-          <CardFrameTitle>最近操作记录</CardFrameTitle>
+          <CardFrameTitle>{translate("最近操作记录")}</CardFrameTitle>
           <CardFrameDescription>
-            内部状态码统一显示为可读动作，备注默认收起。
+            {translate("内部状态码统一显示为可读动作，备注默认收起。")}
           </CardFrameDescription>
           <CardFrameAction>
-            <Badge variant="outline">审计只读 · {auditEntries.length} 条</Badge>
+            <Badge variant="outline">
+              {translate("审计只读 · {{length}}条", {
+                length: auditEntries.length,
+              })}
+            </Badge>
           </CardFrameAction>
         </CardFrameHeader>
         <div className="border-t px-4 py-3">
           <div className="relative max-w-sm">
             <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              aria-label="搜索操作记录"
+              aria-label={translate("搜索操作记录")}
               className="ps-9"
               onChange={(event) => {
                 setAuditQuery(event.target.value)
                 setAuditPageState(null)
               }}
-              placeholder="搜索操作人、动作或对象详情"
+              placeholder={translate("搜索操作人、动作或对象详情")}
               value={auditQuery}
             />
           </div>
@@ -1009,44 +1101,46 @@ export function MembersPage({
             <Table variant="card">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="ps-4">时间</TableHead>
-                  <TableHead>操作人</TableHead>
-                  <TableHead>动作</TableHead>
-                  <TableHead className="pe-4">对象</TableHead>
+                  <TableHead className="ps-4">{translate("时间")}</TableHead>
+                  <TableHead>{translate("操作人")}</TableHead>
+                  <TableHead>{translate("动作")}</TableHead>
+                  <TableHead className="pe-4">{translate("对象")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {pageAuditEntries.map((entry) => (
-                <TableRow key={entry.id}>
-                  <TableCell className="ps-4 text-muted-foreground tabular-nums">
-                    {entry.time}
-                  </TableCell>
-                  <TableCell>
-                    <span className="block text-[13px]">{entry.actor}</span>
-                    <span className="mt-1 block text-[11px] text-muted-foreground">
-                      {entry.role}
-                    </span>
-                  </TableCell>
-                  <TableCell>{entry.action}</TableCell>
-                  <TableCell className="max-w-md pe-4 text-muted-foreground">
-                    <AuditDetail text={entry.detail} />
-                  </TableCell>
-                </TableRow>
+                  <TableRow key={entry.id}>
+                    <TableCell className="ps-4 text-muted-foreground tabular-nums">
+                      {entry.time}
+                    </TableCell>
+                    <TableCell>
+                      <span className="block text-[13px]">{entry.actor}</span>
+                      <span className="mt-1 block text-[11px] text-muted-foreground">
+                        {entry.role}
+                      </span>
+                    </TableCell>
+                    <TableCell>{entry.action}</TableCell>
+                    <TableCell className="max-w-md pe-4 text-muted-foreground">
+                      <AuditDetail text={entry.detail} />
+                    </TableCell>
+                  </TableRow>
                 ))}
               </TableBody>
             </Table>
             <PaginationBar
               currentPage={auditPage}
-              noun="条记录"
-              onPageChange={(page) => setAuditPageState({ scope: auditKey, page })}
+              noun={translate("条记录")}
+              onPageChange={(page) =>
+                setAuditPageState({ scope: auditKey, page })
+              }
               totalItems={auditEntries.length}
               totalPages={auditTotalPages}
             />
           </>
         ) : (
           <EmptyTable
-            hint="当前实时账本没有可显示的操作记录。"
-            label="暂无操作记录"
+            hint={translate("当前实时账本没有可显示的操作记录。")}
+            label={translate("暂无操作记录")}
           />
         )}
       </CardFrame>
@@ -1071,7 +1165,15 @@ function PaginationBar({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
       <span>
-        共 {totalItems} {noun} · 第 {currentPage} / {totalPages} 页
+        {translate(
+          "共 {{totalItems}}{{noun}}· 第 {{currentPage}}/ {{totalPages}}页",
+          {
+            totalItems: totalItems,
+            noun: noun,
+            currentPage: currentPage,
+            totalPages: totalPages,
+          }
+        )}
       </span>
       <div className="flex items-center gap-1.5">
         <Button
@@ -1080,7 +1182,7 @@ function PaginationBar({
           size="xs"
           variant="outline"
         >
-          上一页
+          {translate("上一页")}
         </Button>
         <Button
           disabled={currentPage >= totalPages}
@@ -1088,7 +1190,7 @@ function PaginationBar({
           size="xs"
           variant="outline"
         >
-          下一页
+          {translate("下一页")}
         </Button>
       </div>
     </div>
@@ -1189,19 +1291,19 @@ function ReportTable({
   onSelect: (report: Report) => void
 }) {
   if (!reports.length) {
-    return <EmptyTable label="当前范围暂无评估报告" />
+    return <EmptyTable label={translate("当前范围暂无评估报告")} />
   }
   return (
     <Table variant="card">
       <TableHeader>
         <TableRow>
-          <TableHead className="ps-4">受试者</TableHead>
-          <TableHead>采集时间</TableHead>
-          <TableHead>协作科室</TableHead>
-          <TableHead>设备编号</TableHead>
-          <TableHead>吞咽次数</TableHead>
-          <TableHead>平均用时</TableHead>
-          <TableHead className="pe-4">状态</TableHead>
+          <TableHead className="ps-4">{translate("受试者")}</TableHead>
+          <TableHead>{translate("采集时间")}</TableHead>
+          <TableHead>{translate("协作科室")}</TableHead>
+          <TableHead>{translate("设备编号")}</TableHead>
+          <TableHead>{translate("吞咽次数")}</TableHead>
+          <TableHead>{translate("平均用时")}</TableHead>
+          <TableHead className="pe-4">{translate("状态")}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -1209,7 +1311,9 @@ function ReportTable({
           <TableRow className="group" key={report.id}>
             <TableCell className="ps-4">
               <Button
-                aria-label={`查看 ${report.subjectName} 的评估报告`}
+                aria-label={translate("查看 {{subjectName}} 的评估报告", {
+                  subjectName: report.subjectName,
+                })}
                 className="h-auto justify-start p-0 text-[13px] font-medium text-foreground hover:no-underline"
                 onClick={() => onSelect(report)}
                 variant="link"
@@ -1217,7 +1321,7 @@ function ReportTable({
                 <span>
                   {report.subjectName}
                   <span className="ms-1.5 font-normal text-muted-foreground">
-                    {report.gender} {formatAge(report.age)}
+                    {translate(report.gender)} {formatAge(report.age)}
                   </span>
                 </span>
               </Button>
@@ -1237,22 +1341,26 @@ function ReportTable({
               {report.deviceId}
             </TableCell>
             <TableCell className="tabular-nums">
-              {report.swallowCount} 次
+              {translate("{{swallowCount}}次", {
+                swallowCount: report.swallowCount,
+              })}
             </TableCell>
             <TableCell className="tabular-nums">
               {report.avgDurationSec == null
                 ? "—"
-                : `${report.avgDurationSec.toFixed(2)} 秒`}
+                : translate("{{v}} 秒", {
+                    v: report.avgDurationSec.toFixed(2),
+                  })}
             </TableCell>
             <TableCell className="pe-4">
               <div className="flex flex-wrap gap-1">
                 <ReportStatusBadge status={report.status} />
                 {report.powerCutMark && (
                   <Badge
-                    title="采集中断标记；上位机结果状态保持不变"
+                    title={translate("采集中断标记；上位机结果状态保持不变")}
                     variant="outline"
                   >
-                    采集中断
+                    {translate("采集中断")}
                   </Badge>
                 )}
               </div>
@@ -1265,7 +1373,7 @@ function ReportTable({
 }
 
 function EmptyTable({
-  hint = "调整筛选条件后再试。",
+  hint = translate("调整筛选条件后再试。"),
   label,
 }: {
   hint?: string
@@ -1290,7 +1398,7 @@ export function ReportStatusBadge({ status }: { status: ReportStatus }) {
           aria-hidden="true"
           className="size-1.5 rounded-full bg-muted-foreground"
         />
-        未标注
+        {translate("未标注")}
       </Badge>
     )
   }

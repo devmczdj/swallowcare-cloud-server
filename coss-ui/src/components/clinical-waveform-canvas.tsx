@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from "react"
-import { Activity, CheckCircle2, FileCheck2, FileWarning, History, ShieldAlert } from "lucide-react"
+import {
+  Activity,
+  CheckCircle2,
+  FileCheck2,
+  FileWarning,
+  History,
+  ShieldAlert,
+} from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -28,6 +35,7 @@ import {
   type WaveformPayload,
 } from "@/lib/clinical-data"
 import { cn } from "@/lib/utils"
+import { translate } from "@/i18n"
 
 type ClinicalWaveformCanvasProps = {
   token: string
@@ -43,6 +51,12 @@ type ClinicalWaveformCanvasProps = {
 }
 
 const LANE_COLORS = ["#0f766e", "#13739a", "#4b5b72", "#82613e"] as const
+const LANE_VARS = [
+  "--waveform-lane-1",
+  "--waveform-lane-2",
+  "--waveform-lane-3",
+  "--waveform-lane-4",
+] as const
 const LANE_HEIGHT = 76
 const CANVAS_WIDTH = 900
 const PLOT_HEIGHT = 4 * LANE_HEIGHT
@@ -50,20 +64,23 @@ const PLOT_HEIGHT = 4 * LANE_HEIGHT
 function channelsForClip(clip: WaveformClipItem) {
   const hasVib = (clip.channels.vib_v?.length ?? 0) > 0
   return [
-    ["emg1_uv", "SEMG-1 舌骨上肌群", "μV"],
-    ["emg2_uv", "SEMG-2 舌骨下肌群", "μV"],
+    ["emg1_uv", translate("SEMG-1 舌骨上肌群"), "μV"],
+    ["emg2_uv", translate("SEMG-2 舌骨下肌群"), "μV"],
     [
       hasVib ? "vib_v" : "pressure_kpa",
-      "Vib. / PVDF 颈部机械振动",
+      translate("Vib. / PVDF 颈部机械振动"),
       hasVib ? "V" : "kPa",
     ],
-    ["audio_db", "Sound 吞咽声学包络", "dB"],
+    ["audio_db", translate("Sound 吞咽声学包络"), "dB"],
   ] as const
 }
 
 function drawFourChannels(canvas: HTMLCanvasElement, clip: WaveformClipItem) {
   const ctx = canvas.getContext("2d")
   if (!ctx) return
+  const css = getComputedStyle(canvas)
+  const pick = (name: string, fallback: string) =>
+    css.getPropertyValue(name).trim() || fallback
   const scale = Math.min(window.devicePixelRatio || 1, 2)
   canvas.width = CANVAS_WIDTH * scale
   canvas.height = PLOT_HEIGHT * scale
@@ -72,18 +89,21 @@ function drawFourChannels(canvas: HTMLCanvasElement, clip: WaveformClipItem) {
   const windowSec = clip.windowSec > 0 ? clip.windowSec : 5
   const x = (time: number) => (CANVAS_WIDTH * time) / windowSec
 
-  ctx.fillStyle = "#fffdfb"
+  ctx.fillStyle = pick("--waveform-bg", "#fffdfb")
   ctx.fillRect(0, 0, CANVAS_WIDTH, PLOT_HEIGHT)
 
   const cursor = Number.isFinite(clip.cursorSec) ? clip.cursorSec : 2.5
   const bandStart = x(Math.max(0, cursor - 2))
   const bandEnd = x(Math.min(windowSec, cursor + 2))
-  ctx.fillStyle = "#e9f5f2"
+  ctx.fillStyle = pick("--waveform-band", "#e9f5f2")
   ctx.fillRect(bandStart, 0, Math.max(0, bandEnd - bandStart), PLOT_HEIGHT)
 
   for (let tick = 0; tick <= Math.round(windowSec * 10); tick += 1) {
     ctx.beginPath()
-    ctx.strokeStyle = tick % 10 === 0 ? "#c8dbdc" : "#e7eeee"
+    ctx.strokeStyle =
+      tick % 10 === 0
+        ? pick("--waveform-grid-major", "#c8dbdc")
+        : pick("--waveform-grid-minor", "#e7eeee")
     const gx = x(tick / 10)
     ctx.moveTo(gx, 0)
     ctx.lineTo(gx, PLOT_HEIGHT)
@@ -95,7 +115,9 @@ function drawFourChannels(canvas: HTMLCanvasElement, clip: WaveformClipItem) {
     const y0 = row * LANE_HEIGHT
     for (const offset of [0, 19, 38, 57]) {
       ctx.beginPath()
-      ctx.strokeStyle = offset ? "#e7eeee" : "#c8dbdc"
+      ctx.strokeStyle = offset
+        ? pick("--waveform-grid-minor", "#e7eeee")
+        : pick("--waveform-grid-major", "#c8dbdc")
       ctx.moveTo(0, y0 + offset)
       ctx.lineTo(CANVAS_WIDTH, y0 + offset)
       ctx.stroke()
@@ -103,9 +125,9 @@ function drawFourChannels(canvas: HTMLCanvasElement, clip: WaveformClipItem) {
 
     const points = waveformSamples(clip, key)
     if (!points.length) {
-      ctx.fillStyle = "#50636b"
+      ctx.fillStyle = pick("--waveform-axis", "#50636b")
       ctx.font = "12px system-ui"
-      ctx.fillText("无已上传样点", 14, y0 + 43)
+      ctx.fillText(translate("无已上传样点"), 14, y0 + 43)
       continue
     }
 
@@ -119,7 +141,7 @@ function drawFourChannels(canvas: HTMLCanvasElement, clip: WaveformClipItem) {
       y0 + 64 - (max === min ? 24 : ((value - min) / (max - min)) * 48)
 
     ctx.beginPath()
-    ctx.strokeStyle = LANE_COLORS[row]
+    ctx.strokeStyle = pick(LANE_VARS[row], LANE_COLORS[row])
     ctx.lineWidth = 1.35
     points.forEach(({ time, value }, index) => {
       if (index === 0) ctx.moveTo(x(time), y(value))
@@ -138,7 +160,7 @@ function drawFourChannels(canvas: HTMLCanvasElement, clip: WaveformClipItem) {
       const nearest = points.reduce((best, pt) =>
         Math.abs(pt.time - target) < Math.abs(best.time - target) ? pt : best
       )
-      ctx.strokeStyle = "#b42335"
+      ctx.strokeStyle = pick("--waveform-alert", "#b42335")
       ctx.lineWidth = 2
       ctx.beginPath()
       ctx.arc(
@@ -154,11 +176,28 @@ function drawFourChannels(canvas: HTMLCanvasElement, clip: WaveformClipItem) {
   }
 
   const anchors: Array<[number | null, string, number, number, string]> = [
-    [metrics.onsetSec, "#0f766e", 0, 2, "sEMG 起动"],
-    [metrics.pvdfPeakSec, "#425674", 2, 3, "PVDF 峰值"],
+    [
+      metrics.onsetSec,
+      pick("--waveform-anchor-1", "#0f766e"),
+      0,
+      2,
+      translate("sEMG 起动"),
+    ],
+    [
+      metrics.pvdfPeakSec,
+      pick("--waveform-anchor-2", "#425674"),
+      2,
+      3,
+      translate("PVDF 峰值"),
+    ],
   ]
   for (const [time, color, firstLane, endLane, label] of anchors) {
-    if (time == null || !Number.isFinite(time) || time < 0 || time > windowSec) {
+    if (
+      time == null ||
+      !Number.isFinite(time) ||
+      time < 0 ||
+      time > windowSec
+    ) {
       continue
     }
     ctx.strokeStyle = color
@@ -170,7 +209,11 @@ function drawFourChannels(canvas: HTMLCanvasElement, clip: WaveformClipItem) {
     ctx.stroke()
     ctx.setLineDash([])
     ctx.font = "12px system-ui"
-    ctx.fillText(label, Math.min(CANVAS_WIDTH - 84, x(time) + 5), firstLane * LANE_HEIGHT + 14)
+    ctx.fillText(
+      label,
+      Math.min(CANVAS_WIDTH - 84, x(time) + 5),
+      firstLane * LANE_HEIGHT + 14
+    )
   }
 }
 
@@ -179,24 +222,24 @@ function reviewStatusLabel(status: string): {
   variant: "secondary" | "error" | "success" | "outline"
 } {
   if (status === "confirmed_high_risk") {
-    return { label: "已确认为高危误吸", variant: "error" }
+    return { label: translate("已确认为高危误吸"), variant: "error" }
   }
   if (status === "artifact_dismissed" || status === "artifact") {
-    return { label: "已剔除为伪影", variant: "outline" }
+    return { label: translate("已剔除为伪影"), variant: "outline" }
   }
   if (status === "pending") {
-    return { label: "AI 初筛待复核", variant: "secondary" }
+    return { label: translate("AI 初筛待复核"), variant: "secondary" }
   }
   return { label: status, variant: "outline" }
 }
 
 function aiCategoryLabel(category: string): string {
   const map: Record<string, string> = {
-    delay: "疑似启动延迟",
-    wet_voice: "吞咽后湿音",
-    wet_cough: "湿咳/误吸警示",
-    artifact: "说话/体动伪影",
-    normal: "平稳吞咽",
+    delay: translate("疑似启动延迟"),
+    wet_voice: translate("吞咽后湿音"),
+    wet_cough: translate("湿咳/误吸警示"),
+    artifact: translate("说话/体动伪影"),
+    normal: translate("平稳吞咽"),
   }
   return map[category] ?? category
 }
@@ -218,8 +261,11 @@ export function ClinicalWaveformCanvas({
   const [submitting, setSubmitting] = useState(false)
   const [signoffOpen, setSignoffOpen] = useState(false)
   const [signoffOpinion, setSignoffOpinion] = useState("")
-  const [resolutions, setResolutions] = useState<Record<number, "accept" | "reject">>({})
+  const [resolutions, setResolutions] = useState<
+    Record<number, "accept" | "reject">
+  >({})
   const [signingOff, setSigningOff] = useState(false)
+  const [themeVersion, setThemeVersion] = useState(0)
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   const ruleClips = waveforms.clips.filter((clip) =>
@@ -230,7 +276,8 @@ export function ClinicalWaveformCanvas({
     const initial: Record<number, "accept" | "reject"> = {}
     for (const clip of ruleClips) {
       initial[clip.clipId] =
-        clip.reviewStatus === "artifact_dismissed" || clip.reviewStatus === "artifact"
+        clip.reviewStatus === "artifact_dismissed" ||
+        clip.reviewStatus === "artifact"
           ? "reject"
           : "accept"
     }
@@ -243,20 +290,33 @@ export function ClinicalWaveformCanvas({
     if (signingOff) return
     setSigningOff(true)
     try {
-      const signed = await submitSessionFinalSignoff(token, waveforms.sessionId, {
-        opinion: signoffOpinion.trim(),
-        resolutions: ruleClips.map((clip) => ({
-          clip_id: clip.clipId,
-          decision: resolutions[clip.clipId] ?? "accept",
-        })),
-      })
+      const signed = await submitSessionFinalSignoff(
+        token,
+        waveforms.sessionId,
+        {
+          opinion: signoffOpinion.trim(),
+          resolutions: ruleClips.map((clip) => ({
+            clip_id: clip.clipId,
+            decision: resolutions[clip.clipId] ?? "accept",
+          })),
+        }
+      )
       setSignoffOpen(false)
       onReviewed(
-        `会话 ${waveforms.sessionCode} v${signed.recomputeVersion} 已签发临床定稿（${signed.signedBy}）。`
+        translate(
+          "会话 {{sessionCode}} v{{recomputeVersion}} 已签发临床定稿（{{signedBy}}）。",
+          {
+            sessionCode: waveforms.sessionCode,
+            recomputeVersion: signed.recomputeVersion,
+            signedBy: signed.signedBy,
+          }
+        )
       )
     } catch (reason) {
       const message =
-        reason instanceof Error ? reason.message : "临床定稿签发失败。"
+        reason instanceof Error
+          ? reason.message
+          : translate("临床定稿签发失败。")
       if (reason instanceof Error && reason.name === "AuthExpiredError") {
         onAuthExpired(message)
       } else {
@@ -276,7 +336,16 @@ export function ClinicalWaveformCanvas({
     const canvas = canvasRef.current
     if (!canvas || !activeClip) return
     drawFourChannels(canvas, activeClip)
-  }, [activeClip])
+  }, [activeClip, themeVersion])
+
+  useEffect(() => {
+    const observer = new MutationObserver(() => setThemeVersion((v) => v + 1))
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    })
+    return () => observer.disconnect()
+  }, [])
 
   async function handleReview(
     decision: "confirmed_high_risk" | "artifact_dismissed"
@@ -290,11 +359,16 @@ export function ClinicalWaveformCanvas({
       })
       setReviewNote("")
       onReviewed(
-        `切片 ${activeClip.clipCode} 已保存为「${reviewStatusLabel(result.reviewStatus).label}」。`
+        translate("切片 {{clipCode}} 已保存为「{{label}}」。", {
+          clipCode: activeClip.clipCode,
+          label: reviewStatusLabel(result.reviewStatus).label,
+        })
       )
     } catch (reason) {
       const message =
-        reason instanceof Error ? reason.message : "波形复核提交失败。"
+        reason instanceof Error
+          ? reason.message
+          : translate("波形复核提交失败。")
       if (reason instanceof Error && reason.name === "AuthExpiredError") {
         onAuthExpired(message)
       } else {
@@ -309,13 +383,15 @@ export function ClinicalWaveformCanvas({
     return (
       <Card>
         <CardPanel className="py-10 text-center text-sm text-muted-foreground">
-          当前监测会话暂无 5 秒四通道波形切片记录。
+          {translate("当前监测会话暂无 5 秒四通道波形切片记录。")}
         </CardPanel>
       </Card>
     )
   }
 
-  const activeStatus = activeClip ? reviewStatusLabel(activeClip.reviewStatus) : null
+  const activeStatus = activeClip
+    ? reviewStatusLabel(activeClip.reviewStatus)
+    : null
   const lanes = activeClip ? channelsForClip(activeClip) : []
 
   return (
@@ -324,21 +400,28 @@ export function ClinicalWaveformCanvas({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Activity className="size-4 text-primary" />
-            <h3 className="text-sm font-semibold">四通道 5 秒生理示波</h3>
+            <h3 className="text-sm font-semibold">
+              {translate("四通道 5 秒生理示波")}
+            </h3>
             <Badge variant="outline">{waveforms.paperSpeedLabel}</Badge>
             <Badge variant="outline">{waveforms.algorithmPlugin}</Badge>
             {waveforms.watermarkLabel && (
-              <Badge variant="secondary">{waveforms.watermarkLabel}</Badge>
+              <Badge variant="secondary">
+                {translate(waveforms.watermarkLabel)}
+              </Badge>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-muted-foreground">
-              会话 {waveforms.sessionCode} · v{waveforms.recomputeVersion}
+              {translate("会话 {{sessionCode}}· v{{recomputeVersion}}", {
+                sessionCode: waveforms.sessionCode,
+                recomputeVersion: waveforms.recomputeVersion,
+              })}
             </span>
             {canFinalize && !finalized && !finalReport && (
               <Button onClick={openSignoffDialog} size="xs" variant="outline">
                 <FileCheck2 />
-                临床定稿签发
+                {translate("临床定稿签发")}
               </Button>
             )}
           </div>
@@ -349,7 +432,10 @@ export function ClinicalWaveformCanvas({
             <div className="flex flex-wrap items-center gap-2 font-medium text-success-foreground">
               <FileCheck2 className="size-4 shrink-0" />
               <span>
-                已签发临床定稿 · {finalReport.signedBy}（{finalReport.signedAt}）
+                {translate("已签发临床定稿 · {{signedBy}}（{{signedAt}}）", {
+                  signedBy: finalReport.signedBy,
+                  signedAt: finalReport.signedAt,
+                })}
               </span>
               <Badge className="font-mono" size="sm" variant="outline">
                 v{finalReport.recomputeVersion}
@@ -357,18 +443,26 @@ export function ClinicalWaveformCanvas({
             </div>
             {finalReport.opinion && (
               <p className="mt-1 text-foreground">
-                定稿意见：{finalReport.opinion}
+                {translate("定稿意见：{{opinion}}", {
+                  opinion: finalReport.opinion,
+                })}
               </p>
             )}
             {finalReport.filename && (
               <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                归档文件：{finalReport.filename}
+                {translate("归档文件：{{filename}}", {
+                  filename: finalReport.filename,
+                })}
               </p>
             )}
           </div>
         )}
 
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="波形切片选择">
+        <div
+          className="flex flex-wrap gap-1.5"
+          role="group"
+          aria-label={translate("波形切片选择")}
+        >
           {waveforms.clips.map((clip) => {
             const active = clip.clipId === activeClip?.clipId
             return (
@@ -409,9 +503,11 @@ export function ClinicalWaveformCanvas({
               ))}
             </div>
 
-            <div className="overflow-x-auto rounded-lg border bg-[#fffdfb] p-1">
+            <div className="overflow-x-auto rounded-lg border bg-[var(--waveform-bg)] p-1">
               <canvas
-                aria-label={`${activeClip.clipCode} 四通道波形图`}
+                aria-label={translate("{{clipCode}} 四通道波形图", {
+                  clipCode: activeClip.clipCode,
+                })}
                 className="block h-auto w-full min-w-[540px]"
                 ref={canvasRef}
               />
@@ -419,13 +515,19 @@ export function ClinicalWaveformCanvas({
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {activeStatus && (
-                <Badge variant={activeStatus.variant}>{activeStatus.label}</Badge>
+                <Badge variant={activeStatus.variant}>
+                  {activeStatus.label}
+                </Badge>
               )}
               {activeClip.reviewedBySlp && (
                 <Badge variant="outline">SLP：{activeClip.reviewedBySlp}</Badge>
               )}
               {activeClip.reviewedByDoctor && (
-                <Badge variant="outline">医师：{activeClip.reviewedByDoctor}</Badge>
+                <Badge variant="outline">
+                  {translate("医师：{{reviewedByDoctor}}", {
+                    reviewedByDoctor: activeClip.reviewedByDoctor,
+                  })}
+                </Badge>
               )}
               {activeClip.eventMetrics.emdMs != null && (
                 <Badge variant="outline" className="font-mono">
@@ -438,7 +540,9 @@ export function ClinicalWaveformCanvas({
                 </Badge>
               )}
               {activeClip.aiSummary && (
-                <span className="text-muted-foreground">{activeClip.aiSummary}</span>
+                <span className="text-muted-foreground">
+                  {activeClip.aiSummary}
+                </span>
               )}
             </div>
 
@@ -452,15 +556,17 @@ export function ClinicalWaveformCanvas({
                 {finalized ? (
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <FileWarning className="size-4 shrink-0 text-warning-foreground" />
-                    当前会话版本已签发定稿，仅保留只读复核记录。
+                    {translate("当前会话版本已签发定稿，仅保留只读复核记录。")}
                   </p>
                 ) : (
                   <>
                     <Input
-                      aria-label="切片复核备注"
+                      aria-label={translate("切片复核备注")}
                       className="flex-1"
                       onChange={(event) => setReviewNote(event.target.value)}
-                      placeholder="可选：填写伪影说明或临床复核建议"
+                      placeholder={translate(
+                        "可选：填写伪影说明或临床复核建议"
+                      )}
                       size="sm"
                       value={reviewNote}
                     />
@@ -472,7 +578,7 @@ export function ClinicalWaveformCanvas({
                         variant="destructive"
                       >
                         <ShieldAlert />
-                        确认高危误吸
+                        {translate("确认高危误吸")}
                       </Button>
                       <Button
                         disabled={submitting}
@@ -481,7 +587,7 @@ export function ClinicalWaveformCanvas({
                         variant="outline"
                       >
                         <CheckCircle2 />
-                        剔除说话伪影
+                        {translate("剔除说话伪影")}
                       </Button>
                     </div>
                   </>
@@ -492,11 +598,15 @@ export function ClinicalWaveformCanvas({
             <details className="rounded-lg border bg-muted/20 px-3 py-2 text-xs">
               <summary className="flex cursor-pointer items-center gap-1.5 font-medium select-none">
                 <History className="size-3.5 text-muted-foreground" />
-                <span>复核审计流水（{auditEntries.length} 条）</span>
+                <span>
+                  {translate("复核审计流水（{{length}}条）", {
+                    length: auditEntries.length,
+                  })}
+                </span>
               </summary>
               {auditEntries.length === 0 ? (
                 <p className="mt-2 text-[11px] text-muted-foreground">
-                  当前会话尚无双签波形复核留痕记录。
+                  {translate("当前会话尚无双签波形复核留痕记录。")}
                 </p>
               ) : (
                 <ul className="mt-2 space-y-1.5 border-t pt-2">
@@ -537,19 +647,31 @@ export function ClinicalWaveformCanvas({
       <Dialog onOpenChange={setSignoffOpen} open={signoffOpen}>
         <DialogPopup className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>临床定稿签发（v{waveforms.recomputeVersion}）</DialogTitle>
+            <DialogTitle>
+              {translate("临床定稿签发（v{{recomputeVersion}}）", {
+                recomputeVersion: waveforms.recomputeVersion,
+              })}
+            </DialogTitle>
             <DialogDescription>
-              确认全部算法提示切片的处置结果并写入不可篡改审计账本；签发后本版本不可修改切片结论。
+              {translate(
+                "确认全部算法提示切片的处置结果并写入不可篡改审计账本；签发后本版本不可修改切片结论。"
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel className="space-y-4" scrollFade={false}>
             {ruleClips.length === 0 ? (
               <p className="rounded-lg border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
-                当前会话无规则预警待处置切片，可直接填写定稿意见并签发。
+                {translate(
+                  "当前会话无规则预警待处置切片，可直接填写定稿意见并签发。"
+                )}
               </p>
             ) : (
               <div className="space-y-2">
-                <Label>算法提示切片处置（共 {ruleClips.length} 条规则项）</Label>
+                <Label>
+                  {translate("算法提示切片处置（共 {{length}}条规则项）", {
+                    length: ruleClips.length,
+                  })}
+                </Label>
                 <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
                   {ruleClips.map((clip) => {
                     const decision = resolutions[clip.clipId] ?? "accept"
@@ -564,7 +686,8 @@ export function ClinicalWaveformCanvas({
                             {aiCategoryLabel(clip.aiCategory)}
                           </p>
                           <p className="truncate text-[11px] text-muted-foreground">
-                            {clip.clipCode} · {reviewStatusLabel(clip.reviewStatus).label}
+                            {clip.clipCode} ·{" "}
+                            {reviewStatusLabel(clip.reviewStatus).label}
                           </p>
                         </div>
                         <div className="flex shrink-0 gap-1">
@@ -577,9 +700,11 @@ export function ClinicalWaveformCanvas({
                             }
                             size="xs"
                             type="button"
-                            variant={decision === "accept" ? "default" : "outline"}
+                            variant={
+                              decision === "accept" ? "default" : "outline"
+                            }
                           >
-                            接受提示
+                            {translate("接受提示")}
                           </Button>
                           <Button
                             onClick={() =>
@@ -590,9 +715,11 @@ export function ClinicalWaveformCanvas({
                             }
                             size="xs"
                             type="button"
-                            variant={decision === "reject" ? "destructive" : "outline"}
+                            variant={
+                              decision === "reject" ? "destructive" : "outline"
+                            }
                           >
-                            拒绝/伪影
+                            {translate("拒绝/伪影")}
                           </Button>
                         </div>
                       </div>
@@ -603,21 +730,30 @@ export function ClinicalWaveformCanvas({
             )}
 
             <div className="space-y-1.5">
-              <Label htmlFor="final-signoff-opinion">临床定稿复核意见</Label>
+              <Label htmlFor="final-signoff-opinion">
+                {translate("临床定稿复核意见")}
+              </Label>
               <Textarea
                 id="final-signoff-opinion"
                 onChange={(event) => setSignoffOpinion(event.target.value)}
-                placeholder="例如：结合床旁 V-VST 与四通道示波，建议维持 IDDSI 2 级并 1 周后复诊。"
+                placeholder={translate(
+                  "例如：结合床旁 V-VST 与四通道示波，建议维持 IDDSI 2 级并 1 周后复诊。"
+                )}
                 rows={3}
                 value={signoffOpinion}
               />
             </div>
           </DialogPanel>
           <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>取消</DialogClose>
-            <Button loading={signingOff} onClick={() => void handleFinalSignoff()}>
+            <DialogClose render={<Button variant="outline" />}>
+              {translate("取消")}
+            </DialogClose>
+            <Button
+              loading={signingOff}
+              onClick={() => void handleFinalSignoff()}
+            >
               <FileCheck2 />
-              确认签发定稿
+              {translate("确认签发定稿")}
             </Button>
           </DialogFooter>
         </DialogPopup>

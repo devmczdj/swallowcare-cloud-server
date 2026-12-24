@@ -11,6 +11,7 @@ import {
   formatBeijingDateTime,
   trendFromReports,
 } from "./dashboard-data.ts"
+import { translate } from "../i18n.ts"
 
 export type AuthUser = {
   username: string
@@ -76,7 +77,7 @@ function nestedRoot(payload: unknown): UnknownRecord {
 function normalizeDepartment(item: UnknownRecord): Department | null {
   const id = text(item.id ?? item.orgCode)
   if (!id) return null
-  const name = text(item.name, "未命名协作机构")
+  const name = text(item.name, translate("未命名协作机构"))
   return {
     id,
     name,
@@ -86,7 +87,7 @@ function normalizeDepartment(item: UnknownRecord): Department | null {
     deviceTotal: number(item.deviceTotal),
     deviceActive: number(item.deviceActive),
     memberCount: number(item.memberCount),
-    location: text(item.location, "未登记地点"),
+    location: text(item.location, translate("未登记地点")),
   }
 }
 
@@ -105,7 +106,10 @@ function normalizeReport(item: UnknownRecord): Report | null {
   )
   return {
     id,
-    subjectName: text(item.subjectName ?? item.subject_name, "未登记"),
+    subjectName: text(
+      item.subjectName ?? item.subject_name,
+      translate("未登记")
+    ),
     gender: text(item.gender, "—"),
     age: numberOrNull(item.age) === null ? null : Math.round(number(item.age)),
     collectedAt,
@@ -116,12 +120,10 @@ function normalizeReport(item: UnknownRecord): Report | null {
       )
     ),
     deptId: text(item.deptId ?? item.dept_id),
-    deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
+    deptName: text(item.deptName ?? item.dept_name, translate("未归属科室")),
     deviceId: text(item.deviceId ?? item.device_id, "—"),
     rawFileId: text(item.rawId ?? item.raw_file_id) || undefined,
-    rawFileAvailable: boolean(
-      item.rawFileAvailable ?? item.raw_file_available
-    ),
+    rawFileAvailable: boolean(item.rawFileAvailable ?? item.raw_file_available),
     swallowCount: Math.round(
       number(item.swallowCount ?? item.swallow_count, 0)
     ),
@@ -158,8 +160,11 @@ function normalizeDevice(item: UnknownRecord): Device | null {
   return {
     id,
     deptId: text(item.deptId ?? item.dept_id),
-    deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
-    station: text(item.station ?? item.lastWorkstationId, "未登记工位"),
+    deptName: text(item.deptName ?? item.dept_name, translate("未归属科室")),
+    station: text(
+      item.station ?? item.lastWorkstationId,
+      translate("未登记工位")
+    ),
     status,
     pendingSyncCount: Math.round(
       number(item.pendingSyncCount ?? item.pending_sync_count)
@@ -190,9 +195,12 @@ function normalizeRawFile(item: UnknownRecord): RawFile | null {
   return {
     id,
     fileName: text(item.fileName ?? item.file_name, id),
-    subjectName: text(item.subjectName ?? item.subject_name, "未关联受试者"),
+    subjectName: text(
+      item.subjectName ?? item.subject_name,
+      translate("未关联受试者")
+    ),
     deptId: text(item.deptId ?? item.dept_id),
-    deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
+    deptName: text(item.deptName ?? item.dept_name, translate("未归属科室")),
     sizeMB: number(item.sizeMB ?? item.size_mb ?? item.rawSizeMB),
     checksumTail: text(item.checksumTail)
       ? text(item.checksumTail)
@@ -227,13 +235,13 @@ function normalizeTrend(reports: Report[]) {
 
 function roleLabel(role: string): string {
   const labels: Record<string, string> = {
-    admin: "平台管理员",
-    doctor: "医生",
-    slp: "言语治疗师",
-    nurse: "护士",
-    researcher: "科研人员",
-    patient: "患者",
-    family: "家属",
+    admin: translate("平台管理员"),
+    doctor: translate("医生"),
+    slp: translate("言语治疗师"),
+    nurse: translate("护士"),
+    researcher: translate("科研人员"),
+    patient: translate("患者"),
+    family: translate("家属"),
   }
   return labels[role] ?? role
 }
@@ -250,7 +258,7 @@ function normalizeMember(item: UnknownRecord): Member | null {
     role,
     roleLabel: roleLabel(role),
     deptId: text(item.deptId ?? item.dept_id),
-    deptName: text(item.deptName ?? item.dept_name, "未归属科室"),
+    deptName: text(item.deptName ?? item.dept_name, translate("未归属科室")),
     phoneMasked: text(item.phoneMasked ?? item.phone_masked, "—"),
     badgeNo: text(item.badgeNo ?? item.badge_no, "—"),
     badgeVerified: boolean(item.badgeVerified ?? item.badge_verified),
@@ -322,11 +330,11 @@ export function normalizeLiveDashboard(payload: unknown): DashboardData | null {
       id,
       deptId: text(entry.deptId ?? entry.dept_id),
       time: formatBeijingDateTime(text(entry.time ?? entry.createdAt, "—")),
-      actor: text(entry.actor ?? entry.operator, "系统"),
-      role: text(entry.role, "云端记录"),
+      actor: text(entry.actor ?? entry.operator, translate("系统")),
+      role: text(entry.role, translate("云端记录")),
       action: text(
         entry.actionType ?? entry.action_type ?? entry.action,
-        "操作记录"
+        translate("操作记录")
       ),
       detail: text(entry.detail ?? entry.note, "—"),
     }
@@ -352,21 +360,25 @@ export function apiErrorMessage(
 ): string {
   if (isRecord(body)) {
     const detail = body.detail
-    if (typeof detail === "string" && detail.trim()) return detail
+    if (typeof detail === "string" && detail.trim()) return translate(detail)
     if (Array.isArray(detail)) {
       const first = detail.find(isRecord)
       if (first) {
         const message = text(first.msg ?? first.message)
-        if (message) return message
+        if (message) return translate(message)
       }
     }
   }
-  if (status === 401) return "账号或密码不正确。"
-  if (status === 403) return "当前账号没有访问权限。"
+  if (status === 401) return translate("账号或密码不正确。")
+  if (status === 403) return translate("当前账号没有访问权限。")
   const trimmed = rawText.trim()
-  if (trimmed && !trimmed.startsWith("<")) return trimmed.slice(0, 180)
-  if (status >= 500) return `服务暂时不可用（HTTP ${status}），请稍后重试。`
-  return `请求失败（HTTP ${status}）`
+  if (trimmed && !trimmed.startsWith("<"))
+    return translate(trimmed.slice(0, 180))
+  if (status >= 500)
+    return translate("服务暂时不可用（HTTP {{status}}），请稍后重试。", {
+      status: status,
+    })
+  return translate("请求失败（HTTP {{status}}）", { status: status })
 }
 
 export async function fetchWithTimeout(
@@ -380,7 +392,9 @@ export async function fetchWithTimeout(
     return await fetch(url, { ...init, signal: controller.signal })
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      throw new Error("请求超时，请检查后端服务连接。", { cause: error })
+      throw new Error(translate("请求超时，请检查后端服务连接。"), {
+        cause: error,
+      })
     }
     throw error
   } finally {
@@ -394,6 +408,7 @@ export async function requestJson(
     token?: string
     allowNotFound?: boolean
     expiredOnForbidden?: boolean
+    authErrorOnUnauthorized?: boolean
     timeoutMs?: number
   } = {}
 ): Promise<unknown> {
@@ -401,6 +416,7 @@ export async function requestJson(
     token,
     allowNotFound = false,
     expiredOnForbidden = false,
+    authErrorOnUnauthorized = true,
     timeoutMs,
     headers: customHeaders,
     ...init
@@ -412,11 +428,11 @@ export async function requestJson(
     headers.set("Content-Type", "application/json")
   }
   const response = await fetchWithTimeout(url, { ...init, headers }, timeoutMs)
-  if (response.status === 401) {
-    throw new AuthExpiredError("登录已失效，请重新登录。")
+  if (response.status === 401 && authErrorOnUnauthorized) {
+    throw new AuthExpiredError(translate("登录已失效，请重新登录。"))
   }
   if (expiredOnForbidden && response.status === 403) {
-    throw new AuthExpiredError("当前账号无管理员权限，已退出登录。")
+    throw new AuthExpiredError(translate("当前账号无管理员权限，已退出登录。"))
   }
   if (allowNotFound && response.status === 404) {
     return null
@@ -440,6 +456,7 @@ export async function loginWebUser(
 ): Promise<AuthSession> {
   const body = await requestJson("/api/v1/auth/login", {
     method: "POST",
+    authErrorOnUnauthorized: false,
     body: JSON.stringify({
       username: username.trim(),
       password,
@@ -447,12 +464,12 @@ export async function loginWebUser(
     }),
   })
   if (!isRecord(body) || !isRecord(body.user)) {
-    throw new Error("登录响应格式不正确。")
+    throw new Error(translate("登录响应格式不正确。"))
   }
   const user = body.user
   const role = text(user.role)
   if (!isWebRole(role)) {
-    throw new Error("Web 工作台仅限已授权医护人员与平台管理员访问。")
+    throw new Error(translate("Web 工作台仅限已授权医护人员与平台管理员访问。"))
   }
   const badgeRaw = user.badge_verified ?? user.badgeVerified
   const hospitalName = text(user.hospital_name ?? user.hospitalName)
@@ -461,7 +478,10 @@ export async function loginWebUser(
     token: text(body.access_token),
     user: {
       username: text(user.username),
-      displayName: text(user.display_name ?? user.displayName, "临床成员"),
+      displayName: text(
+        user.display_name ?? user.displayName,
+        translate("临床成员")
+      ),
       role,
       ...(hospitalName ? { hospitalName } : {}),
       ...(mdtGroup ? { mdtGroup } : {}),
@@ -476,7 +496,7 @@ export async function loginAdmin(
 ): Promise<AuthSession> {
   const session = await loginWebUser(username, password)
   if (session.user.role !== "admin") {
-    throw new Error("数据中心仅限平台系统管理员访问。")
+    throw new Error(translate("数据中心仅限平台系统管理员访问。"))
   }
   return session
 }
@@ -490,7 +510,7 @@ export async function fetchLiveDashboard(
     expiredOnForbidden: true,
   })
   const normalized = normalizeLiveDashboard(payload)
-  if (!normalized) throw new Error("实时账本没有返回可显示的数据。")
+  if (!normalized) throw new Error(translate("实时账本没有返回可显示的数据。"))
   return normalized
 }
 
@@ -520,7 +540,7 @@ export function readStoredAuth(): AuthSession | null {
       token,
       user: {
         username,
-        displayName: text(parsed.user.displayName, "临床成员"),
+        displayName: text(parsed.user.displayName, translate("临床成员")),
         role,
         ...(hospitalName ? { hospitalName } : {}),
         ...(mdtGroup ? { mdtGroup } : {}),

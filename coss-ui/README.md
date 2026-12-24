@@ -52,10 +52,17 @@ npm run lint
 
 - 右上角账户菜单内的语言行（未登录时右上角语言图标按钮）打开「更改语言」弹窗，交互对齐 OpenMRS 3 `ChangeLanguageModal`。
 - 支持 `en`（English）与 `zh`（中文）。语言代码与 OpenMRS 3 的 `allowedLocales` 保持一致；O3 上游 `zh_TW.json` 当前为空，故不伪造繁体翻译。
-- 语言检测优先级：`?lang=` 查询参数（如 `?lang=en`、`?lang=zh`）→ 本次会话语言 → `localStorage` 已保存默认语言 → 浏览器语言 → 默认中文。
-- 勾选「更新您的默认语言环境」写入 `localStorage` 并作为默认语言；取消勾选仅写入本次会话存储。两种情况下保存后均与 O3 一样刷新页面，确保全部文案与状态一致重渲染。
-- 英文翻译凡在 OpenMRS 3 官方语言包（`openmrs-esm-core`、`openmrs-esm-patient-chart`、`openmrs-esm-patient-management` 各模块 `en.json` / `zh_CN.json` / `zh.json`）中存在的，优先原样采用官方英文；其余吞咽专科词条采用与 O3 术语一致的临床英文。
+- 语言检测优先级：`?lang=` 查询参数（如 `?lang=en`、`?lang=zh`）→ 本次会话语言 → `localStorage` 已保存默认语言 → 浏览器语言 → 默认中文。不支持的 `?lang=` 值（如 `fr`）会被跳过并继续检查后续有效偏好。
+- 勾选「更新您的默认语言环境」写入 `localStorage` 并作为默认语言；取消勾选仅写入本次会话存储。若存储被浏览器策略禁用，会自动回退到 URL `?lang=` 参数。保存后页面刷新（对齐 O3 行为）。
+- 地址栏同步视图参数时会保留合法的 `lang` 参数，分享链接刷新后不会丢失语言。
+- 英文覆盖登录与隐私同意、分诊队列、患者病历、波形与工作区抽屉、管理员数据页、角色/状态格式化与常见后端报错；O3 官方语言包已有原词的条目原样使用官方英文，其余采用一致的临床英文。
 - 当前多语言仅覆盖 `coss-ui/`；旧版 `cloud_web/`（`/web/`）与 `clinical_web/`（`/console/`）保持原样。
+
+## 深色模式
+
+- 默认跟随系统（`prefers-color-scheme`），右上角主题按钮在「浅色 → 深色 → 跟随系统」间循环切换；选择写入 `localStorage` 的 `swallowcare.theme`，存储受限时保留当前会话内主题。
+- 使用 Tailwind v4 `.dark` 变体与青黛轻染色中性灰语义变量（`--background`、`--card`、`--popover` 逐级抬亮，不用纯黑；正文用米白而非纯白）。正文与状态文字对比度均高于 WCAG AA 4.5:1。
+- 四通道 Canvas 与趋势 SVG 使用语义变量绘制，切换主题时自动重绘；打印时强制切回白底深色字。
 
 ## coss UI 配置
 

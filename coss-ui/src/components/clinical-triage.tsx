@@ -49,6 +49,7 @@ import {
 } from "@/lib/clinical-data"
 import { formatAge } from "@/lib/dashboard-data"
 import { cn } from "@/lib/utils"
+import { translate } from "@/i18n"
 
 type ClinicalTriagePageProps = {
   triage: TriagePayload
@@ -67,10 +68,10 @@ const PAGE_SIZE_OPTIONS = [8, 20, 50] as const
 const TICKETS_PAGE_SIZE = 6
 
 const QUICK_FILTER_ITEMS: Array<{ key: TriageQuickFilter; label: string }> = [
-  { key: "electrode", label: "电极脱落" },
-  { key: "shutdown", label: "异常断电" },
-  { key: "offline", label: "离线 / 待传" },
-  { key: "tickets", label: "有待办工单" },
+  { key: "electrode", label: translate("电极脱落") },
+  { key: "shutdown", label: translate("异常断电") },
+  { key: "offline", label: translate("离线 / 待传") },
+  { key: "tickets", label: translate("有待办工单") },
 ]
 
 function alertLevelMeta(patient: TriagePatient): {
@@ -78,12 +79,16 @@ function alertLevelMeta(patient: TriagePatient): {
   variant: "error" | "warning" | "success"
 } {
   const bucket = classifyTriageBucket(patient)
-  if (bucket === "high_risk") return { label: "高危预警", variant: "error" }
-  if (bucket === "attention") return { label: "关注/质控", variant: "warning" }
-  return { label: "稳定随访", variant: "success" }
+  if (bucket === "high_risk")
+    return { label: translate("高危预警"), variant: "error" }
+  if (bucket === "attention")
+    return { label: translate("关注/质控"), variant: "warning" }
+  return { label: translate("稳定随访"), variant: "success" }
 }
 
-function gradeVariant(grade: string): "error" | "warning" | "info" | "success" | "outline" {
+function gradeVariant(
+  grade: string
+): "error" | "warning" | "info" | "success" | "outline" {
   if (grade === "IV") return "error"
   if (grade === "III") return "warning"
   if (grade === "II") return "info"
@@ -92,9 +97,9 @@ function gradeVariant(grade: string): "error" | "warning" | "info" | "success" |
 }
 
 function formatSyncStatus(status: string): string {
-  if (status === "synced") return "已同步"
-  if (status === "unsynced") return "待同步"
-  if (status === "pending") return "同步中"
+  if (status === "synced") return translate("已同步")
+  if (status === "unsynced") return translate("待同步")
+  if (status === "pending") return translate("同步中")
   return status || "—"
 }
 
@@ -105,7 +110,8 @@ function SortIndicator({
   active: boolean
   dir: SortDirection
 }) {
-  if (!active) return <ArrowUpDown className="size-3 text-muted-foreground/70" />
+  if (!active)
+    return <ArrowUpDown className="size-3 text-muted-foreground/70" />
   return dir === "asc" ? (
     <ArrowUp className="size-3 text-primary" />
   ) : (
@@ -138,7 +144,9 @@ export function ClinicalTriagePage({
   )
   const [pageSize, setPageSize] = useState<number>(initialView.pageSize ?? 8)
   const [page, setPage] = useState(initialView.page ?? 1)
-  const [expandedPatientId, setExpandedPatientId] = useState<number | null>(null)
+  const [expandedPatientId, setExpandedPatientId] = useState<number | null>(
+    null
+  )
 
   useEffect(() => {
     storeTriageViewState({
@@ -189,16 +197,25 @@ export function ClinicalTriagePage({
   }
 
   const quickCounts: Record<TriageQuickFilter, number> = {
-    electrode: applyTriageQuickFilters(locationPatients, new Set(["electrode"])).length,
-    shutdown: applyTriageQuickFilters(locationPatients, new Set(["shutdown"])).length,
-    offline: applyTriageQuickFilters(locationPatients, new Set(["offline"])).length,
-    tickets: applyTriageQuickFilters(locationPatients, new Set(["tickets"])).length,
+    electrode: applyTriageQuickFilters(locationPatients, new Set(["electrode"]))
+      .length,
+    shutdown: applyTriageQuickFilters(locationPatients, new Set(["shutdown"]))
+      .length,
+    offline: applyTriageQuickFilters(locationPatients, new Set(["offline"]))
+      .length,
+    tickets: applyTriageQuickFilters(locationPatients, new Set(["tickets"]))
+      .length,
   }
   const hasActiveControls = Boolean(
-    query.trim() || quickFilters.size > 0 || queueTab !== "all" || sortKey !== "default"
+    query.trim() ||
+    quickFilters.size > 0 ||
+    queueTab !== "all" ||
+    sortKey !== "default"
   )
 
-  const highRiskKpi = locationFiltered ? counts.high_risk : triage.kpi.highRiskPending
+  const highRiskKpi = locationFiltered
+    ? counts.high_risk
+    : triage.kpi.highRiskPending
   const ticketKpi = locationFiltered
     ? locationPatients.reduce((sum, item) => sum + item.pendingTickets, 0)
     : triage.kpi.pendingReviewTotal
@@ -211,21 +228,27 @@ export function ClinicalTriagePage({
       <section className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs text-muted-foreground">
-            {triage.clinician.hospitalName || "协作临床机构"}
+            {triage.clinician.hospitalName || translate("协作临床机构")}
             {triage.clinician.mdtGroup ? ` · ${triage.clinician.mdtGroup}` : ""}
-            {locationFiltered ? ` · 当前诊区：${activeLocationLabel}` : ""}
+            {locationFiltered
+              ? translate(" · 当前诊区：{{activeLocationLabel}}", {
+                  activeLocationLabel: activeLocationLabel,
+                })
+              : ""}
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-semibold tracking-tight">MDT 临床分诊队列</h2>
+            <h2 className="text-lg font-semibold tracking-tight">
+              {translate("MDT 临床分诊队列")}
+            </h2>
             {triage.piiDesensitizationEnabled && (
               <Badge variant="outline">
                 <ShieldCheck />
-                PII 姓名脱敏已开启
+                {translate("PII 姓名脱敏已开启")}
               </Badge>
             )}
             {locationFiltered && onResetLocation && (
               <Button onClick={onResetLocation} size="xs" variant="ghost">
-                查看全部诊区
+                {translate("查看全部诊区")}
               </Button>
             )}
           </div>
@@ -233,42 +256,52 @@ export function ClinicalTriagePage({
         <div className="flex flex-wrap items-center gap-2">
           {triage.monitoringDate && (
             <span className="font-mono text-xs text-muted-foreground">
-              随访窗口：{triage.monitoringDate}
+              {translate("随访窗口：{{monitoringDate}}", {
+                monitoringDate: triage.monitoringDate,
+              })}
             </span>
           )}
           {onOpenResearchExport && (
             <Button onClick={onOpenResearchExport} size="sm" variant="outline">
               <Download />
-              科研脱敏导出
+              {translate("科研脱敏导出")}
             </Button>
           )}
         </div>
       </section>
 
       <section
-        aria-label="分诊核心统计"
+        aria-label={translate("分诊核心统计")}
         className="grid grid-cols-2 divide-y rounded-xl border bg-card sm:grid-cols-4 sm:divide-x sm:divide-y-0"
       >
         <div className="p-4">
-          <p className="text-xs text-muted-foreground">高危待处理</p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-destructive-foreground">
+          <p className="text-xs text-muted-foreground">
+            {translate("高危待处理")}
+          </p>
+          <p className="mt-1.5 font-mono text-2xl font-semibold text-destructive-foreground tabular-nums">
             {highRiskKpi}
           </p>
         </div>
         <div className="p-4">
-          <p className="text-xs text-muted-foreground">待办工单</p>
+          <p className="text-xs text-muted-foreground">
+            {translate("待办工单")}
+          </p>
           <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums">
             {ticketKpi}
           </p>
         </div>
         <div className="p-4">
-          <p className="text-xs text-muted-foreground">在线采集终端</p>
+          <p className="text-xs text-muted-foreground">
+            {translate("在线采集终端")}
+          </p>
           <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums">
             {onlineKpi}
           </p>
         </div>
         <div className="p-4">
-          <p className="text-xs text-muted-foreground">在管受试者</p>
+          <p className="text-xs text-muted-foreground">
+            {translate("在管受试者")}
+          </p>
           <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums">
             {counts.all}
           </p>
@@ -278,40 +311,54 @@ export function ClinicalTriagePage({
       <Card>
         <CardPanel className="space-y-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <Tabs
-              onValueChange={(value) => {
-                if (
-                  value === "all" ||
-                  value === "high_risk" ||
-                  value === "attention" ||
-                  value === "stable"
-                ) {
-                  setQueueTab(value)
-                  setPage(1)
-                }
-              }}
-              value={queueTab}
-            >
-              <TabsList variant="underline">
-                <TabsTab value="all">全部 ({counts.all})</TabsTab>
-                <TabsTab value="high_risk">高危预警 ({counts.high_risk})</TabsTab>
-                <TabsTab value="attention">
-                  异常与待同步 ({counts.attention})
-                </TabsTab>
-                <TabsTab value="stable">稳定随访 ({counts.stable})</TabsTab>
-              </TabsList>
-            </Tabs>
+            <div className="max-w-full min-w-0 overflow-x-auto pb-1">
+              <Tabs
+                onValueChange={(value) => {
+                  if (
+                    value === "all" ||
+                    value === "high_risk" ||
+                    value === "attention" ||
+                    value === "stable"
+                  ) {
+                    setQueueTab(value)
+                    setPage(1)
+                  }
+                }}
+                value={queueTab}
+              >
+                <TabsList className="min-w-max" variant="underline">
+                  <TabsTab className="shrink-0" value="all">
+                    {translate("全部 ({{all}})", { all: counts.all })}
+                  </TabsTab>
+                  <TabsTab className="shrink-0" value="high_risk">
+                    {translate("高危预警 ({{high_risk}})", {
+                      high_risk: counts.high_risk,
+                    })}
+                  </TabsTab>
+                  <TabsTab className="shrink-0" value="attention">
+                    {translate("异常与待同步 ({{attention}})", {
+                      attention: counts.attention,
+                    })}
+                  </TabsTab>
+                  <TabsTab className="shrink-0" value="stable">
+                    {translate("稳定随访 ({{stable}})", {
+                      stable: counts.stable,
+                    })}
+                  </TabsTab>
+                </TabsList>
+              </Tabs>
+            </div>
 
             <div className="relative w-full lg:w-72">
               <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                aria-label="筛选患者"
+                aria-label={translate("筛选患者")}
                 className="ps-8"
                 onChange={(event) => {
                   setQuery(event.target.value)
                   setPage(1)
                 }}
-                placeholder="搜索编号、脱敏姓名、诊断或设备号"
+                placeholder={translate("搜索编号、脱敏姓名、诊断或设备号")}
                 size="sm"
                 type="search"
                 value={query}
@@ -321,7 +368,7 @@ export function ClinicalTriagePage({
 
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] font-medium text-muted-foreground">
-              质控与设备快筛：
+              {translate("质控与设备快筛：")}
             </span>
             {QUICK_FILTER_ITEMS.map((item) => {
               const active = quickFilters.has(item.key)
@@ -342,7 +389,7 @@ export function ClinicalTriagePage({
             })}
             {hasActiveControls && (
               <Button onClick={clearFilters} size="xs" variant="ghost">
-                重置筛选
+                {translate("重置筛选")}
               </Button>
             )}
           </div>
@@ -350,7 +397,7 @@ export function ClinicalTriagePage({
           {paged.pageItems.length === 0 ? (
             <div className="py-10 text-center">
               <p className="text-sm text-muted-foreground">
-                当前筛选条件下没有匹配的患者记录。
+                {translate("当前筛选条件下没有匹配的患者记录。")}
               </p>
               {hasActiveControls && (
                 <Button
@@ -359,7 +406,7 @@ export function ClinicalTriagePage({
                   size="xs"
                   variant="outline"
                 >
-                  重置队列筛选条件
+                  {translate("重置队列筛选条件")}
                 </Button>
               )}
             </div>
@@ -368,7 +415,7 @@ export function ClinicalTriagePage({
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>患者</TableHead>
+                    <TableHead>{translate("患者")}</TableHead>
                     <TableHead
                       aria-sort={
                         sortKey === "grade"
@@ -383,7 +430,7 @@ export function ClinicalTriagePage({
                         onClick={() => toggleSort("grade")}
                         type="button"
                       >
-                        <span>临床分级与诊断</span>
+                        <span>{translate("临床分级与诊断")}</span>
                         <SortIndicator
                           active={sortKey === "grade"}
                           dir={sortDir}
@@ -405,7 +452,7 @@ export function ClinicalTriagePage({
                           onClick={() => toggleSort("smoothRate")}
                           type="button"
                         >
-                          <span>顺畅率</span>
+                          <span>{translate("顺畅率")}</span>
                           <SortIndicator
                             active={sortKey === "smoothRate"}
                             dir={sortDir}
@@ -417,7 +464,7 @@ export function ClinicalTriagePage({
                           onClick={() => toggleSort("suspected")}
                           type="button"
                         >
-                          <span>疑似</span>
+                          <span>{translate("疑似")}</span>
                           <SortIndicator
                             active={sortKey === "suspected"}
                             dir={sortDir}
@@ -425,7 +472,7 @@ export function ClinicalTriagePage({
                         </button>
                       </div>
                     </TableHead>
-                    <TableHead>设备与同步</TableHead>
+                    <TableHead>{translate("设备与同步")}</TableHead>
                     <TableHead
                       aria-sort={
                         sortKey === "tickets"
@@ -440,14 +487,16 @@ export function ClinicalTriagePage({
                         onClick={() => toggleSort("tickets")}
                         type="button"
                       >
-                        <span>工单</span>
+                        <span>{translate("工单")}</span>
                         <SortIndicator
                           active={sortKey === "tickets"}
                           dir={sortDir}
                         />
                       </button>
                     </TableHead>
-                    <TableHead className="text-right">操作</TableHead>
+                    <TableHead className="text-right">
+                      {translate("操作")}
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -460,150 +509,192 @@ export function ClinicalTriagePage({
                           className="cursor-pointer"
                           onClick={() => onSelectPatient(patient.patientId)}
                         >
-                        <TableCell className="whitespace-normal">
-                          <div className="flex items-center gap-2.5">
-                            <button
-                              aria-expanded={expanded}
-                              aria-label={expanded ? "收起患者速览" : "展开患者速览"}
-                              className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                setExpandedPatientId(expanded ? null : patient.patientId)
-                              }}
-                              type="button"
-                            >
-                              <ChevronRight
+                          <TableCell className="whitespace-normal">
+                            <div className="flex items-center gap-2.5">
+                              <button
+                                aria-expanded={expanded}
+                                aria-label={
+                                  expanded
+                                    ? translate("收起患者速览")
+                                    : translate("展开患者速览")
+                                }
+                                className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  setExpandedPatientId(
+                                    expanded ? null : patient.patientId
+                                  )
+                                }}
+                                type="button"
+                              >
+                                <ChevronRight
+                                  className={cn(
+                                    "size-3.5 transition-transform",
+                                    expanded && "rotate-90"
+                                  )}
+                                />
+                              </button>
+                              <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-xs font-semibold text-primary">
+                                {patient.surnameBadge}
+                              </span>
+                              <div>
+                                <div className="flex items-center gap-1.5 font-medium">
+                                  <span>{patient.maskedName}</span>
+                                  <Badge
+                                    className="font-mono"
+                                    size="sm"
+                                    variant="outline"
+                                  >
+                                    {patient.patientCode}
+                                  </Badge>
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                  {translate(patient.gender)} ·{" "}
+                                  {formatAge(patient.age)}
+                                </p>
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell className="whitespace-normal">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge size="sm" variant={alertMeta.variant}>
+                                {alertMeta.label}
+                              </Badge>
+                              <Badge
+                                size="sm"
+                                variant={gradeVariant(patient.currentGrade)}
+                              >
+                                {translate("{{currentGrade}}级", {
+                                  currentGrade: patient.currentGrade,
+                                })}
+                              </Badge>
+                              {patient.currentFois != null && (
+                                <Badge size="sm" variant="secondary">
+                                  FOIS {patient.currentFois}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {translate(patient.diagnosis)}
+                            </p>
+                          </TableCell>
+                          <TableCell className="whitespace-normal">
+                            <div className="font-mono text-xs tabular-nums">
+                              {patient.latestSmoothPct == null
+                                ? translate("暂无监测")
+                                : translate("顺畅 {{latestSmoothPct}}%", {
+                                    latestSmoothPct: patient.latestSmoothPct,
+                                  })}
+                              {patient.latestSuspectedCount != null &&
+                                translate(" · 疑似 {{count}}", {
+                                  count: patient.latestSuspectedCount,
+                                })}
+                            </div>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {patient.electrodeDetached && (
+                                <Badge size="sm" variant="warning">
+                                  {translate("阻抗 {{v}}kΩ", {
+                                    v: patient.maxImpedanceKohm ?? "≥50",
+                                  })}
+                                </Badge>
+                              )}
+                              {patient.latestAbnormalShutdown && (
+                                <Badge size="sm" variant="warning">
+                                  {translate("异常断电")}
+                                </Badge>
+                              )}
+                              {patient.latestIsOfflineCapture && (
+                                <Badge size="sm" variant="outline">
+                                  {translate("SD 离线")}
+                                </Badge>
+                              )}
+                              {patient.latestWatermarkLabel && (
+                                <Badge size="sm" variant="outline">
+                                  {patient.latestWatermarkLabel}
+                                </Badge>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="whitespace-normal">
+                            <div className="font-mono text-xs">
+                              {patient.deviceSn || translate("未绑定")}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
+                              <span
                                 className={cn(
-                                  "size-3.5 transition-transform",
-                                  expanded && "rotate-90"
+                                  "size-1.5 rounded-full",
+                                  patient.deviceOnline === "online"
+                                    ? "bg-success"
+                                    : "bg-muted-foreground/40"
                                 )}
                               />
-                            </button>
-                            <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-xs font-semibold text-primary">
-                              {patient.surnameBadge}
-                            </span>
-                            <div>
-                              <div className="flex items-center gap-1.5 font-medium">
-                                <span>{patient.maskedName}</span>
-                                <Badge className="font-mono" size="sm" variant="outline">
-                                  {patient.patientCode}
-                                </Badge>
-                              </div>
-                              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                {patient.gender} · {formatAge(patient.age)}
-                              </p>
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell className="whitespace-normal">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge size="sm" variant={alertMeta.variant}>
-                              {alertMeta.label}
-                            </Badge>
-                            <Badge size="sm" variant={gradeVariant(patient.currentGrade)}>
-                              {patient.currentGrade} 级
-                            </Badge>
-                            {patient.currentFois != null && (
-                              <Badge size="sm" variant="secondary">
-                                FOIS {patient.currentFois}
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="mt-1 text-xs text-muted-foreground">
-                            {patient.diagnosis}
-                          </p>
-                        </TableCell>
-                        <TableCell className="whitespace-normal">
-                          <div className="font-mono text-xs tabular-nums">
-                            {patient.latestSmoothPct == null
-                              ? "暂无监测"
-                              : `顺畅 ${patient.latestSmoothPct}%`}
-                            {patient.latestSuspectedCount != null &&
-                              ` · 疑似 ${patient.latestSuspectedCount}`}
-                          </div>
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {patient.electrodeDetached && (
-                              <Badge size="sm" variant="warning">
-                                阻抗 {patient.maxImpedanceKohm ?? "≥50"} kΩ
-                              </Badge>
-                            )}
-                            {patient.latestAbnormalShutdown && (
-                              <Badge size="sm" variant="warning">
-                                异常断电
-                              </Badge>
-                            )}
-                            {patient.latestIsOfflineCapture && (
-                              <Badge size="sm" variant="outline">
-                                SD 离线
-                              </Badge>
-                            )}
-                            {patient.latestWatermarkLabel && (
-                              <Badge size="sm" variant="outline">
-                                {patient.latestWatermarkLabel}
-                              </Badge>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="whitespace-normal">
-                          <div className="font-mono text-xs">
-                            {patient.deviceSn || "未绑定"}
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
-                            <span
-                              className={cn(
-                                "size-1.5 rounded-full",
-                                patient.deviceOnline === "online"
-                                  ? "bg-success"
-                                  : "bg-muted-foreground/40"
+                              <span>
+                                {patient.deviceOnline === "online"
+                                  ? translate("在线")
+                                  : translate("离线")}
+                              </span>
+                              {patient.workstationId && (
+                                <span>· {patient.workstationId}</span>
                               )}
-                            />
-                            <span>
-                              {patient.deviceOnline === "online" ? "在线" : "离线"}
-                            </span>
-                            {patient.workstationId && (
-                              <span>· {patient.workstationId}</span>
+                              {patient.pendingSyncCount > 0 && (
+                                <span>
+                                  {translate("· 待传 {{pendingSyncCount}}", {
+                                    pendingSyncCount: patient.pendingSyncCount,
+                                  })}
+                                </span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            {patient.pendingTickets > 0 ? (
+                              <Badge variant="error">
+                                {translate("{{pendingTickets}}待办", {
+                                  pendingTickets: patient.pendingTickets,
+                                })}
+                              </Badge>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                —
+                              </span>
                             )}
-                            {patient.pendingSyncCount > 0 && (
-                              <span>· 待传 {patient.pendingSyncCount}</span>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {patient.pendingTickets > 0 ? (
-                            <Badge variant="error">{patient.pendingTickets} 待办</Badge>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            aria-label={`进入 ${patient.maskedName} 病历工作区`}
-                            className="px-2 xl:px-2.5"
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onSelectPatient(patient.patientId)
-                            }}
-                            size="sm"
-                            variant="ghost"
-                          >
-                            <span className="hidden xl:inline">病历工作区</span>
-                            <ArrowRight />
-                          </Button>
-                        </TableCell>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              aria-label={translate(
+                                "进入 {{maskedName}} 病历工作区",
+                                { maskedName: patient.maskedName }
+                              )}
+                              className="px-2 xl:px-2.5"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                onSelectPatient(patient.patientId)
+                              }}
+                              size="sm"
+                              variant="ghost"
+                            >
+                              <span className="hidden xl:inline">
+                                {translate("病历工作区")}
+                              </span>
+                              <ArrowRight />
+                            </Button>
+                          </TableCell>
                         </TableRow>
                         {expanded && (
                           <TableRow className="bg-muted/25">
-                            <TableCell colSpan={6} className="whitespace-normal">
+                            <TableCell
+                              colSpan={6}
+                              className="whitespace-normal"
+                            >
                               <div className="flex flex-col gap-3 px-7 py-1 text-xs">
                                 <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-muted-foreground">
                                   <span>
-                                    算法插件：
+                                    {translate("算法插件：")}
                                     <span className="font-mono text-foreground">
                                       {patient.latestAlgorithmPlugin || "—"}
                                     </span>
                                   </span>
                                   <span>
-                                    最高接触阻抗：
+                                    {translate("最高接触阻抗：")}
                                     <span
                                       className={cn(
                                         "font-mono",
@@ -618,25 +709,35 @@ export function ClinicalTriagePage({
                                     </span>
                                   </span>
                                   <span>
-                                    断电：
+                                    {translate("断电：")}
                                     <span className="text-foreground">
-                                      {patient.latestAbnormalShutdown ? "有标记" : "无"}
+                                      {patient.latestAbnormalShutdown
+                                        ? translate("有标记")
+                                        : translate("无")}
                                     </span>
                                   </span>
                                   <span>
-                                    离线 / 待传：
+                                    {translate("离线 / 待传：")}
                                     <span className="text-foreground">
                                       {patient.latestIsOfflineCapture
-                                        ? "离线采集"
+                                        ? translate("离线采集")
                                         : patient.pendingSyncCount > 0
-                                          ? `待传 ${patient.pendingSyncCount} 条`
-                                          : "无"}
+                                          ? translate(
+                                              "待传 {{pendingSyncCount}} 条",
+                                              {
+                                                pendingSyncCount:
+                                                  patient.pendingSyncCount,
+                                              }
+                                            )
+                                          : translate("无")}
                                     </span>
                                   </span>
                                   <span>
-                                    最近同步：
+                                    {translate("最近同步：")}
                                     <span className="text-foreground">
-                                      {formatSyncStatus(patient.latestSyncStatus)}
+                                      {formatSyncStatus(
+                                        patient.latestSyncStatus
+                                      )}
                                     </span>
                                   </span>
                                 </div>
@@ -651,7 +752,7 @@ export function ClinicalTriagePage({
                                     size="xs"
                                     variant="outline"
                                   >
-                                    看四通道示波
+                                    {translate("看四通道示波")}
                                   </Button>
                                   <Button
                                     onClick={(event) => {
@@ -663,7 +764,7 @@ export function ClinicalTriagePage({
                                     size="xs"
                                     variant="outline"
                                   >
-                                    开 IDDSI 处方
+                                    {translate("开 IDDSI 处方")}
                                   </Button>
                                   <Button
                                     disabled={patient.pendingTickets <= 0}
@@ -677,7 +778,7 @@ export function ClinicalTriagePage({
                                     size="xs"
                                     variant="outline"
                                   >
-                                    处理工单
+                                    {translate("处理工单")}
                                   </Button>
                                 </div>
                               </div>
@@ -692,12 +793,17 @@ export function ClinicalTriagePage({
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs text-muted-foreground">
                 <span>
-                  显示第 <span className="font-mono">{paged.start}–{paged.end}</span> 位，共{" "}
-                  <span className="font-mono">{paged.total}</span> 位患者
+                  {translate("显示第")}
+                  <span className="font-mono">
+                    {paged.start}–{paged.end}
+                  </span>{" "}
+                  {translate("位，共{{v}}", { v: " " })}
+                  <span className="font-mono">{paged.total}</span>{" "}
+                  {translate("位患者")}
                 </span>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className="flex items-center gap-1">
-                    <span>每页</span>
+                    <span>{translate("每页")}</span>
                     {PAGE_SIZE_OPTIONS.map((size) => (
                       <Button
                         key={size}
@@ -723,7 +829,7 @@ export function ClinicalTriagePage({
                         variant="outline"
                       >
                         <ChevronLeft />
-                        上一页
+                        {translate("上一页")}
                       </Button>
                       <span className="font-mono">
                         {paged.page} / {paged.totalPages}
@@ -736,7 +842,7 @@ export function ClinicalTriagePage({
                         size="xs"
                         variant="outline"
                       >
-                        下一页
+                        {translate("下一页")}
                         <ChevronRight />
                       </Button>
                     </div>
@@ -765,7 +871,7 @@ type MdtTicketsPageProps = {
 }
 
 const STAGE_TABS: Array<{ value: MdtStageFilter; label: string }> = [
-  { value: "ALL", label: "全部工单" },
+  { value: "ALL", label: translate("全部工单") },
   { value: "WAIT_SLP", label: formatMdtStage("WAIT_SLP").label },
   { value: "WAIT_DOCTOR", label: formatMdtStage("WAIT_DOCTOR").label },
   { value: "WAIT_NURSE", label: formatMdtStage("WAIT_NURSE").label },
@@ -786,7 +892,9 @@ export function MdtTicketsPage({
 }: MdtTicketsPageProps) {
   const [stage, setStage] = useState<MdtStageFilter>("ALL")
   const [page, setPage] = useState(1)
-  const [selectedTicket, setSelectedTicket] = useState<MdtTicketItem | null>(null)
+  const [selectedTicket, setSelectedTicket] = useState<MdtTicketItem | null>(
+    null
+  )
 
   const guard = requestSafeAction ?? ((fn: () => void) => fn())
   const filtered =
@@ -800,16 +908,27 @@ export function MdtTicketsPage({
       <section className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs text-muted-foreground">
-            MDT 多学科协作流转
-            {locationFiltered ? ` · 当前诊区：${activeLocationLabel}` : ""}
+            {translate("MDT 多学科协作流转 {{v}}", {
+              v: locationFiltered ? ` · 当前诊区：${activeLocationLabel}` : "",
+            })}
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-semibold tracking-tight">异常预警工单队列</h2>
-            <Badge variant="error">待办 {payload.pendingTotal}</Badge>
-            <Badge variant="warning">高危误吸 {payload.pendingHighRisk}</Badge>
+            <h2 className="text-lg font-semibold tracking-tight">
+              {translate("异常预警工单队列")}
+            </h2>
+            <Badge variant="error">
+              {translate("待办 {{pendingTotal}}", {
+                pendingTotal: payload.pendingTotal,
+              })}
+            </Badge>
+            <Badge variant="warning">
+              {translate("高危误吸 {{pendingHighRisk}}", {
+                pendingHighRisk: payload.pendingHighRisk,
+              })}
+            </Badge>
             {locationFiltered && onResetLocation && (
               <Button onClick={onResetLocation} size="xs" variant="ghost">
-                查看全部诊区
+                {translate("查看全部诊区")}
               </Button>
             )}
           </div>
@@ -845,7 +964,7 @@ export function MdtTicketsPage({
 
             {paged.pageItems.length === 0 ? (
               <p className="py-10 text-center text-sm text-muted-foreground">
-                当前流转阶段下暂无工单。
+                {translate("当前流转阶段下暂无工单。")}
               </p>
             ) : (
               <>
@@ -867,44 +986,57 @@ export function MdtTicketsPage({
                             </Badge>
                             <Badge
                               size="sm"
-                              variant={ticket.severity === "high" ? "error" : "outline"}
+                              variant={
+                                ticket.severity === "high" ? "error" : "outline"
+                              }
                             >
                               {ticket.maskedName} ({ticket.patientCode})
                             </Badge>
                             {ticket.watermarkLabel && (
                               <Badge size="sm" variant="outline">
-                                {ticket.watermarkLabel}
+                                {translate(ticket.watermarkLabel)}
                               </Badge>
                             )}
                           </div>
-                          <p className="text-sm font-medium">{ticket.titleDoctor}</p>
+                          <p className="text-sm font-medium">
+                            {ticket.titleDoctor}
+                          </p>
                           <p className="text-xs leading-5 text-muted-foreground">
                             {ticket.detailText}
                           </p>
                           {ticket.resolutionNote && (
                             <p className="text-[11px] text-foreground">
-                              回访记录：{ticket.resolutionNote}
+                              {translate("回访记录：{{resolutionNote}}", {
+                                resolutionNote: ticket.resolutionNote,
+                              })}
                             </p>
                           )}
                           <p className="text-[11px] text-muted-foreground">
-                            终端 {ticket.deviceSn || "—"} · {ticket.createdAt}
+                            {translate("终端 {{v}}· {{createdAt}}", {
+                              v: ticket.deviceSn || "—",
+                              createdAt: ticket.createdAt,
+                            })}
                           </p>
                         </div>
 
                         <div className="flex shrink-0 flex-wrap gap-1.5">
                           <Button
-                            onClick={() => guard(() => onOpenPatient(ticket.patientId))}
+                            onClick={() =>
+                              guard(() => onOpenPatient(ticket.patientId))
+                            }
                             size="sm"
                             variant="outline"
                           >
-                            查看病历
+                            {translate("查看病历")}
                           </Button>
                           <Button
-                            onClick={() => guard(() => setSelectedTicket(ticket))}
+                            onClick={() =>
+                              guard(() => setSelectedTicket(ticket))
+                            }
                             size="sm"
                           >
                             <Ticket />
-                            回访回复
+                            {translate("回访回复")}
                           </Button>
                         </div>
                       </div>
@@ -914,8 +1046,13 @@ export function MdtTicketsPage({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs text-muted-foreground">
                   <span>
-                    显示第 <span className="font-mono">{paged.start}–{paged.end}</span> 条，共{" "}
-                    <span className="font-mono">{paged.total}</span> 条工单
+                    {translate("显示第")}
+                    <span className="font-mono">
+                      {paged.start}–{paged.end}
+                    </span>{" "}
+                    {translate("条，共{{v}}", { v: " " })}
+                    <span className="font-mono">{paged.total}</span>{" "}
+                    {translate("条工单")}
                   </span>
                   {paged.totalPages > 1 && (
                     <div className="flex items-center gap-1.5">
@@ -926,7 +1063,7 @@ export function MdtTicketsPage({
                         variant="outline"
                       >
                         <ChevronLeft />
-                        上一页
+                        {translate("上一页")}
                       </Button>
                       <span className="font-mono">
                         {paged.page} / {paged.totalPages}
@@ -939,7 +1076,7 @@ export function MdtTicketsPage({
                         size="xs"
                         variant="outline"
                       >
-                        下一页
+                        {translate("下一页")}
                         <ChevronRight />
                       </Button>
                     </div>

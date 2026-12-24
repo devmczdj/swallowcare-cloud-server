@@ -73,6 +73,7 @@ import {
   SheetPopup,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { ThemeToggleButton } from "@/components/theme-toggle"
 import {
   Tooltip,
   TooltipPopup,
@@ -100,6 +101,7 @@ import {
   type Report,
 } from "@/lib/dashboard-data"
 import { startActivityRefresh } from "@/lib/activity-refresh"
+import { translate, normalizeLocale } from "@/i18n"
 import {
   AuthExpiredError,
   clearStoredAuth,
@@ -111,13 +113,13 @@ import {
 import { cn } from "@/lib/utils"
 
 const VIEW_TITLES: Record<ViewId, string> = {
-  triage: "临床分诊",
-  tickets: "MDT 工单",
-  overview: "数据总览",
-  devices: "设备管理",
-  reports: "评估报告",
-  raw: "原始文件",
-  members: "成员与记录",
+  triage: translate("临床分诊"),
+  tickets: translate("MDT 工单"),
+  overview: translate("数据总览"),
+  devices: translate("设备管理"),
+  reports: translate("评估报告"),
+  raw: translate("原始文件"),
+  members: translate("成员与记录"),
 }
 
 const SIDEBAR_KEY = "swallowcare.cossUi.sidebarCollapsed"
@@ -142,14 +144,19 @@ function requestedViewFromUrl(
   return VIEW_IDS.includes(value as ViewId) ? (value as ViewId) : null
 }
 
-function resolveViewForRole(role: string | null, preferred: ViewId | null): ViewId {
+function resolveViewForRole(
+  role: string | null,
+  preferred: ViewId | null
+): ViewId {
   if (!role) return preferred ?? "overview"
   if (role === "admin") return preferred ?? "overview"
   if (preferred && CLINICAL_VIEWS.has(preferred)) return preferred
   return "triage"
 }
 
-function initialScope(params = new URLSearchParams(window.location.search)): string {
+function initialScope(
+  params = new URLSearchParams(window.location.search)
+): string {
   return params.get("dept") ?? "all"
 }
 
@@ -222,15 +229,13 @@ export function App() {
   const [selectedPatientId, setSelectedPatientId] = useState<number | null>(
     initialPatientId
   )
-  const [patientSection, setPatientSection] = useState<ChartSection>(
-    initialChartSection
-  )
+  const [patientSection, setPatientSection] =
+    useState<ChartSection>(initialChartSection)
   const [chartWaveformCount, setChartWaveformCount] = useState<number | null>(
     null
   )
-  const [compactPatient, setCompactPatient] = useState<CompactPatientBar | null>(
-    null
-  )
+  const [compactPatient, setCompactPatient] =
+    useState<CompactPatientBar | null>(null)
   const [patientInitialView, setPatientInitialView] =
     useState<ClinicalPatientInitialView | null>(null)
   const [focusRawId, setFocusRawId] = useState<string | null>(null)
@@ -256,7 +261,8 @@ export function App() {
     ? locationId
     : "all"
   const activeLocationOption =
-    locationOptions.find((o) => o.id === resolvedLocationId) ?? locationOptions[0]
+    locationOptions.find((o) => o.id === resolvedLocationId) ??
+    locationOptions[0]
   const locationDialogVisible =
     locationDialogOpen ||
     (pendingLocationPrompt &&
@@ -281,7 +287,8 @@ export function App() {
           pendingTotal:
             resolvedLocationId === "all"
               ? tickets.pendingTotal
-              : filtered.filter((item) => item.workflowStage !== "CLOSED").length,
+              : filtered.filter((item) => item.workflowStage !== "CLOSED")
+                  .length,
           pendingHighRisk:
             resolvedLocationId === "all"
               ? tickets.pendingHighRisk
@@ -301,8 +308,9 @@ export function App() {
   )
   const activePatientSummary =
     selectedPatientId !== null
-      ? allPatients.find((patient) => patient.patientId === selectedPatientId) ??
-        null
+      ? (allPatients.find(
+          (patient) => patient.patientId === selectedPatientId
+        ) ?? null)
       : null
   const activePatientOpenTickets =
     selectedPatientId !== null
@@ -324,6 +332,8 @@ export function App() {
   useEffect(() => {
     if (!auth) return
     const params = new URLSearchParams()
+    const currentLang = new URLSearchParams(window.location.search).get("lang")
+    if (normalizeLocale(currentLang)) params.set("lang", currentLang!)
     if (activeView !== (isAdmin ? "overview" : "triage")) {
       params.set("view", activeView)
     }
@@ -370,7 +380,10 @@ export function App() {
       const params = url.searchParams
       navModeRef.current = "replace"
       setView(
-        resolveViewForRole(auth?.user.role ?? null, requestedViewFromUrl(params))
+        resolveViewForRole(
+          auth?.user.role ?? null,
+          requestedViewFromUrl(params)
+        )
       )
       setScopeId(initialScope(params))
       setSelectedReportId(initialReportId(params))
@@ -401,11 +414,11 @@ export function App() {
 
   useEffect(() => {
     const label = !auth
-      ? "工作台登录"
+      ? translate("工作台登录")
       : activeView === "triage" && selectedPatientId !== null
-        ? "患者临床工作区"
+        ? translate("患者临床工作区")
         : VIEW_TITLES[activeView]
-    document.title = `${label} · 咽安护`
+    document.title = translate("{{label}} · 咽安护", { label })
   }, [activeView, auth, selectedPatientId])
 
   const showNotice = useCallback(
@@ -468,12 +481,9 @@ export function App() {
     [dirtyFormTitle]
   )
 
-  const handleWorkspaceDirty = useCallback(
-    (dirty: boolean, title?: string) => {
-      setDirtyFormTitle(dirty ? title ?? "临床工作区" : null)
-    },
-    []
-  )
+  const handleWorkspaceDirty = useCallback((dirty: boolean, title?: string) => {
+    setDirtyFormTitle(dirty ? (title ?? translate("临床工作区")) : null)
+  }, [])
 
   const fetchRoleData = useCallback(
     async (
@@ -521,14 +531,16 @@ export function App() {
         if (!silent) {
           showNotice(
             session.user.role === "admin"
-              ? "实时账本与临床队列已同步。"
-              : "临床队列已同步。"
+              ? translate("实时账本与临床队列已同步。")
+              : translate("临床队列已同步。")
           )
         }
       } catch (reason) {
         if (generation !== loadGeneration.current) return
         const message =
-          reason instanceof Error ? reason.message : "实时数据同步失败。"
+          reason instanceof Error
+            ? reason.message
+            : translate("实时数据同步失败。")
         if (
           reason instanceof AuthExpiredError ||
           message.includes("登录已失效")
@@ -544,15 +556,18 @@ export function App() {
     [handleAuthExpired, showNotice]
   )
 
-  const loadLive = useCallback((session: AuthSession, silent = false) => {
-    const generation = loadGeneration.current + 1
-    loadGeneration.current = generation
-    if (!silent) {
-      setSyncState("syncing")
-      setSyncError(null)
-    }
-    void fetchRoleData(session, generation, silent, scopeId)
-  }, [fetchRoleData, scopeId])
+  const loadLive = useCallback(
+    (session: AuthSession, silent = false) => {
+      const generation = loadGeneration.current + 1
+      loadGeneration.current = generation
+      if (!silent) {
+        setSyncState("syncing")
+        setSyncError(null)
+      }
+      void fetchRoleData(session, generation, silent, scopeId)
+    },
+    [fetchRoleData, scopeId]
+  )
 
   useEffect(() => {
     if (!auth || syncState === "signed-out") return
@@ -633,8 +648,13 @@ export function App() {
     if (remember !== undefined) setLocationRemembered(remember)
     storeLocation(nextLocationId, remember, auth?.user.username)
     const option = locationOptions.find((item) => item.id === nextLocationId)
-    const suffix = remember === true ? "（已记住为默认诊区）" : ""
-    showNotice(`当前执业上下文已切换为「${option?.label ?? "全部诊区"}」${suffix}。`)
+    const suffix = remember === true ? translate("（已记住为默认诊区）") : ""
+    showNotice(
+      translate("当前执业上下文已切换为「{{label}}」{{suffix}}。", {
+        label: option?.label ?? translate("全部诊区"),
+        suffix,
+      })
+    )
   }
 
   function handleLogin(session: AuthSession) {
@@ -663,7 +683,7 @@ export function App() {
 
   function handleLogout() {
     clearSession()
-    showNotice("已退出工作台账号。")
+    showNotice(translate("已退出工作台账号。"))
   }
 
   function handleViewRaw(report: Report) {
@@ -681,7 +701,9 @@ export function App() {
   const scopeItems = [
     {
       value: "all",
-      label: `全部 ${data.departments.length} 个协作科室`,
+      label: translate("全部 {{length}} 个协作科室", {
+        length: data.departments.length,
+      }),
     },
     ...data.departments.map((department) => ({
       value: department.id,
@@ -698,7 +720,7 @@ export function App() {
       value={scopeId}
     >
       <SelectTrigger
-        aria-label="协作科室范围"
+        aria-label={translate("协作科室范围")}
         className="h-8 max-w-72 min-w-40"
         size="sm"
       >
@@ -716,12 +738,12 @@ export function App() {
 
   const syncCopy =
     syncState === "live"
-      ? "已连接实时接口"
+      ? translate("已连接实时接口")
       : syncState === "syncing"
-        ? "正在同步实时数据"
+        ? translate("正在同步实时数据")
         : syncState === "error"
-          ? "实时同步失败"
-          : "登录后读取实时数据"
+          ? translate("实时同步失败")
+          : translate("登录后读取实时数据")
 
   const activeDataReady = isClinicalView
     ? Boolean(triage && scopedTickets)
@@ -736,7 +758,7 @@ export function App() {
         <aside
           className={cn(
             "sticky top-0 hidden h-svh shrink-0 flex-col border-e bg-sidebar transition-[width] duration-200 ease-out lg:flex",
-            sidebarCollapsed ? "w-[72px]" : "w-[232px]"
+            sidebarCollapsed ? "w-[72px]" : "w-[264px]"
           )}
           data-app-sidebar
         >
@@ -749,14 +771,14 @@ export function App() {
             {!sidebarCollapsed && (
               <>
                 <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
-                  咽
+                  {translate("咽")}
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[14px] font-semibold tracking-tight">
-                    咽安护工作台
+                    {translate("咽安护工作台")}
                   </p>
                   <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                    临床 MDT 与数据中心
+                    {translate("临床 MDT 与数据中心")}
                   </p>
                 </div>
               </>
@@ -765,7 +787,11 @@ export function App() {
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={sidebarCollapsed ? "展开目录" : "收起目录"}
+                    aria-label={
+                      sidebarCollapsed
+                        ? translate("展开目录")
+                        : translate("收起目录")
+                    }
                     className={cn(
                       "text-muted-foreground",
                       !sidebarCollapsed && "ms-auto"
@@ -781,7 +807,9 @@ export function App() {
                 <PanelLeft className="size-4" />
               </TooltipTrigger>
               <TooltipPopup side={sidebarCollapsed ? "right" : "bottom"}>
-                {sidebarCollapsed ? "展开目录" : "收起目录"}
+                {sidebarCollapsed
+                  ? translate("展开目录")
+                  : translate("收起目录")}
               </TooltipPopup>
             </Tooltip>
           </div>
@@ -819,7 +847,7 @@ export function App() {
                 <TooltipTrigger
                   render={
                     <span
-                      aria-label="只存不管算"
+                      aria-label={translate("只存不管算")}
                       className="mx-auto grid size-9 place-items-center rounded-lg text-muted-foreground"
                       role="img"
                       tabIndex={0}
@@ -828,16 +856,18 @@ export function App() {
                 >
                   <ShieldCheck className="size-4" />
                 </TooltipTrigger>
-                <TooltipPopup side="right">只存不管算</TooltipPopup>
+                <TooltipPopup side="right">
+                  {translate("只存不管算")}
+                </TooltipPopup>
               </Tooltip>
             ) : (
               <div className="rounded-lg bg-background/65 p-3">
                 <div className="flex items-center gap-2 text-xs font-medium">
                   <ShieldCheck className="size-4 text-primary" />
-                  只存不管算
+                  {translate("只存不管算")}
                 </div>
                 <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
-                  云端不重算生理指标，仅做校验、归档与权限隔离。
+                  {translate("云端不重算生理指标，仅做校验、归档与权限隔离。")}
                 </p>
               </div>
             )}
@@ -852,7 +882,7 @@ export function App() {
             <div className="flex min-h-16 items-center justify-between gap-3 px-4 lg:px-7">
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <Button
-                  aria-label="打开目录"
+                  aria-label={translate("打开目录")}
                   className={auth ? "lg:hidden" : "hidden"}
                   onClick={() => setMobileNavOpen(true)}
                   size="icon-sm"
@@ -863,12 +893,15 @@ export function App() {
                 {inPatientChart && compactPatient ? (
                   <h1 className="min-w-0">
                     <button
-                      aria-label={`回到顶部查看 ${compactPatient.maskedName} 完整信息`}
+                      aria-label={translate(
+                        "回到顶部查看 {{maskedName}} 完整信息",
+                        { maskedName: compactPatient.maskedName }
+                      )}
                       className="flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-accent"
                       onClick={() =>
                         window.scrollTo({ top: 0, behavior: "smooth" })
                       }
-                      title="点击回到顶部查看完整患者信息"
+                      title={translate("点击回到顶部查看完整患者信息")}
                       type="button"
                     >
                       <span className="truncate text-sm font-semibold tracking-tight sm:text-base">
@@ -882,7 +915,9 @@ export function App() {
                         size="sm"
                         variant={compactPatient.gradeVariant}
                       >
-                        {compactPatient.currentGrade} 级
+                        {translate("{{currentGrade}}级", {
+                          currentGrade: compactPatient.currentGrade,
+                        })}
                       </Badge>
                       {compactPatient.highRisk && (
                         <Badge
@@ -890,18 +925,18 @@ export function App() {
                           size="sm"
                           variant="error"
                         >
-                          误吸高危
+                          {translate("误吸高危")}
                         </Badge>
                       )}
                     </button>
                   </h1>
                 ) : (
-                  <h1 className="truncate text-lg font-semibold tracking-[-0.025em] sm:text-xl">
+                  <h1 className="shrink-0 truncate text-lg font-semibold tracking-[-0.025em] sm:text-xl">
                     {auth
                       ? inPatientChart
-                        ? "患者临床工作区"
+                        ? translate("患者临床工作区")
                         : VIEW_TITLES[activeView]
-                      : "咽安护工作台"}
+                      : translate("咽安护工作台")}
                   </h1>
                 )}
                 {auth && triage && isClinicalView && (
@@ -919,10 +954,13 @@ export function App() {
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
+                <ThemeToggleButton />
                 {auth && triage && (
                   <GlobalPatientSearchDialog
                     activeLocationId={resolvedLocationId}
-                    activeLocationLabel={activeLocationOption?.label ?? "全部诊区"}
+                    activeLocationLabel={
+                      activeLocationOption?.label ?? translate("全部诊区")
+                    }
                     activePatientId={selectedPatientId}
                     allPatients={allPatients}
                     locationPatients={locationPatients}
@@ -937,7 +975,9 @@ export function App() {
                     <TooltipTrigger
                       render={
                         <Button
-                          aria-label={`${syncCopy}，点击立即刷新`}
+                          aria-label={translate("{{syncCopy}}，点击立即刷新", {
+                            syncCopy: syncCopy,
+                          })}
                           className="relative"
                           onClick={() => void loadLive(auth)}
                           size="icon-sm"
@@ -962,7 +1002,11 @@ export function App() {
                         )}
                       />
                     </TooltipTrigger>
-                    <TooltipPopup>{syncCopy} · 点击刷新</TooltipPopup>
+                    <TooltipPopup>
+                      {translate("{{syncCopy}}· 点击刷新", {
+                        syncCopy: syncCopy,
+                      })}
+                    </TooltipPopup>
                   </Tooltip>
                 )}
                 {auth && (
@@ -977,7 +1021,9 @@ export function App() {
                 )}
                 <AccountMenu
                   activeLocationLabel={
-                    triage ? (activeLocationOption?.label ?? "全部诊区") : undefined
+                    triage
+                      ? (activeLocationOption?.label ?? translate("全部诊区"))
+                      : undefined
                   }
                   auth={auth}
                   onLogin={() => setLoginOpen(true)}
@@ -997,9 +1043,11 @@ export function App() {
                   <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card/70 px-3.5 py-2.5">
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
                       <span className="font-medium text-foreground">
-                        协作科室统计范围
+                        {translate("协作科室统计范围")}
                       </span>
-                      <span>· 按授权组织架构过滤只读台账与设备</span>
+                      <span>
+                        {translate("· 按授权组织架构过滤只读台账与设备")}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2">
                       {scopeSelector()}
@@ -1009,7 +1057,7 @@ export function App() {
                           size="xs"
                           variant="ghost"
                         >
-                          查看全部
+                          {translate("查看全部")}
                         </Button>
                       )}
                     </div>
@@ -1035,7 +1083,7 @@ export function App() {
                         <ClinicalPatientChart
                           key={selectedPatientId}
                           activeLocationLabel={
-                            activeLocationOption?.label ?? "全部诊区"
+                            activeLocationOption?.label ?? translate("全部诊区")
                           }
                           isOutOfLocation={isOutOfLocation}
                           initialView={patientInitialView}
@@ -1062,11 +1110,13 @@ export function App() {
                       ) : (
                         <ClinicalTriagePage
                           activeLocationLabel={
-                            activeLocationOption?.label ?? "全部诊区"
+                            activeLocationOption?.label ?? translate("全部诊区")
                           }
                           locationFiltered={resolvedLocationId !== "all"}
                           locationPatients={locationPatients}
-                          onOpenResearchExport={() => setResearchExportOpen(true)}
+                          onOpenResearchExport={() =>
+                            setResearchExportOpen(true)
+                          }
                           onResetLocation={() => handleSelectLocation("all")}
                           onSelectPatient={openPatientChart}
                           triage={triage}
@@ -1077,7 +1127,7 @@ export function App() {
                   {activeView === "tickets" && scopedTickets && (
                     <MdtTicketsPage
                       activeLocationLabel={
-                        activeLocationOption?.label ?? "全部诊区"
+                        activeLocationOption?.label ?? translate("全部诊区")
                       }
                       locationFiltered={resolvedLocationId !== "all"}
                       onAuthExpired={handleAuthExpired}
@@ -1103,7 +1153,9 @@ export function App() {
                         setSelectedReportId(report.id)
                       }
                       onSelectScope={(nextScope) =>
-                        setScopeId((prev) => (prev === nextScope ? "all" : nextScope))
+                        setScopeId((prev) =>
+                          prev === nextScope ? "all" : nextScope
+                        )
                       }
                       scopeId={scopeId}
                     />
@@ -1134,13 +1186,17 @@ export function App() {
                   <footer className="mt-10 border-t pt-4 text-[11px] leading-5 text-muted-foreground">
                     <p>
                       <span className="font-medium text-foreground">
-                        非诊断声明
+                        {translate("非诊断声明")}
                       </span>
                       <span className="mx-1.5">·</span>
-                      仅供筛查与复核参考，疑似信号建议结合 VFSS / FEES 复核。
+                      {translate(
+                        "仅供筛查与复核参考，疑似信号建议结合 VFSS / FEES 复核。"
+                      )}
                     </p>
                     <p className="mt-1">
-                      咽安护 SwallowCare · 临床 MDT 与云端安全中间层 · 只存不管算
+                      {translate(
+                        "咽安护 SwallowCare · 临床 MDT 与云端安全中间层 · 只存不管算"
+                      )}
                     </p>
                   </footer>
                 </>
@@ -1153,8 +1209,10 @@ export function App() {
       <Sheet onOpenChange={setMobileNavOpen} open={mobileNavOpen}>
         <SheetPopup className="w-[19rem] max-w-[86vw]" side="left">
           <SheetHeader>
-            <SheetTitle>咽安护工作台</SheetTitle>
-            <SheetDescription>临床 MDT 与数据归档平台</SheetDescription>
+            <SheetTitle>{translate("咽安护工作台")}</SheetTitle>
+            <SheetDescription>
+              {translate("临床 MDT 与数据归档平台")}
+            </SheetDescription>
           </SheetHeader>
           <SheetPanel>
             <NavigationList
@@ -1173,7 +1231,7 @@ export function App() {
                 variant="ghost"
               >
                 <Stethoscope />
-                旧版控制台
+                {translate("旧版控制台")}
               </Button>
               <Button
                 className="mt-1 w-full justify-start"
@@ -1184,7 +1242,7 @@ export function App() {
                 variant="ghost"
               >
                 <CircleHelp />
-                使用引导
+                {translate("使用引导")}
               </Button>
             </div>
           </SheetPanel>
@@ -1199,14 +1257,17 @@ export function App() {
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>放弃未保存的临床录入？</AlertDialogTitle>
+            <AlertDialogTitle>
+              {translate("放弃未保存的临床录入？")}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              「{dirtyFormTitle ?? "临床工作区"}」中仍有未提交内容，继续切换将丢失已填写内容。
+              「{dirtyFormTitle ?? translate("临床工作区")}
+              {translate("」中仍有未提交内容，继续切换将丢失已填写内容。")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>
-              继续编辑
+              {translate("继续编辑")}
             </AlertDialogClose>
             <Button
               onClick={() => {
@@ -1217,7 +1278,7 @@ export function App() {
               }}
               variant="destructive"
             >
-              放弃并切换
+              {translate("放弃并切换")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -1282,7 +1343,7 @@ export function App() {
           />
           <span className="min-w-0 flex-1 leading-5">{notice.message}</span>
           <button
-            aria-label="关闭提示"
+            aria-label={translate("关闭提示")}
             className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             onClick={() => setNotice(null)}
             type="button"

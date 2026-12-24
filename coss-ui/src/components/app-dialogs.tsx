@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { loginWebUser, type AuthSession } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
+import { translate } from "@/i18n"
 
 type LoginDialogProps = {
   open: boolean
@@ -55,7 +56,7 @@ export function LoginDialog({
     event.preventDefault()
     setError("")
     if (!consent) {
-      setError("请先确认账号仅用于本人授权范围内的数据查阅。")
+      setError(translate("请先确认账号仅用于本人授权范围内的数据查阅。"))
       consentRef.current?.focus()
       return
     }
@@ -68,7 +69,11 @@ export function LoginDialog({
       onSuccess(session)
       onOpenChange(false)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "登录失败，请稍后重试。")
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : translate("登录失败，请稍后重试。")
+      )
     } finally {
       setLoading(false)
     }
@@ -78,33 +83,35 @@ export function LoginDialog({
     <Dialog onOpenChange={handleOpenChange} open={open}>
       <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>医护与管理员登录</DialogTitle>
+          <DialogTitle>{translate("医护与管理员登录")}</DialogTitle>
           <DialogDescription>
-            医生、言语治疗师与护师登录后进入临床工作台，平台管理员同时开放数据中心。
+            {translate(
+              "医生、言语治疗师与护师登录后进入临床工作台，平台管理员同时开放数据中心。"
+            )}
           </DialogDescription>
         </DialogHeader>
         <form id="admin-login-form" onSubmit={handleSubmit}>
           <DialogPanel>
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="admin-username">账号</Label>
+                <Label htmlFor="admin-username">{translate("账号")}</Label>
                 <Input
                   autoComplete="username"
                   autoFocus
                   id="admin-username"
                   onChange={(event) => setUsername(event.target.value)}
-                  placeholder="请输入医护或管理员账号"
+                  placeholder={translate("请输入医护或管理员账号")}
                   required
                   value={username}
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="admin-password">密码</Label>
+                <Label htmlFor="admin-password">{translate("密码")}</Label>
                 <Input
                   autoComplete="current-password"
                   id="admin-password"
                   onChange={(event) => setPassword(event.target.value)}
-                  placeholder="请输入密码"
+                  placeholder={translate("请输入密码")}
                   required
                   type="password"
                   value={password}
@@ -113,7 +120,7 @@ export function LoginDialog({
               <label
                 className={cn(
                   "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-xs leading-5",
-                  consent && "border-primary/25 bg-primary/5",
+                  consent && "border-primary/25 bg-primary/5"
                 )}
                 htmlFor="admin-consent"
               >
@@ -129,7 +136,9 @@ export function LoginDialog({
                   type="checkbox"
                 />
                 <span>
-                  我确认仅在本人授权范围内查阅数据，不截屏、不转发受试者隐私信息。
+                  {translate(
+                    "我确认仅在本人授权范围内查阅数据，不截屏、不转发受试者隐私信息。"
+                  )}
                 </span>
               </label>
               {error && (
@@ -142,20 +151,18 @@ export function LoginDialog({
               )}
               <div className="flex items-start gap-2 text-[11px] leading-5 text-muted-foreground">
                 <LockKeyhole className="mt-0.5 size-3.5 shrink-0" />
-                登录凭证仅在当前浏览器标签页会话中用于调用云端接口，关闭标签页后需要重新登录。
+                {translate(
+                  "登录凭证仅在当前浏览器标签页会话中用于调用云端接口，关闭标签页后需要重新登录。"
+                )}
               </div>
             </div>
           </DialogPanel>
           <DialogFooter>
             <DialogClose render={<Button variant="outline" />}>
-              取消
+              {translate("取消")}
             </DialogClose>
-            <Button
-              form="admin-login-form"
-              loading={loading}
-              type="submit"
-            >
-              登录并同步
+            <Button form="admin-login-form" loading={loading} type="submit">
+              {translate("登录并同步")}
             </Button>
           </DialogFooter>
         </form>
@@ -173,18 +180,24 @@ export function GuideDialog({ open, onOpenChange }: GuideDialogProps) {
   const steps = [
     {
       icon: CloudUpload,
-      title: "临床工作站上传",
-      text: "上位机完成滤波、事件识别与 64 位校验码生成后，单向加密上传。",
+      title: translate("临床工作站上传"),
+      text: translate(
+        "上位机完成滤波、事件识别与 64 位校验码生成后，单向加密上传。"
+      ),
     },
     {
       icon: Database,
-      title: "云端归档与核验",
-      text: "云端只保存结果和原始字节，逐位核对校验码，不重算任何生理指标。",
+      title: translate("云端归档与核验"),
+      text: translate(
+        "云端只保存结果和原始字节，逐位核对校验码，不重算任何生理指标。"
+      ),
     },
     {
       icon: Activity,
-      title: "临床只读查阅",
-      text: "医生、治疗师与护士按角色和机构范围查看，导出与签发均留痕。",
+      title: translate("临床只读查阅"),
+      text: translate(
+        "医生、治疗师与护士按角色和机构范围查看，导出与签发均留痕。"
+      ),
     },
   ]
 
@@ -192,9 +205,11 @@ export function GuideDialog({ open, onOpenChange }: GuideDialogProps) {
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle>数据从哪来、云端做什么</DialogTitle>
+          <DialogTitle>{translate("数据从哪来、云端做什么")}</DialogTitle>
           <DialogDescription>
-            本中心坚持“只存不管算”，以下三步是所有页面共同遵守的边界。
+            {translate(
+              "本中心坚持“只存不管算”，以下三步是所有页面共同遵守的边界。"
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -225,18 +240,20 @@ export function GuideDialog({ open, onOpenChange }: GuideDialogProps) {
           <div className="mt-6 rounded-xl border bg-muted/35 p-4">
             <div className="flex items-center gap-2">
               <ShieldCheck className="size-4 text-primary" />
-              <h3 className="text-[13px] font-semibold">权限边界</h3>
+              <h3 className="text-[13px] font-semibold">
+                {translate("权限边界")}
+              </h3>
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5">
-              <Badge variant="secondary">跨院隔离</Badge>
-              <Badge variant="secondary">原始字节只读</Badge>
-              <Badge variant="secondary">不重算信号</Badge>
-              <Badge variant="secondary">导出与签发留痕</Badge>
+              <Badge variant="secondary">{translate("跨院隔离")}</Badge>
+              <Badge variant="secondary">{translate("原始字节只读")}</Badge>
+              <Badge variant="secondary">{translate("不重算信号")}</Badge>
+              <Badge variant="secondary">{translate("导出与签发留痕")}</Badge>
             </div>
           </div>
         </DialogPanel>
         <DialogFooter>
-          <DialogClose render={<Button />}>知道了</DialogClose>
+          <DialogClose render={<Button />}>{translate("知道了")}</DialogClose>
         </DialogFooter>
       </DialogPopup>
     </Dialog>

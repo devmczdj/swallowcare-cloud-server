@@ -33,7 +33,11 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardPanel } from "@/components/ui/card"
-import { Progress, ProgressIndicator, ProgressTrack } from "@/components/ui/progress"
+import {
+  Progress,
+  ProgressIndicator,
+  ProgressTrack,
+} from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
@@ -44,6 +48,7 @@ import {
   fetchPatientProfile,
   fetchReviewAudit,
   fetchSessionWaveforms,
+  formatLocalizedCtarSummary,
   formatMdtStage,
   isProfessionalReviewer,
   paginateItems,
@@ -57,6 +62,7 @@ import {
 import { formatAge } from "@/lib/dashboard-data"
 import { AuthExpiredError } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
+import { translate } from "@/i18n"
 
 export type ClinicalPatientInitialView = {
   section?: ChartSection
@@ -99,7 +105,9 @@ type ClinicalPatientChartProps = {
 const SCALE_PAGE_SIZE = 5
 const ORDER_PAGE_SIZE = 5
 
-function gradeBadgeVariant(grade: string): "error" | "warning" | "info" | "success" | "outline" {
+function gradeBadgeVariant(
+  grade: string
+): "error" | "warning" | "info" | "success" | "outline" {
   if (grade === "IV") return "error"
   if (grade === "III") return "warning"
   if (grade === "II") return "info"
@@ -129,7 +137,9 @@ export function ClinicalPatientChart({
   onNotice,
 }: ClinicalPatientChartProps) {
   const [reloadSeq, setReloadSeq] = useState(0)
-  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null)
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(
+    null
+  )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [profile, setProfile] = useState<PatientProfile | null>(null)
@@ -259,7 +269,9 @@ export function ClinicalPatientChart({
       } catch (reason) {
         if (cancelled) return
         const message =
-          reason instanceof Error ? reason.message : "患者病历加载失败。"
+          reason instanceof Error
+            ? reason.message
+            : translate("患者病历加载失败。")
         if (reason instanceof AuthExpiredError) {
           onAuthExpired(message)
           return
@@ -289,13 +301,24 @@ export function ClinicalPatientChart({
 
   function toggleWorkspace(
     targetMode: WorkspaceMode,
-    options: { prefill?: PrescriptionPrefill; ticket?: MdtTicketItem | null } = {}
+    options: {
+      prefill?: PrescriptionPrefill
+      ticket?: MdtTicketItem | null
+    } = {}
   ) {
-    if (drawerOpen && drawerMode === targetMode && options.ticket === undefined) {
+    if (
+      drawerOpen &&
+      drawerMode === targetMode &&
+      options.ticket === undefined
+    ) {
       setDrawerOpen(false)
       return
     }
-    if (!drawerOpen && drawerMode === targetMode && options.ticket === undefined) {
+    if (
+      !drawerOpen &&
+      drawerMode === targetMode &&
+      options.ticket === undefined
+    ) {
       setDrawerOpen(true)
       return
     }
@@ -357,7 +380,7 @@ export function ClinicalPatientChart({
         <CardPanel className="flex items-center gap-3 py-10">
           <Spinner className="size-5 text-primary" />
           <span className="text-sm text-muted-foreground">
-            正在载入患者全景临床档案与评估摘要...
+            {translate("正在载入患者全景临床档案与评估摘要...")}
           </span>
         </CardPanel>
       </Card>
@@ -368,11 +391,13 @@ export function ClinicalPatientChart({
     return (
       <Card>
         <CardPanel className="space-y-4 py-8">
-          <p className="text-sm font-medium text-destructive-foreground">{error}</p>
+          <p className="text-sm font-medium text-destructive-foreground">
+            {error}
+          </p>
           <div className="flex gap-2">
             <Button onClick={() => requestSafeAction(onBack)} variant="outline">
               <ArrowLeft />
-              返回分诊队列
+              {translate("返回分诊队列")}
             </Button>
             <Button
               onClick={() => {
@@ -381,7 +406,7 @@ export function ClinicalPatientChart({
               }}
             >
               <RefreshCw />
-              重试
+              {translate("重试")}
             </Button>
           </div>
         </CardPanel>
@@ -392,19 +417,30 @@ export function ClinicalPatientChart({
   if (!profile) return null
 
   const p = profile.patient
-  const activeRx = profile.prescriptionHistory.find((item) => item.isActive) ?? null
+  const activeRx =
+    profile.prescriptionHistory.find((item) => item.isActive) ?? null
   const qualityAlerts: string[] = []
   if (assessment?.qualityGate.electrodeDetached) {
     qualityAlerts.push(
-      `电极接触阻抗过高（${assessment.qualityGate.maxImpedanceKohm ?? "≥50"} kΩ）`
+      translate("电极接触阻抗过高（{{v}} kΩ）", {
+        v: assessment.qualityGate.maxImpedanceKohm ?? "≥50",
+      })
     )
   }
-  if (assessment?.qualityGate.abnormalShutdown) qualityAlerts.push("存在异常断电标记")
-  if (assessment?.qualityGate.isOfflineCapture) qualityAlerts.push("SD 卡离线补传")
-  if (assessment?.qualityGate.unsynced) qualityAlerts.push("存在待同步数据")
-  if (assessment?.qualityGate.missingMarker) qualityAlerts.push("部分吞咽缺少人工标定")
+  if (assessment?.qualityGate.abnormalShutdown)
+    qualityAlerts.push(translate("存在异常断电标记"))
+  if (assessment?.qualityGate.isOfflineCapture)
+    qualityAlerts.push(translate("SD 卡离线补传"))
+  if (assessment?.qualityGate.unsynced)
+    qualityAlerts.push(translate("存在待同步数据"))
+  if (assessment?.qualityGate.missingMarker)
+    qualityAlerts.push(translate("部分吞咽缺少人工标定"))
 
-  const pagedRx = paginateItems(profile.prescriptionHistory, rxPage, ORDER_PAGE_SIZE)
+  const pagedRx = paginateItems(
+    profile.prescriptionHistory,
+    rxPage,
+    ORDER_PAGE_SIZE
+  )
   const pagedTickets = paginateItems(tickets, ticketPage, ORDER_PAGE_SIZE)
 
   const siderailItems: Array<{
@@ -414,206 +450,264 @@ export function ClinicalPatientChart({
     badge?: number
     disabled?: boolean
   }> = [
-    { mode: "wst", label: "床旁量表 (WST)", icon: ClipboardCheck },
-    { mode: "vvst", label: "V-VST 与 FOIS", icon: SlidersHorizontal },
-    { mode: "prescription", label: "签发 IDDSI 处方", icon: Pill },
+    { mode: "wst", label: translate("床旁量表 (WST)"), icon: ClipboardCheck },
+    {
+      mode: "vvst",
+      label: translate("V-VST 与 FOIS"),
+      icon: SlidersHorizontal,
+    },
+    { mode: "prescription", label: translate("签发 IDDSI 处方"), icon: Pill },
     {
       mode: "ticket",
-      label: openTicket ? "回访 MDT 工单" : "暂无待办工单",
+      label: openTicket
+        ? translate("回访 MDT 工单")
+        : translate("暂无待办工单"),
       icon: Ticket,
       badge: tickets.filter((t) => t.workflowStage !== "CLOSED").length,
       disabled: tickets.length === 0,
     },
-    { mode: "queue", label: "查房患者列表", icon: Users },
+    { mode: "queue", label: translate("查房患者列表"), icon: Users },
   ]
 
   return (
     <div className="flex flex-col gap-4 md:flex-row md:items-start">
       <div className="min-w-0 flex-1 space-y-4">
         <div className="hidden border-b-2 border-foreground/70 pb-2 print:block">
-          <h1 className="text-xl font-semibold">咽安护吞咽功能评估单</h1>
+          <h1 className="text-xl font-semibold">
+            {translate("咽安护吞咽功能评估单")}
+          </h1>
           <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
-            <span>患者编号：{p.patientCode}</span>
-            <span>性别 / 年龄：{p.gender} / {formatAge(p.age)}</span>
-            <span>诊断：{p.diagnosis}</span>
-            <span>打印人：{printedBy}</span>
-            <span>打印时间：{printTime || "—"}</span>
+            <span>
+              {translate("患者编号：{{patientCode}}", {
+                patientCode: p.patientCode,
+              })}
+            </span>
+            <span>
+              {translate("性别 / 年龄：{{gender}}/ {{v}}", {
+                gender: translate(p.gender),
+                v: formatAge(p.age),
+              })}
+            </span>
+            <span>
+              {translate("诊断：{{diagnosis}}", {
+                diagnosis: translate(p.diagnosis),
+              })}
+            </span>
+            <span>
+              {translate("打印人：{{printedBy}}", { printedBy: printedBy })}
+            </span>
+            <span>{translate("打印时间：{{v}}", { v: printTime || "—" })}</span>
           </div>
           <p className="mt-1 text-[11px]">
-            本报告仅供临床复核参考，不作为诊断依据；疑似异常建议结合 VFSS / FEES 复核。
+            {translate(
+              "本报告仅供临床复核参考，不作为诊断依据；疑似异常建议结合 VFSS / FEES 复核。"
+            )}
           </p>
         </div>
         <section
           ref={bannerRef}
-          aria-label="患者信息条"
+          aria-label={translate("患者信息条")}
           className="rounded-xl border bg-card px-4 py-3 shadow-xs print:hidden"
         >
-        <div className="flex flex-wrap items-start justify-between gap-3 md:flex-nowrap">
-          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-            <Button
-              className="lg:hidden"
-              onClick={() => requestSafeAction(onBack)}
-              size="sm"
-              variant="ghost"
-            >
-              <ArrowLeft />
-              分诊队列
-            </Button>
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">
-              {p.maskedName.slice(0, 1) || "患"}
-            </span>
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="text-base font-semibold tracking-tight">
-                  {p.maskedName}
-                </h2>
+          <div className="flex flex-wrap items-start justify-between gap-3 md:flex-nowrap">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <Button
+                className="lg:hidden"
+                onClick={() => requestSafeAction(onBack)}
+                size="sm"
+                variant="ghost"
+              >
+                <ArrowLeft />
+                {translate("分诊队列")}
+              </Button>
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">
+                {p.maskedName.slice(0, 1) || translate("患")}
+              </span>
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h2 className="text-base font-semibold tracking-tight">
+                    {p.maskedName}
+                  </h2>
+                  <button
+                    aria-label={translate("复制患者编号")}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-sm border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-accent"
+                    onClick={() => copyValue("code", p.patientCode)}
+                    title={translate("点击复制患者编号")}
+                    type="button"
+                  >
+                    <span>{p.patientCode}</span>
+                    {copiedField === "code" ? (
+                      <Check className="size-3 text-success-foreground" />
+                    ) : (
+                      <Copy className="size-3 text-muted-foreground" />
+                    )}
+                  </button>
+                  <span className="text-xs text-muted-foreground">
+                    {translate(p.gender)} · {formatAge(p.age)}
+                  </span>
+                  <Badge variant={gradeBadgeVariant(p.currentGrade)}>
+                    {translate("{{currentGrade}}级", {
+                      currentGrade: p.currentGrade,
+                    })}
+                  </Badge>
+                  {p.currentFois != null && (
+                    <Badge variant="secondary">
+                      {translate("FOIS {{currentFois}}级", {
+                        currentFois: p.currentFois,
+                      })}
+                    </Badge>
+                  )}
+                  {assessment?.silentAspirationFlag && (
+                    <Badge
+                      onClick={() => onSectionChange("waveforms")}
+                      render={<button type="button" />}
+                      title={translate("点击查看四通道波形与事件复核")}
+                      variant="error"
+                    >
+                      {translate("误吸高危")}
+                    </Badge>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  {activeRx ? (
+                    <Badge size="sm" variant="info">
+                      {translate("{{iddsiLiquid}}· 单口 ≤{{bolusLimitMl}}mL", {
+                        iddsiLiquid: translate(activeRx.iddsiLiquid),
+                        bolusLimitMl: activeRx.bolusLimitMl,
+                      })}
+                    </Badge>
+                  ) : (
+                    <Badge
+                      onClick={() => toggleWorkspace("prescription")}
+                      render={<button type="button" />}
+                      size="sm"
+                      title={translate("点击签发 IDDSI 处方")}
+                      variant="warning"
+                    >
+                      {translate("尚无有效 IDDSI 处方")}
+                    </Badge>
+                  )}
+                  <span className="truncate">
+                    {translate("{{diagnosis}}· 设备", {
+                      diagnosis: translate(p.diagnosis),
+                    })}
+                    {p.deviceSn || translate("未绑定")}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 md:ms-auto">
+              <div className="flex flex-wrap items-center gap-1.5 md:hidden">
+                <Button
+                  onClick={() => toggleWorkspace("wst")}
+                  size="sm"
+                  variant="outline"
+                >
+                  <ClipboardCheck />
+                  {translate("录量表")}
+                </Button>
+                <Button
+                  onClick={() => toggleWorkspace("prescription")}
+                  size="sm"
+                  variant="outline"
+                >
+                  <Pill />
+                  {translate("开处方")}
+                </Button>
+                <Button
+                  className="md:hidden"
+                  onClick={() => toggleWorkspace("queue")}
+                  size="sm"
+                  variant="outline"
+                >
+                  <Users />
+                  {translate("查房队列")}
+                </Button>
+                {(openTicket || tickets.length > 0) && (
+                  <Button
+                    onClick={() =>
+                      toggleWorkspace("ticket", {
+                        ticket: openTicket ?? tickets[0],
+                      })
+                    }
+                    size="sm"
+                    variant={openTicket ? "default" : "outline"}
+                  >
+                    <Ticket />
+                    {openTicket ? translate("回访工单") : translate("工单记录")}
+                  </Button>
+                )}
+              </div>
+              <Button
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((prev) => !prev)}
+                size="sm"
+                variant="ghost"
+              >
+                {detailsOpen ? translate("收起详情") : translate("显示更多")}
+                {detailsOpen ? <ChevronUp /> : <ChevronDown />}
+              </Button>
+              <Button
+                className="print:hidden"
+                onClick={handlePrint}
+                size="sm"
+                variant="outline"
+              >
+                <Printer />
+                {translate("打印评估单")}
+              </Button>
+            </div>
+          </div>
+          {detailsOpen && (
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-2.5 text-[11px] text-muted-foreground">
+              {p.deviceSn && (
                 <button
-                  aria-label="复制患者编号"
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-sm border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-accent"
-                  onClick={() => copyValue("code", p.patientCode)}
-                  title="点击复制患者编号"
+                  aria-label={translate("复制设备编号")}
+                  className="inline-flex items-center gap-1 font-mono text-foreground hover:underline"
+                  onClick={() => copyValue("device", p.deviceSn)}
                   type="button"
                 >
-                  <span>{p.patientCode}</span>
-                  {copiedField === "code" ? (
+                  <span>SN {p.deviceSn}</span>
+                  {copiedField === "device" ? (
                     <Check className="size-3 text-success-foreground" />
                   ) : (
                     <Copy className="size-3 text-muted-foreground" />
                   )}
                 </button>
-                <span className="text-xs text-muted-foreground">
-                  {p.gender} · {formatAge(p.age)}
-                </span>
-                <Badge variant={gradeBadgeVariant(p.currentGrade)}>
-                  {p.currentGrade} 级
-                </Badge>
-                {p.currentFois != null && (
-                  <Badge variant="secondary">FOIS {p.currentFois} 级</Badge>
-                )}
-                {assessment?.silentAspirationFlag && (
-                  <Badge
-                    onClick={() => onSectionChange("waveforms")}
-                    render={<button type="button" />}
-                    title="点击查看四通道波形与事件复核"
-                    variant="error"
-                  >
-                    误吸高危
-                  </Badge>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                {activeRx ? (
-                  <Badge size="sm" variant="info">
-                    {activeRx.iddsiLiquid} · 单口 ≤{activeRx.bolusLimitMl}mL
-                  </Badge>
-                ) : (
-                  <Badge
-                    onClick={() => toggleWorkspace("prescription")}
-                    render={<button type="button" />}
-                    size="sm"
-                    title="点击签发 IDDSI 处方"
-                    variant="warning"
-                  >
-                    尚无有效 IDDSI 处方
-                  </Badge>
-                )}
-                <span className="truncate">
-                  {p.diagnosis} · 设备 {p.deviceSn || "未绑定"}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 md:ms-auto">
-            <div className="flex flex-wrap items-center gap-1.5 md:hidden">
-              <Button
-                onClick={() => toggleWorkspace("wst")}
-                size="sm"
-                variant="outline"
-              >
-                <ClipboardCheck />
-                录量表
-              </Button>
-              <Button
-                onClick={() => toggleWorkspace("prescription")}
-                size="sm"
-                variant="outline"
-              >
-                <Pill />
-                开处方
-              </Button>
-              <Button
-                className="md:hidden"
-                onClick={() => toggleWorkspace("queue")}
-                size="sm"
-                variant="outline"
-              >
-                <Users />
-                查房队列
-              </Button>
-              {(openTicket || tickets.length > 0) && (
-                <Button
-                  onClick={() =>
-                    toggleWorkspace("ticket", { ticket: openTicket ?? tickets[0] })
-                  }
-                  size="sm"
-                  variant={openTicket ? "default" : "outline"}
-                >
-                  <Ticket />
-                  {openTicket ? "回访工单" : "工单记录"}
-                </Button>
+              )}
+              <span>
+                {translate("近 14 日记录：{{daysTracked}}天", {
+                  daysTracked: profile.homeAdherence.daysTracked,
+                })}
+              </span>
+              <span>
+                {translate("CTAR 依从率：{{ctarAdherencePct}}%", {
+                  ctarAdherencePct: profile.homeAdherence.ctarAdherencePct,
+                })}
+              </span>
+              {assessment && (
+                <>
+                  <span>
+                    {translate("当前会话：{{sessionCode}}", {
+                      sessionCode:
+                        waveforms?.sessionCode ?? assessment.sessionCode,
+                    })}
+                  </span>
+                  <span>
+                    {translate("接收时间：{{serverReceivedAt}}", {
+                      serverReceivedAt: assessment.serverReceivedAt,
+                    })}
+                  </span>
+                  <span>
+                    {translate("复核状态：{{aiReviewBadge}}", {
+                      aiReviewBadge: translate(assessment.aiReviewBadge),
+                    })}
+                  </span>
+                </>
               )}
             </div>
-            <Button
-              aria-expanded={detailsOpen}
-              onClick={() => setDetailsOpen((prev) => !prev)}
-              size="sm"
-              variant="ghost"
-            >
-              {detailsOpen ? "收起详情" : "显示更多"}
-              {detailsOpen ? <ChevronUp /> : <ChevronDown />}
-            </Button>
-            <Button
-              className="print:hidden"
-              onClick={handlePrint}
-              size="sm"
-              variant="outline"
-            >
-              <Printer />
-              打印评估单
-            </Button>
-          </div>
-        </div>
-        {detailsOpen && (
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-2.5 text-[11px] text-muted-foreground">
-            {p.deviceSn && (
-              <button
-                aria-label="复制设备编号"
-                className="inline-flex items-center gap-1 font-mono text-foreground hover:underline"
-                onClick={() => copyValue("device", p.deviceSn)}
-                type="button"
-              >
-                <span>SN {p.deviceSn}</span>
-                {copiedField === "device" ? (
-                  <Check className="size-3 text-success-foreground" />
-                ) : (
-                  <Copy className="size-3 text-muted-foreground" />
-                )}
-              </button>
-            )}
-            <span>近 14 日记录：{profile.homeAdherence.daysTracked} 天</span>
-            <span>
-              CTAR 依从率：{profile.homeAdherence.ctarAdherencePct}%
-            </span>
-            {assessment && (
-              <>
-                <span>当前会话：{waveforms?.sessionCode ?? assessment.sessionCode}</span>
-                <span>接收时间：{assessment.serverReceivedAt}</span>
-                <span>复核状态：{assessment.aiReviewBadge}</span>
-              </>
-            )}
-          </div>
-        )}
+          )}
         </section>
 
         {isOutOfLocation && (
@@ -623,14 +717,17 @@ export function ClinicalPatientChart({
           >
             <span className="flex items-center gap-2">
               <AlertTriangle className="size-4 shrink-0" />
-              当前患者不属于顶部已切换的诊区「{activeLocationLabel}」，录入前请核对科室归属。
+              {translate(
+                "当前患者不属于顶部已切换的诊区「{{activeLocationLabel}}」，录入前请核对科室归属。",
+                { activeLocationLabel: activeLocationLabel }
+              )}
             </span>
             <Button
               onClick={() => requestSafeAction(onReturnToLocationQueue)}
               size="xs"
               variant="outline"
             >
-              切回所选诊区队列
+              {translate("切回所选诊区队列")}
             </Button>
           </div>
         )}
@@ -642,7 +739,7 @@ export function ClinicalPatientChart({
           >
             <span className="flex items-center gap-2">
               <History className="size-4 shrink-0 text-primary" />
-              正在查阅历史监测会话{" "}
+              {translate("正在查阅历史监测会话{{v}}", { v: " " })}
               <span className="font-mono font-semibold">
                 {waveforms?.sessionCode ?? `#${selectedSessionId}`}
               </span>
@@ -656,7 +753,7 @@ export function ClinicalPatientChart({
                   size="xs"
                   variant="outline"
                 >
-                  查看四通道示波
+                  {translate("查看四通道示波")}
                 </Button>
               )}
               <Button
@@ -664,7 +761,7 @@ export function ClinicalPatientChart({
                 size="xs"
                 variant="outline"
               >
-                返回最新会话
+                {translate("返回最新会话")}
               </Button>
             </div>
           </div>
@@ -700,9 +797,13 @@ export function ClinicalPatientChart({
               {!assessment ? (
                 <Card>
                   <CardPanel className="space-y-3 py-8 text-center">
-                    <p className="text-sm font-medium">该患者暂无上位机客观监测会话</p>
+                    <p className="text-sm font-medium">
+                      {translate("该患者暂无上位机客观监测会话")}
+                    </p>
                     <p className="text-xs text-muted-foreground">
-                      可直接使用右侧工作区录入床旁 WST / V-VST 量表或签发 IDDSI 饮食处方。
+                      {translate(
+                        "可直接使用右侧工作区录入床旁 WST / V-VST 量表或签发 IDDSI 饮食处方。"
+                      )}
                     </p>
                   </CardPanel>
                 </Card>
@@ -713,16 +814,22 @@ export function ClinicalPatientChart({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <ShieldAlert className="size-4 text-primary" />
-                          <h3 className="text-sm font-semibold">客观评估前置结论</h3>
-                          <Badge variant="outline">{assessment.aiReviewBadge}</Badge>
+                          <h3 className="text-sm font-semibold">
+                            {translate("客观评估前置结论")}
+                          </h3>
+                          <Badge variant="outline">
+                            {translate(assessment.aiReviewBadge)}
+                          </Badge>
                           {assessment.finalReport && (
                             <Badge variant="success">
-                              已定稿（{assessment.finalReport.signedBy}）
+                              {translate("已定稿（{{signedBy}}）", {
+                                signedBy: assessment.finalReport.signedBy,
+                              })}
                             </Badge>
                           )}
                           {assessment.watermarkLabel && (
                             <Badge size="sm" variant="outline">
-                              {assessment.watermarkLabel}
+                              {translate(assessment.watermarkLabel)}
                             </Badge>
                           )}
                         </div>
@@ -736,21 +843,36 @@ export function ClinicalPatientChart({
                             variant="outline"
                           >
                             <ClipboardCheck />
-                            录量表
+                            {translate("录量表")}
                           </Button>
                         </div>
                       </div>
                       <p className="text-sm font-medium text-foreground">
-                        {assessment.conclusionHeadline}
+                        {assessment.suspectedCount > 0
+                          ? translate(
+                              "疑似吞咽异常 {{count}} 次，建议结合 VFSS/FEES 复核。",
+                              {
+                                count: assessment.suspectedCount,
+                              }
+                            )
+                          : translate(
+                              "当前无疑似事件标记，建议结合 VFSS/FEES 复核。"
+                            )}
                       </p>
                       <p className="text-[11px] leading-5 text-muted-foreground">
-                        {assessment.nonDiagnosticDisclaimer ||
-                          "仅供筛查与复核参考，疑似信号建议结合 VFSS/FEES 复核。"}
+                        {translate(
+                          assessment.nonDiagnosticDisclaimer ||
+                            "仅供筛查与复核参考，疑似信号建议结合 VFSS/FEES 复核。"
+                        )}
                       </p>
                       {qualityAlerts.length > 0 && (
                         <div className="flex items-start gap-2 rounded-lg border border-warning/35 bg-warning/8 px-3 py-2 text-xs text-warning-foreground">
                           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                          <span>采集质量提示：{qualityAlerts.join("；")}。</span>
+                          <span>
+                            {translate("采集质量提示：{{v}}。", {
+                              v: qualityAlerts.join("；"),
+                            })}
+                          </span>
                         </div>
                       )}
                     </CardPanel>
@@ -767,15 +889,17 @@ export function ClinicalPatientChart({
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs text-muted-foreground">{item.label}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {translate(item.label)}
+                          </p>
                           {item.abnormal === true ? (
                             <Badge size="sm" variant="error">
-                              越界 ↑
+                              {translate("越界 ↑")}
                             </Badge>
                           ) : (
                             item.abnormal === false && (
                               <Badge size="sm" variant="success">
-                                正常
+                                {translate("正常")}
                               </Badge>
                             )
                           )}
@@ -787,7 +911,7 @@ export function ClinicalPatientChart({
                           </span>
                         </p>
                         <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
-                          {item.normalRule}
+                          {translate(item.normalRule)}
                         </p>
                       </div>
                     ))}
@@ -797,30 +921,40 @@ export function ClinicalPatientChart({
                     <Card>
                       <CardPanel className="space-y-3">
                         <div className="flex items-center justify-between">
-                          <h3 className="text-sm font-semibold">会话统计与 PDF 归档</h3>
+                          <h3 className="text-sm font-semibold">
+                            {translate("会话统计与 PDF 归档")}
+                          </h3>
                           <Button
                             onClick={() => onSectionChange("waveforms")}
                             size="sm"
                             variant="outline"
                           >
-                            精读 {assessment.waveformClipCount} 条切片
+                            {translate("精读 {{waveformClipCount}}条切片", {
+                              waveformClipCount: assessment.waveformClipCount,
+                            })}
                           </Button>
                         </div>
                         <div className="grid grid-cols-3 gap-2 text-center">
                           <div className="rounded-lg border bg-muted/25 p-2.5">
-                            <p className="text-[11px] text-muted-foreground">总吞咽</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {translate("总吞咽")}
+                            </p>
                             <p className="mt-1 font-mono text-base font-semibold">
                               {assessment.totalSwallows}
                             </p>
                           </div>
                           <div className="rounded-lg border bg-muted/25 p-2.5">
-                            <p className="text-[11px] text-muted-foreground">疑似事件</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {translate("疑似事件")}
+                            </p>
                             <p className="mt-1 font-mono text-base font-semibold">
                               {assessment.suspectedCount}
                             </p>
                           </div>
                           <div className="rounded-lg border bg-muted/25 p-2.5">
-                            <p className="text-[11px] text-muted-foreground">顺畅率</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {translate("顺畅率")}
+                            </p>
                             <p className="mt-1 font-mono text-base font-semibold">
                               {assessment.smoothRatePct == null
                                 ? "—"
@@ -830,14 +964,14 @@ export function ClinicalPatientChart({
                         </div>
                         {assessment.pdfArchive && (
                           <p className="text-[11px] text-muted-foreground">
-                            报告归档件：
+                            {translate("报告归档件：")}
                             <span className="font-mono">
                               {assessment.pdfArchive.filename}
                             </span>
                             （
                             {assessment.pdfArchive.status === "archived"
-                              ? "已归档"
-                              : "待上位机同步"}
+                              ? translate("已归档")
+                              : translate("待上位机同步")}
                             ）
                           </p>
                         )}
@@ -847,10 +981,14 @@ export function ClinicalPatientChart({
                     <Card>
                       <CardPanel className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-sm font-semibold">居家打卡与处方预览</h3>
+                          <h3 className="text-sm font-semibold">
+                            {translate("居家打卡与处方预览")}
+                          </h3>
                           <div className="flex items-center gap-1.5">
                             <Badge variant="outline">
-                              {profile.homeAdherence.daysTracked} 天追踪
+                              {translate("{{daysTracked}}天追踪", {
+                                daysTracked: profile.homeAdherence.daysTracked,
+                              })}
                             </Badge>
                             <Button
                               onClick={() => toggleWorkspace("prescription")}
@@ -858,19 +996,25 @@ export function ClinicalPatientChart({
                               variant="outline"
                             >
                               <Pill />
-                              {activeRx ? "调整处方" : "签发处方"}
+                              {activeRx
+                                ? translate("调整处方")
+                                : translate("签发处方")}
                             </Button>
                           </div>
                         </div>
                         <div className="space-y-2.5">
                           <div>
                             <div className="mb-1 flex justify-between text-xs">
-                              <span className="text-muted-foreground">CTAR 训练依从率</span>
+                              <span className="text-muted-foreground">
+                                {translate("CTAR 训练依从率")}
+                              </span>
                               <span className="font-mono font-medium">
                                 {profile.homeAdherence.ctarAdherencePct}%
                               </span>
                             </div>
-                            <Progress value={profile.homeAdherence.ctarAdherencePct}>
+                            <Progress
+                              value={profile.homeAdherence.ctarAdherencePct}
+                            >
                               <ProgressTrack>
                                 <ProgressIndicator />
                               </ProgressTrack>
@@ -878,12 +1022,16 @@ export function ClinicalPatientChart({
                           </div>
                           <div>
                             <div className="mb-1 flex justify-between text-xs">
-                              <span className="text-muted-foreground">口腔清洁完成率</span>
+                              <span className="text-muted-foreground">
+                                {translate("口腔清洁完成率")}
+                              </span>
                               <span className="font-mono font-medium">
                                 {profile.homeAdherence.oralHygieneRatePct}%
                               </span>
                             </div>
-                            <Progress value={profile.homeAdherence.oralHygieneRatePct}>
+                            <Progress
+                              value={profile.homeAdherence.oralHygieneRatePct}
+                            >
                               <ProgressTrack>
                                 <ProgressIndicator />
                               </ProgressTrack>
@@ -892,13 +1040,28 @@ export function ClinicalPatientChart({
                         </div>
                         {assessment.recommendedPrescriptionPreview ? (
                           <p className="rounded-lg border bg-muted/25 px-3 py-2 text-xs">
-                            当前医嘱：{assessment.recommendedPrescriptionPreview.iddsiLiquid}
-                            ，单口 ≤{assessment.recommendedPrescriptionPreview.bolusLimitMl}
-                            mL · {assessment.recommendedPrescriptionPreview.ctarSummary}
+                            {translate(
+                              "当前医嘱：{{iddsiLiquid}}，单口 ≤{{bolusLimitMl}}mL · {{ctarSummary}}",
+                              {
+                                iddsiLiquid: translate(
+                                  assessment.recommendedPrescriptionPreview
+                                    .iddsiLiquid
+                                ),
+                                bolusLimitMl:
+                                  assessment.recommendedPrescriptionPreview
+                                    .bolusLimitMl,
+                                ctarSummary: formatLocalizedCtarSummary(
+                                  assessment.recommendedPrescriptionPreview
+                                    .ctarSummary
+                                ),
+                              }
+                            )}
                           </p>
                         ) : (
                           <p className="rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-xs text-warning-foreground">
-                            尚未签发有效 IDDSI 处方，可点击右上角「签发处方」录入。
+                            {translate(
+                              "尚未签发有效 IDDSI 处方，可点击右上角「签发处方」录入。"
+                            )}
                           </p>
                         )}
                       </CardPanel>
@@ -908,7 +1071,9 @@ export function ClinicalPatientChart({
               )}
 
               <ClinicalSessionHistoryCard
-                activeSessionId={waveforms?.sessionId ?? assessment?.sessionId ?? null}
+                activeSessionId={
+                  waveforms?.sessionId ?? assessment?.sessionId ?? null
+                }
                 onSelectSession={(nextSessionId) => {
                   const latestId = profile.sessionHistory[0]?.sessionId ?? null
                   setSelectedSessionId(
@@ -936,7 +1101,7 @@ export function ClinicalPatientChart({
                   finalReport={assessment?.finalReport ?? null}
                   finalized={Boolean(
                     assessment?.finalReport &&
-                      assessment.finalReport.sessionId === waveforms.sessionId
+                    assessment.finalReport.sessionId === waveforms.sessionId
                   )}
                   onAuthExpired={onAuthExpired}
                   onError={(msg) => onNotice(msg, "error")}
@@ -947,7 +1112,7 @@ export function ClinicalPatientChart({
               ) : (
                 <Card>
                   <CardPanel className="py-10 text-center text-sm text-muted-foreground">
-                    暂无可加载的四通道波形会话。
+                    {translate("暂无可加载的四通道波形会话。")}
                   </CardPanel>
                 </Card>
               )}
@@ -958,32 +1123,34 @@ export function ClinicalPatientChart({
             <Card>
               <CardPanel className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold">五大临床量表纵向轨迹</h3>
+                  <h3 className="text-sm font-semibold">
+                    {translate("五大临床量表纵向轨迹")}
+                  </h3>
                   <div className="flex gap-2">
                     <Button
                       onClick={() => toggleWorkspace("wst")}
                       size="sm"
                       variant="outline"
                     >
-                      录入 WST
+                      {translate("录入 WST")}
                     </Button>
                     <Button
                       onClick={() => toggleWorkspace("vvst")}
                       size="sm"
                       variant="outline"
                     >
-                      录入 V-VST & FOIS
+                      {translate("录入 V-VST & FOIS")}
                     </Button>
                   </div>
                 </div>
                 <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2">
                   {(
                     [
-                      ["WST", "洼田饮水试验"],
-                      ["V_VST", "V-VST 容积黏度"],
-                      ["FOIS", "FOIS 摄食分级"],
-                      ["EAT_10", "EAT-10 吞咽筛查"],
-                      ["COMFORT_7PT", "颈部舒适度评估"],
+                      ["WST", translate("洼田饮水试验")],
+                      ["V_VST", translate("V-VST 容积黏度")],
+                      ["FOIS", translate("FOIS 摄食分级")],
+                      ["EAT_10", translate("EAT-10 吞咽筛查")],
+                      ["COMFORT_7PT", translate("颈部舒适度评估")],
                     ] as const
                   ).map(([key, title]) => {
                     const rows = profile.fiveScales[key]
@@ -997,11 +1164,13 @@ export function ClinicalPatientChart({
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-semibold">{title}</span>
                           <Badge size="sm" variant="secondary">
-                            {rows.length} 条
+                            {translate("{{length}}条", { length: rows.length })}
                           </Badge>
                         </div>
                         {rows.length === 0 ? (
-                          <p className="mt-2 text-xs text-muted-foreground">暂无记录</p>
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            {translate("暂无记录")}
+                          </p>
                         ) : (
                           <>
                             <ul className="mt-2 space-y-2 text-xs">
@@ -1018,11 +1187,14 @@ export function ClinicalPatientChart({
                                       <span>{item.date}</span>
                                       <span>·</span>
                                       <span>
-                                        {item.recordedByName || item.recordedBy || "系统"}
+                                        {item.recordedByName ||
+                                          item.recordedBy ||
+                                          translate("系统")}
                                       </span>
                                       {item.onBehalf && (
                                         <Badge size="sm" variant="outline">
-                                          {item.relationLabel || "家属代填"}
+                                          {item.relationLabel ||
+                                            translate("家属代填")}
                                         </Badge>
                                       )}
                                     </div>
@@ -1042,7 +1214,9 @@ export function ClinicalPatientChart({
                                 </span>
                                 <div className="flex items-center gap-1">
                                   <Button
-                                    aria-label={`${title} 上一页`}
+                                    aria-label={translate("{{title}} 上一页", {
+                                      title: title,
+                                    })}
                                     disabled={paged.page <= 1}
                                     onClick={() =>
                                       setScalePages((prev) => ({
@@ -1056,12 +1230,17 @@ export function ClinicalPatientChart({
                                     <ChevronLeft />
                                   </Button>
                                   <Button
-                                    aria-label={`${title} 下一页`}
+                                    aria-label={translate("{{title}} 下一页", {
+                                      title: title,
+                                    })}
                                     disabled={paged.page >= paged.totalPages}
                                     onClick={() =>
                                       setScalePages((prev) => ({
                                         ...prev,
-                                        [key]: Math.min(paged.totalPages, paged.page + 1),
+                                        [key]: Math.min(
+                                          paged.totalPages,
+                                          paged.page + 1
+                                        ),
                                       }))
                                     }
                                     size="xs"
@@ -1087,18 +1266,20 @@ export function ClinicalPatientChart({
               <Card>
                 <CardPanel className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold">IDDSI 饮食与康复处方历史</h3>
+                    <h3 className="text-sm font-semibold">
+                      {translate("IDDSI 饮食与康复处方历史")}
+                    </h3>
                     <Button
                       onClick={() => toggleWorkspace("prescription")}
                       size="sm"
                       variant="outline"
                     >
-                      新签处方
+                      {translate("新签处方")}
                     </Button>
                   </div>
                   {profile.prescriptionHistory.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted-foreground">
-                      该患者尚未签发过历史处方。
+                      {translate("该患者尚未签发过历史处方。")}
                     </p>
                   ) : (
                     <>
@@ -1113,18 +1294,31 @@ export function ClinicalPatientChart({
                                 <span className="font-mono font-semibold">
                                   v{rx.versionId}
                                 </span>
-                                <Badge variant={rx.isActive ? "success" : "outline"}>
-                                  {rx.isActive ? "生效中" : "历史版本"}
+                                <Badge
+                                  variant={rx.isActive ? "success" : "outline"}
+                                >
+                                  {rx.isActive
+                                    ? translate("生效中")
+                                    : translate("历史版本")}
                                 </Badge>
                                 <span className="font-medium">
-                                  {rx.iddsiLiquid} / {rx.iddsiFood}
+                                  {translate(rx.iddsiLiquid)} /{" "}
+                                  {translate(rx.iddsiFood)}
                                 </span>
                                 <span className="text-muted-foreground">
-                                  · 单口 ≤{rx.bolusLimitMl}mL · CTAR {rx.ctar}
+                                  {translate(
+                                    "· 单口 ≤{{bolusLimitMl}}mL · CTAR {{ctar}}",
+                                    {
+                                      bolusLimitMl: rx.bolusLimitMl,
+                                      ctar: rx.ctar,
+                                    }
+                                  )}
                                 </span>
                               </div>
                               <p className="text-[11px] text-muted-foreground">
-                                签发：{rx.signedBy || "待签名"} · {rx.createdAt}
+                                {translate("签发：")}
+                                {rx.signedBy || translate("待签名")} ·{" "}
+                                {rx.createdAt}
                               </p>
                             </div>
                           </div>
@@ -1133,26 +1327,37 @@ export function ClinicalPatientChart({
                       {pagedRx.totalPages > 1 && (
                         <div className="flex items-center justify-between border-t pt-2.5 text-xs text-muted-foreground">
                           <span>
-                            第 {pagedRx.start}–{pagedRx.end} 条 / 共 {pagedRx.total} 条
+                            {translate(
+                              "第 {{start}}–{{end}}条 / 共 {{total}}条",
+                              {
+                                start: pagedRx.start,
+                                end: pagedRx.end,
+                                total: pagedRx.total,
+                              }
+                            )}
                           </span>
                           <div className="flex items-center gap-1">
                             <Button
                               disabled={pagedRx.page <= 1}
-                              onClick={() => setRxPage((p) => Math.max(1, p - 1))}
-                              size="xs"
-                              variant="outline"
-                            >
-                              上一页
-                            </Button>
-                            <Button
-                              disabled={pagedRx.page >= pagedRx.totalPages}
                               onClick={() =>
-                                setRxPage((p) => Math.min(pagedRx.totalPages, p + 1))
+                                setRxPage((p) => Math.max(1, p - 1))
                               }
                               size="xs"
                               variant="outline"
                             >
-                              下一页
+                              {translate("上一页")}
+                            </Button>
+                            <Button
+                              disabled={pagedRx.page >= pagedRx.totalPages}
+                              onClick={() =>
+                                setRxPage((p) =>
+                                  Math.min(pagedRx.totalPages, p + 1)
+                                )
+                              }
+                              size="xs"
+                              variant="outline"
+                            >
+                              {translate("下一页")}
                             </Button>
                           </div>
                         </div>
@@ -1164,10 +1369,12 @@ export function ClinicalPatientChart({
 
               <Card>
                 <CardPanel className="space-y-3">
-                  <h3 className="text-sm font-semibold">关联 MDT 预警工单</h3>
+                  <h3 className="text-sm font-semibold">
+                    {translate("关联 MDT 预警工单")}
+                  </h3>
                   {tickets.length === 0 ? (
                     <p className="py-4 text-center text-xs text-muted-foreground">
-                      当前患者名下暂无异常预警工单。
+                      {translate("当前患者名下暂无异常预警工单。")}
                     </p>
                   ) : (
                     <>
@@ -1184,32 +1391,42 @@ export function ClinicalPatientChart({
                                 </span>
                                 <Badge
                                   variant={
-                                    ticket.severity === "high" ? "error" : "warning"
+                                    ticket.severity === "high"
+                                      ? "error"
+                                      : "warning"
                                   }
                                 >
                                   {formatMdtStage(ticket.workflowStage).label}
                                 </Badge>
                                 {ticket.watermarkLabel && (
                                   <Badge variant="outline">
-                                    {ticket.watermarkLabel}
+                                    {translate(ticket.watermarkLabel)}
                                   </Badge>
                                 )}
                               </div>
-                              <p className="font-medium">{ticket.titleDoctor}</p>
-                              <p className="text-muted-foreground">{ticket.detailText}</p>
+                              <p className="font-medium">
+                                {ticket.titleDoctor}
+                              </p>
+                              <p className="text-muted-foreground">
+                                {ticket.detailText}
+                              </p>
                               {ticket.resolutionNote && (
                                 <p className="text-[11px] text-foreground">
-                                  最近回访：{ticket.resolutionNote}
+                                  {translate("最近回访：{{resolutionNote}}", {
+                                    resolutionNote: ticket.resolutionNote,
+                                  })}
                                 </p>
                               )}
                             </div>
                             <Button
                               className="shrink-0"
-                              onClick={() => toggleWorkspace("ticket", { ticket })}
+                              onClick={() =>
+                                toggleWorkspace("ticket", { ticket })
+                              }
                               size="sm"
                               variant="outline"
                             >
-                              回访回复
+                              {translate("回访回复")}
                             </Button>
                           </div>
                         ))}
@@ -1217,20 +1434,31 @@ export function ClinicalPatientChart({
                       {pagedTickets.totalPages > 1 && (
                         <div className="flex items-center justify-between border-t pt-2.5 text-xs text-muted-foreground">
                           <span>
-                            第 {pagedTickets.start}–{pagedTickets.end} 条 / 共{" "}
-                            {pagedTickets.total} 条
+                            {translate(
+                              "第 {{start}}–{{end}}条 / 共{{v}}{{total}}条",
+                              {
+                                start: pagedTickets.start,
+                                end: pagedTickets.end,
+                                v: " ",
+                                total: pagedTickets.total,
+                              }
+                            )}
                           </span>
                           <div className="flex items-center gap-1">
                             <Button
                               disabled={pagedTickets.page <= 1}
-                              onClick={() => setTicketPage((p) => Math.max(1, p - 1))}
+                              onClick={() =>
+                                setTicketPage((p) => Math.max(1, p - 1))
+                              }
                               size="xs"
                               variant="outline"
                             >
-                              上一页
+                              {translate("上一页")}
                             </Button>
                             <Button
-                              disabled={pagedTickets.page >= pagedTickets.totalPages}
+                              disabled={
+                                pagedTickets.page >= pagedTickets.totalPages
+                              }
                               onClick={() =>
                                 setTicketPage((p) =>
                                   Math.min(pagedTickets.totalPages, p + 1)
@@ -1239,7 +1467,7 @@ export function ClinicalPatientChart({
                               size="xs"
                               variant="outline"
                             >
-                              下一页
+                              {translate("下一页")}
                             </Button>
                           </div>
                         </div>
@@ -1254,82 +1482,80 @@ export function ClinicalPatientChart({
       </div>
 
       <ClinicalWorkspaceDrawer
-          activeLocationLabel={activeLocationLabel}
-          instanceKey={drawerInstance}
-          locationPatients={locationPatients}
-          mode={drawerMode}
-          onAuthExpired={onAuthExpired}
-          onClose={handleDrawerClose}
-          onDirtyChange={(dirty, title) => {
-            setDrawerDirty(dirty)
-            onDirtyChange(dirty, title)
-          }}
-          onHide={handleDrawerHide}
-          onModeChange={(nextMode, prefill) =>
-            toggleWorkspace(nextMode, prefill ? { prefill } : {})
+        activeLocationLabel={activeLocationLabel}
+        instanceKey={drawerInstance}
+        locationPatients={locationPatients}
+        mode={drawerMode}
+        onAuthExpired={onAuthExpired}
+        onClose={handleDrawerClose}
+        onDirtyChange={(dirty, title) => {
+          setDrawerDirty(dirty)
+          onDirtyChange(dirty, title)
+        }}
+        onHide={handleDrawerHide}
+        onModeChange={(nextMode, prefill) =>
+          toggleWorkspace(nextMode, prefill ? { prefill } : {})
+        }
+        onSaved={handleSaved}
+        onSelectPatient={(targetPatientId) => {
+          if (targetPatientId !== patientId) {
+            requestSafeAction(() => {
+              onDirtyChange(false)
+              onSwitchPatient(targetPatientId)
+            })
           }
-          onSaved={handleSaved}
-          onSelectPatient={(targetPatientId) => {
-            if (targetPatientId !== patientId) {
-              requestSafeAction(() => {
-                onDirtyChange(false)
-                onSwitchPatient(targetPatientId)
-              })
-            }
-          }}
-          open={drawerOpen}
-          patientId={patientId}
-          patientLabel={`${p.maskedName} (${p.patientCode})`}
-          prescriptionPrefill={rxPrefill}
-          ticket={
-            activeTicket ??
-            (drawerMode === "ticket" ? openTicket ?? tickets[0] ?? null : null)
-          }
-          token={token}
-        />
+        }}
+        open={drawerOpen}
+        patientId={patientId}
+        patientLabel={`${p.maskedName} (${p.patientCode})`}
+        prescriptionPrefill={rxPrefill}
+        ticket={
+          activeTicket ??
+          (drawerMode === "ticket" ? (openTicket ?? tickets[0] ?? null) : null)
+        }
+        token={token}
+      />
 
-        <aside
-          aria-label="临床快捷工作区工具条"
-          className="sticky top-20 hidden h-fit w-12 shrink-0 flex-col items-center gap-1.5 rounded-xl border bg-card py-2 shadow-xs md:flex"
-          data-clinical-siderail
-        >
-          {siderailItems.map((item) => {
-            const Icon = item.icon
-            const active = drawerOpen && drawerMode === item.mode
-            return (
-              <Tooltip key={item.mode}>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      aria-label={item.label}
-                      aria-pressed={active}
-                      className="relative"
-                      disabled={item.disabled}
-                      onClick={() => toggleWorkspace(item.mode)}
-                      size="icon-sm"
-                      variant={active ? "default" : "ghost"}
-                    />
-                  }
-                >
-                  <Icon />
-                  {item.badge != null && item.badge > 0 && (
-                    <span className="absolute end-1 top-1 size-2 rounded-full bg-destructive" />
-                  )}
-                  {!drawerOpen &&
-                    drawerDirty &&
-                    drawerMode === item.mode && (
-                      <span
-                        aria-label="有未保存草稿"
-                        className="absolute end-1 bottom-1 size-1.5 rounded-full bg-warning-foreground"
-                        title="有未保存草稿，点击恢复"
-                      />
-                    )}
-                </TooltipTrigger>
-                <TooltipPopup side="left">{item.label}</TooltipPopup>
-              </Tooltip>
-            )
-          })}
-        </aside>
+      <aside
+        aria-label={translate("临床快捷工作区工具条")}
+        className="sticky top-20 hidden h-fit w-12 shrink-0 flex-col items-center gap-1.5 rounded-xl border bg-card py-2 shadow-xs md:flex"
+        data-clinical-siderail
+      >
+        {siderailItems.map((item) => {
+          const Icon = item.icon
+          const active = drawerOpen && drawerMode === item.mode
+          return (
+            <Tooltip key={item.mode}>
+              <TooltipTrigger
+                render={
+                  <Button
+                    aria-label={item.label}
+                    aria-pressed={active}
+                    className="relative"
+                    disabled={item.disabled}
+                    onClick={() => toggleWorkspace(item.mode)}
+                    size="icon-sm"
+                    variant={active ? "default" : "ghost"}
+                  />
+                }
+              >
+                <Icon />
+                {item.badge != null && item.badge > 0 && (
+                  <span className="absolute end-1 top-1 size-2 rounded-full bg-destructive" />
+                )}
+                {!drawerOpen && drawerDirty && drawerMode === item.mode && (
+                  <span
+                    aria-label={translate("有未保存草稿")}
+                    className="absolute end-1 bottom-1 size-1.5 rounded-full bg-warning-foreground"
+                    title={translate("有未保存草稿，点击恢复")}
+                  />
+                )}
+              </TooltipTrigger>
+              <TooltipPopup side="left">{item.label}</TooltipPopup>
+            </Tooltip>
+          )
+        })}
+      </aside>
     </div>
   )
 }

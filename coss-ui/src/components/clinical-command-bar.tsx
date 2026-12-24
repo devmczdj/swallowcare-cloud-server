@@ -36,11 +36,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Popover,
-  PopoverPopup,
-  PopoverTrigger,
-} from "@/components/ui/popover"
+import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   classifyTriageBucket,
@@ -54,6 +50,7 @@ import {
 import { formatAge, sanitizeDownloadFilename } from "@/lib/dashboard-data"
 import { AuthExpiredError } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
+import { translate } from "@/i18n"
 
 type LocationTriggerButtonProps = {
   activeOption?: ClinicalLocationOption
@@ -70,7 +67,7 @@ export function LocationTriggerButton({
       <TooltipTrigger
         render={
           <Button
-            aria-label="切换当前执业诊区"
+            aria-label={translate("切换当前执业诊区")}
             className="h-8 max-w-52 gap-1.5 px-2.5 text-xs sm:max-w-64"
             onClick={onClick}
             size="sm"
@@ -85,7 +82,7 @@ export function LocationTriggerButton({
         </Badge>
         <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
       </TooltipTrigger>
-      <TooltipPopup>切换执业诊区</TooltipPopup>
+      <TooltipPopup>{translate("切换执业诊区")}</TooltipPopup>
     </Tooltip>
   )
 }
@@ -116,9 +113,12 @@ function LocationDialogBody({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>选择执业诊区</DialogTitle>
+        <DialogTitle>{translate("选择执业诊区")}</DialogTitle>
         <DialogDescription>
-          当前账号：{displayName} · 切换后即时联动分诊队列、MDT 工单与患者速搜。
+          {translate(
+            "当前账号：{{displayName}}· 切换后即时联动分诊队列、MDT 工单与患者速搜。",
+            { displayName: displayName }
+          )}
         </DialogDescription>
       </DialogHeader>
 
@@ -126,17 +126,17 @@ function LocationDialogBody({
         <div className="relative">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            aria-label="搜索诊区、院区或工作站编号"
+            aria-label={translate("搜索诊区、院区或工作站编号")}
             autoFocus
             className="ps-8 pe-8"
             onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="搜索诊区、院区、MDT 分组或工位编号"
+            placeholder={translate("搜索诊区、院区、MDT 分组或工位编号")}
             size="sm"
             value={searchQuery}
           />
           {searchQuery && (
             <Button
-              aria-label="清空诊区搜索"
+              aria-label={translate("清空诊区搜索")}
               className="absolute end-1 top-1/2 -translate-y-1/2"
               onClick={() => setSearchQuery("")}
               size="icon-xs"
@@ -148,13 +148,13 @@ function LocationDialogBody({
         </div>
 
         <div
-          aria-label="可选执业诊区列表"
+          aria-label={translate("可选执业诊区列表")}
           className="max-h-64 space-y-1 overflow-y-auto rounded-lg border bg-muted/20 p-1.5"
           role="radiogroup"
         >
           {filtered.length === 0 ? (
             <p className="py-8 text-center text-xs text-muted-foreground">
-              未找到匹配的诊区或评估工作站。
+              {translate("未找到匹配的诊区或评估工作站。")}
             </p>
           ) : (
             filtered.map((option) => {
@@ -180,7 +180,9 @@ function LocationDialogBody({
                         : "border-muted-foreground/45 bg-background"
                     )}
                   >
-                    {checked && <span className="size-1.5 rounded-full bg-current" />}
+                    {checked && (
+                      <span className="size-1.5 rounded-full bg-current" />
+                    )}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
@@ -190,12 +192,16 @@ function LocationDialogBody({
                         </span>
                         {isCurrent && (
                           <Badge size="sm" variant="info">
-                            当前
+                            {translate("当前")}
                           </Badge>
                         )}
                       </div>
-                      <Badge className="shrink-0 tabular-nums" size="sm" variant="secondary">
-                        {option.count} 人
+                      <Badge
+                        className="shrink-0 tabular-nums"
+                        size="sm"
+                        variant="secondary"
+                      >
+                        {translate("{{count}}人", { count: option.count })}
                       </Badge>
                     </div>
                     <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
@@ -219,13 +225,17 @@ function LocationDialogBody({
               setDraftRemember(Boolean(nextChecked))
             }
           />
-          <span>记住我的执业诊区（下次登录默认沿用）</span>
+          <span>{translate("记住我的执业诊区（下次登录默认沿用）")}</span>
         </label>
       </DialogPanel>
 
       <DialogFooter>
-        <DialogClose render={<Button variant="outline" />}>取消</DialogClose>
-        <Button onClick={() => onConfirm(draftId, draftRemember)}>确认切换</Button>
+        <DialogClose render={<Button variant="outline" />}>
+          {translate("取消")}
+        </DialogClose>
+        <Button onClick={() => onConfirm(draftId, draftRemember)}>
+          {translate("确认切换")}
+        </Button>
       </DialogFooter>
     </>
   )
@@ -276,11 +286,17 @@ export function AppSwitcherMenu({
 }: AppSwitcherMenuProps) {
   const [open, setOpen] = useState(false)
 
-  const clinicalApps: Array<{ id: ViewId; label: string; icon: typeof Stethoscope }> = [
-    { id: "triage", label: "临床工作台", icon: Stethoscope },
-  ]
-  const adminApps: Array<{ id: ViewId; label: string; icon: typeof LayoutDashboard }> = [
-    { id: "overview", label: "平台数据中心", icon: LayoutDashboard },
+  const clinicalApps: Array<{
+    id: ViewId
+    label: string
+    icon: typeof Stethoscope
+  }> = [{ id: "triage", label: translate("临床工作台"), icon: Stethoscope }]
+  const adminApps: Array<{
+    id: ViewId
+    label: string
+    icon: typeof LayoutDashboard
+  }> = [
+    { id: "overview", label: translate("平台数据中心"), icon: LayoutDashboard },
   ]
   const clinicalActive = activeView === "triage" || activeView === "tickets"
   const dataCenterActive = !clinicalActive
@@ -296,9 +312,9 @@ export function AppSwitcherMenu({
         render={
           <Button
             aria-expanded={open}
-            aria-label="应用与工具切换"
+            aria-label={translate("应用与工具切换")}
             size="icon-sm"
-            title="应用与工具切换"
+            title={translate("应用与工具切换")}
             variant={open ? "secondary" : "ghost"}
           />
         }
@@ -309,12 +325,13 @@ export function AppSwitcherMenu({
         <div className="space-y-2">
           <div>
             <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-              临床与科研工作台
+              {translate("临床与科研工作台")}
             </p>
             <div className="space-y-0.5">
               {clinicalApps.map((item) => {
                 const Icon = item.icon
-                const active = item.id === "triage" ? clinicalActive : dataCenterActive
+                const active =
+                  item.id === "triage" ? clinicalActive : dataCenterActive
                 return (
                   <button
                     key={item.id}
@@ -325,7 +342,12 @@ export function AppSwitcherMenu({
                     onClick={() => trigger(() => onSelectView(item.id))}
                     type="button"
                   >
-                    <Icon className={cn("size-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
+                    <Icon
+                      className={cn(
+                        "size-3.5 shrink-0",
+                        active ? "text-primary" : "text-muted-foreground"
+                      )}
+                    />
                     <span className="flex-1 truncate">{item.label}</span>
                     {active && <Check className="size-3.5 text-primary" />}
                   </button>
@@ -337,12 +359,13 @@ export function AppSwitcherMenu({
           {isAdmin && (
             <div className="border-t pt-1.5">
               <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-                平台数据中心
+                {translate("平台数据中心")}
               </p>
               <div className="space-y-0.5">
                 {adminApps.map((item) => {
                   const Icon = item.icon
-                  const active = item.id === "overview" ? dataCenterActive : clinicalActive
+                  const active =
+                    item.id === "overview" ? dataCenterActive : clinicalActive
                   return (
                     <button
                       key={item.id}
@@ -353,7 +376,12 @@ export function AppSwitcherMenu({
                       onClick={() => trigger(() => onSelectView(item.id))}
                       type="button"
                     >
-                      <Icon className={cn("size-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
+                      <Icon
+                        className={cn(
+                          "size-3.5 shrink-0",
+                          active ? "text-primary" : "text-muted-foreground"
+                        )}
+                      />
                       <span className="flex-1 truncate">{item.label}</span>
                       {active && <Check className="size-3.5 text-primary" />}
                     </button>
@@ -365,7 +393,7 @@ export function AppSwitcherMenu({
 
           <div className="border-t pt-1.5">
             <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-              系统工具与帮助
+              {translate("系统工具与帮助")}
             </p>
             <div className="space-y-0.5">
               <a
@@ -373,7 +401,9 @@ export function AppSwitcherMenu({
                 href="/console/"
               >
                 <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="flex-1 truncate">旧版临床控制台 (/console/)</span>
+                <span className="flex-1 truncate">
+                  {translate("旧版临床控制台 (/console/)")}
+                </span>
               </a>
               <button
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent"
@@ -381,7 +411,9 @@ export function AppSwitcherMenu({
                 type="button"
               >
                 <CircleHelp className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="flex-1 truncate">使用引导与权限边界</span>
+                <span className="flex-1 truncate">
+                  {translate("使用引导与权限边界")}
+                </span>
               </button>
             </div>
           </div>
@@ -444,7 +476,9 @@ function ResearchExportBody({
       })
       if (result.recordCount === 0) {
         setEmptyHint(
-          "当前实测库暂无符合条件的可导出会话（演示种子会话已被排除）。如需验证导出格式，可取消勾选“排除模拟演示数据”后再导出。"
+          translate(
+            "当前实测库暂无符合条件的可导出会话（演示种子会话已被排除）。如需验证导出格式，可取消勾选“排除模拟演示数据”后再导出。"
+          )
         )
         return
       }
@@ -454,12 +488,17 @@ function ResearchExportBody({
           : result.content
       triggerFileDownload(body, result.contentType, result.filename)
       onNotice(
-        `已导出 ${result.recordCount} 条 0-PII 科研脱敏记录（${result.filename}）。`
+        translate(
+          "已导出 {{recordCount}} 条 0-PII 科研脱敏记录（{{filename}}）。",
+          { recordCount: result.recordCount, filename: result.filename }
+        )
       )
       onClose()
     } catch (reason) {
       const message =
-        reason instanceof Error ? reason.message : "科研脱敏导出失败。"
+        reason instanceof Error
+          ? reason.message
+          : translate("科研脱敏导出失败。")
       if (reason instanceof AuthExpiredError) {
         onClose()
         onAuthExpired(message)
@@ -474,20 +513,22 @@ function ResearchExportBody({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>科研脱敏数据包导出（0-PII）</DialogTitle>
+        <DialogTitle>{translate("科研脱敏数据包导出（0-PII）")}</DialogTitle>
         <DialogDescription>
-          按课题研究规范剥离姓名、手机号、OpenID 与院内病历号，仅保留匿名的 UUID 与生理标志物指标。
+          {translate(
+            "按课题研究规范剥离姓名、手机号、OpenID 与院内病历号，仅保留匿名的 UUID 与生理标志物指标。"
+          )}
         </DialogDescription>
       </DialogHeader>
 
       <DialogPanel className="space-y-4" scrollFade={false}>
         <div className="space-y-1.5">
-          <Label>导出文件格式</Label>
+          <Label>{translate("导出文件格式")}</Label>
           <div className="grid grid-cols-2 gap-2">
             {(
               [
-                ["csv", "CSV 表格（推荐 SPSS / Excel）"],
-                ["json", "JSON 结构化数据"],
+                ["csv", translate("CSV 表格（推荐 SPSS / Excel）")],
+                ["json", translate("JSON 结构化数据")],
               ] as const
             ).map(([value, label]) => (
               <button
@@ -520,10 +561,12 @@ function ResearchExportBody({
           />
           <div>
             <p className="font-medium text-foreground">
-              排除模拟演示数据（防污染科研数据集）
+              {translate("排除模拟演示数据（防污染科研数据集）")}
             </p>
             <p className="text-[11px] text-muted-foreground">
-              开启后仅导出真实上位机或临床验证记录；联调演示库若全为模拟种子，将提示无实测记录。
+              {translate(
+                "开启后仅导出真实上位机或临床验证记录；联调演示库若全为模拟种子，将提示无实测记录。"
+              )}
             </p>
           </div>
         </label>
@@ -531,7 +574,9 @@ function ResearchExportBody({
         <div className="flex items-start gap-2 rounded-lg border border-primary/15 bg-primary/5 p-3 text-[11px] leading-5 text-muted-foreground">
           <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
           <span>
-            隐私合规：导出结果包含来源水印（real_device / simulated / open_dataset）、离线与异常断电溯源列，不含任何明文 PII。
+            {translate(
+              "隐私合规：导出结果包含来源水印（real_device / simulated / open_dataset）、离线与异常断电溯源列，不含任何明文 PII。"
+            )}
           </span>
         </div>
 
@@ -555,10 +600,12 @@ function ResearchExportBody({
       </DialogPanel>
 
       <DialogFooter>
-        <DialogClose render={<Button variant="outline" />}>关闭</DialogClose>
+        <DialogClose render={<Button variant="outline" />}>
+          {translate("关闭")}
+        </DialogClose>
         <Button loading={loading} onClick={() => void handleExport()}>
           <Download />
-          立即导出 ({fmt.toUpperCase()})
+          {translate("立即导出 ({{v}})", { v: fmt.toUpperCase() })}
         </Button>
       </DialogFooter>
     </>
@@ -611,7 +658,9 @@ function isEditableTarget(target: EventTarget | null): boolean {
   )
 }
 
-function gradeBadgeVariant(grade: string): "error" | "warning" | "info" | "success" | "outline" {
+function gradeBadgeVariant(
+  grade: string
+): "error" | "warning" | "info" | "success" | "outline" {
   if (grade === "IV") return "error"
   if (grade === "III") return "warning"
   if (grade === "II") return "info"
@@ -649,7 +698,8 @@ export function GlobalPatientSearchDialog({
     : [
         ...recentPatients,
         ...pool.filter(
-          (patient) => !recentPatients.some((r) => r.patientId === patient.patientId)
+          (patient) =>
+            !recentPatients.some((r) => r.patientId === patient.patientId)
         ),
       ].slice(0, 8)
 
@@ -745,26 +795,29 @@ export function GlobalPatientSearchDialog({
   return (
     <>
       <Button
-        aria-label="全局患者速搜"
+        aria-label={translate("全局患者速搜")}
         className="h-8 gap-1.5 px-2 text-xs text-muted-foreground sm:px-2.5"
         onClick={openSearch}
         size="sm"
-        title="全局患者速搜 (/ 或 ⌘K)"
+        title={translate("全局患者速搜 (/ 或 ⌘K)")}
         variant="outline"
       >
         <Search className="size-3.5 shrink-0" />
-        <span className="hidden sm:inline">搜患者</span>
+        <span className="hidden sm:inline">{translate("搜患者")}</span>
         <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground md:inline">
           ⌘K
         </kbd>
       </Button>
 
       <CommandDialog onOpenChange={handleDialogOpenChange} open={open}>
-        <CommandDialogPopup aria-label="全局临床患者速搜" className="max-w-2xl">
+        <CommandDialogPopup
+          aria-label={translate("全局临床患者速搜")}
+          className="max-w-2xl"
+        >
           <div className="flex items-center gap-2 px-3 py-2.5">
             <Search className="size-4 shrink-0 text-muted-foreground" />
             <Input
-              aria-label="搜索患者编号、脱敏姓名、诊断或设备号"
+              aria-label={translate("搜索患者编号、脱敏姓名、诊断或设备号")}
               autoFocus
               className="flex-1"
               onChange={(event) => {
@@ -772,7 +825,9 @@ export function GlobalPatientSearchDialog({
                 setActiveIndex(0)
               }}
               onKeyDown={handleInputKeyDown}
-              placeholder="输入编号 (#1003)、姓名、诊断、设备或分级（支持空格多词筛选）"
+              placeholder={translate(
+                "输入编号 (#1003)、姓名、诊断、设备或分级（支持空格多词筛选）"
+              )}
               ref={inputRef}
               unstyled
               value={query}
@@ -787,12 +842,16 @@ export function GlobalPatientSearchDialog({
                 size="xs"
                 variant={scopeToLocation ? "default" : "outline"}
               >
-                {scopeToLocation ? `仅 ${activeLocationLabel}` : "全部权限患者"}
+                {scopeToLocation
+                  ? translate("仅 {{activeLocationLabel}}", {
+                      activeLocationLabel: activeLocationLabel,
+                    })
+                  : translate("全部权限患者")}
               </Button>
             )}
             {query && (
               <Button
-                aria-label="清空搜索"
+                aria-label={translate("清空搜索")}
                 onClick={() => {
                   setQuery("")
                   setActiveIndex(0)
@@ -809,25 +868,33 @@ export function GlobalPatientSearchDialog({
           <CommandPanel className="max-h-96 overflow-y-auto p-2">
             {!trimmedQuery && recentPatients.length > 0 && (
               <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
-                最近查看（{recentPatients.length}）与重点随访队列
+                {translate("最近查看（{{length}}）与重点随访队列", {
+                  length: recentPatients.length,
+                })}
               </p>
             )}
             {trimmedQuery && (
               <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
-                匹配患者 {searchResults.length} 位
+                {translate("匹配患者 {{length}}位", {
+                  length: searchResults.length,
+                })}
               </p>
             )}
             {searchResults.length === 0 ? (
               <p className="py-10 text-center text-xs text-muted-foreground">
-                未找到符合条件的患者，可切换“全部权限患者”或缩减关键词。
+                {translate(
+                  "未找到符合条件的患者，可切换“全部权限患者”或缩减关键词。"
+                )}
               </p>
             ) : (
               <div className="space-y-1" role="listbox">
                 {searchResults.map((patient, index) => {
                   const highlighted = index === clampedIndex
                   const isCurrent = patient.patientId === activePatientId
-                  const isRecent = !trimmedQuery && recentSet.has(patient.patientId)
-                  const isHighRisk = classifyTriageBucket(patient) === "high_risk"
+                  const isRecent =
+                    !trimmedQuery && recentSet.has(patient.patientId)
+                  const isHighRisk =
+                    classifyTriageBucket(patient) === "high_risk"
                   return (
                     <button
                       key={patient.patientId}
@@ -854,14 +921,24 @@ export function GlobalPatientSearchDialog({
                           <span className="text-sm font-semibold text-foreground">
                             {patient.maskedName}
                           </span>
-                          <Badge className="font-mono" size="sm" variant="outline">
+                          <Badge
+                            className="font-mono"
+                            size="sm"
+                            variant="outline"
+                          >
                             {patient.patientCode}
                           </Badge>
                           <span className="text-xs text-muted-foreground">
-                            {patient.gender} · {formatAge(patient.age)}
+                            {translate(patient.gender)} ·{" "}
+                            {formatAge(patient.age)}
                           </span>
-                          <Badge size="sm" variant={gradeBadgeVariant(patient.currentGrade)}>
-                            {patient.currentGrade} 级
+                          <Badge
+                            size="sm"
+                            variant={gradeBadgeVariant(patient.currentGrade)}
+                          >
+                            {translate("{{currentGrade}}级", {
+                              currentGrade: patient.currentGrade,
+                            })}
                           </Badge>
                           {patient.currentFois != null && (
                             <Badge size="sm" variant="secondary">
@@ -870,23 +947,30 @@ export function GlobalPatientSearchDialog({
                           )}
                           {isHighRisk && (
                             <Badge size="sm" variant="error">
-                              高危
+                              {translate("高危")}
                             </Badge>
                           )}
                           {isRecent && (
                             <Badge size="sm" variant="outline">
-                              最近查看
+                              {translate("最近查看")}
                             </Badge>
                           )}
                           {isCurrent && (
                             <Badge size="sm" variant="info">
-                              当前查看
+                              {translate("当前查看")}
                             </Badge>
                           )}
                         </div>
                         <p className="mt-1 truncate text-xs text-muted-foreground">
-                          {patient.diagnosis} · 设备 {patient.deviceSn || "未绑"}
-                          {patient.workstationId ? ` · 诊位 ${patient.workstationId}` : ""}
+                          {translate("{{diagnosis}}· 设备", {
+                            diagnosis: translate(patient.diagnosis),
+                          })}
+                          {patient.deviceSn || translate("未绑")}
+                          {patient.workstationId
+                            ? translate(" · 诊位 {{workstationId}}", {
+                                workstationId: patient.workstationId,
+                              })
+                            : ""}
                           {patient.mdtGroup ? ` · ${patient.mdtGroup}` : ""}
                         </p>
                       </div>
@@ -898,8 +982,12 @@ export function GlobalPatientSearchDialog({
           </CommandPanel>
 
           <CommandFooter>
-            <span>↑ / ↓ 选择患者 · Enter 打开工作区 · Esc 关闭</span>
-            <span className="font-mono">按 / 或 ⌘K 随时呼出</span>
+            <span>
+              {translate("↑ / ↓ 选择患者 · Enter 打开工作区 · Esc 关闭")}
+            </span>
+            <span className="font-mono">
+              {translate("按 / 或 ⌘K 随时呼出")}
+            </span>
           </CommandFooter>
         </CommandDialogPopup>
       </CommandDialog>

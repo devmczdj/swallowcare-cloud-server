@@ -51,6 +51,7 @@ import {
 } from "@/lib/clinical-data"
 import { AuthExpiredError } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
+import { translate } from "@/i18n"
 
 export type WorkspaceMode = "wst" | "vvst" | "prescription" | "ticket" | "queue"
 
@@ -80,66 +81,68 @@ type ClinicalWorkspaceDrawerProps = {
 }
 
 const CHOKING_ITEMS = [
-  { value: "none", label: "无呛咳（1次或2次稳妥咽下）" },
-  { value: "mild", label: "轻度呛咳 / 需分次（>=2次咽下）" },
-  { value: "frequent_incomplete", label: "频发呛咳 / 无法全部咽下" },
+  { value: "none", label: translate("无呛咳（1次或2次稳妥咽下）") },
+  { value: "mild", label: translate("轻度呛咳 / 需分次（>=2次咽下）") },
+  { value: "frequent_incomplete", label: translate("频发呛咳 / 无法全部咽下") },
 ] as const
 
 const IDDSI_LIQUID_ITEMS = [
-  { value: "0", label: "IDDSI 0 · 稀流质" },
-  { value: "1", label: "IDDSI 1 · 微稠流质" },
-  { value: "2", label: "IDDSI 2 · 轻度增稠" },
-  { value: "3", label: "IDDSI 3 · 中度增稠" },
-  { value: "4", label: "IDDSI 4 · 极稠流质" },
+  { value: "0", label: translate("IDDSI 0 · 稀流质") },
+  { value: "1", label: translate("IDDSI 1 · 微稠流质") },
+  { value: "2", label: translate("IDDSI 2 · 轻度增稠") },
+  { value: "3", label: translate("IDDSI 3 · 中度增稠") },
+  { value: "4", label: translate("IDDSI 4 · 极稠流质") },
 ] as const
 
 const IDDSI_FOOD_ITEMS = [
-  { value: "3", label: "IDDSI 3 · 浓稠流食" },
-  { value: "4", label: "IDDSI 4 · 细腻糊状食" },
-  { value: "5", label: "IDDSI 5 · 细碎湿软食" },
-  { value: "6", label: "IDDSI 6 · 软质一口食" },
-  { value: "7", label: "IDDSI 7 · 常规软食" },
+  { value: "3", label: translate("IDDSI 3 · 浓稠流食") },
+  { value: "4", label: translate("IDDSI 4 · 细腻糊状食") },
+  { value: "5", label: translate("IDDSI 5 · 细碎湿软食") },
+  { value: "6", label: translate("IDDSI 6 · 软质一口食") },
+  { value: "7", label: translate("IDDSI 7 · 常规软食") },
 ] as const
 
 const VOICE_PACK_ITEMS = [
-  { value: "cantonese", label: "粤语温和嘱咐语音" },
-  { value: "mandarin", label: "普通话清晰嘱咐语音" },
+  { value: "cantonese", label: translate("粤语温和嘱咐语音") },
+  { value: "mandarin", label: translate("普通话清晰嘱咐语音") },
 ] as const
 
 const MATRIX_VOLUMES = ["5ml", "10ml", "20ml"] as const
 const MATRIX_VISCOSITIES = ["iddsi0", "iddsi2", "iddsi4"] as const
 const MATRIX_LABELS: Record<(typeof MATRIX_VISCOSITIES)[number], string> = {
-  iddsi0: "0级稀液",
-  iddsi2: "2级微稠",
-  iddsi4: "4级浓稠",
+  iddsi0: translate("0级稀液"),
+  iddsi2: translate("2级微稠"),
+  iddsi4: translate("4级浓稠"),
 }
 const CELL_STATES = ["safe", "cough", "voice_change"] as const
 const CELL_LABELS: Record<(typeof CELL_STATES)[number], string> = {
-  safe: "安全",
-  cough: "呛咳",
-  voice_change: "湿音",
+  safe: translate("安全"),
+  cough: translate("呛咳"),
+  voice_change: translate("湿音"),
 }
 
 const MODE_META: Record<WorkspaceMode, { title: string; subtitle: string }> = {
   wst: {
-    title: "床旁量表录入",
-    subtitle: "对照患者评估面板录入量表，提交后实时计分回写病历。",
+    title: translate("床旁量表录入"),
+    subtitle: translate("对照患者评估面板录入量表，提交后实时计分回写病历。"),
   },
   vvst: {
-    title: "V-VST 与 FOIS 评估",
-    subtitle: "记录 3×3 容积黏度安全边界，支持一键带入 IDDSI 处方。",
+    title: translate("V-VST 与 FOIS 评估"),
+    subtitle: translate("记录 3×3 容积黏度安全边界，支持一键带入 IDDSI 处方。"),
   },
   prescription: {
-    title: "签发 IDDSI 康复处方",
-    subtitle: "同步生成长辈端通俗食谱与家属 200mL 增稠冲调配比。",
+    title: translate("签发 IDDSI 康复处方"),
+    subtitle: translate("同步生成长辈端通俗食谱与家属 200mL 增稠冲调配比。"),
   },
   ticket: {
-    title: "MDT 预警工单回访",
-    subtitle: "护师或医师回复将直接同步至家属端留言板并推进闭环。",
+    title: translate("MDT 预警工单回访"),
+    subtitle: translate("护师或医师回复将直接同步至家属端留言板并推进闭环。"),
   },
   queue: {
-    title: "查房患者队列",
-    subtitle: "在病历工作区内直接点选下一位患者，无需反复退回分诊页。",
+    title: translate("查房患者队列"),
+    subtitle: translate(
+      "在病历工作区内直接点选下一位患者，无需反复退回分诊页。"
+    ),
   },
 }
 
@@ -244,7 +247,9 @@ function DrawerBody({
   const [vvstLiquid, setVvstLiquid] = useState("2")
   const [vvstBolus, setVvstBolus] = useState("5")
   const [foisLevel, setFoisLevel] = useState("5")
-  const [vvstResult, setVvstResult] = useState<VvstFoisSubmitResult | null>(null)
+  const [vvstResult, setVvstResult] = useState<VvstFoisSubmitResult | null>(
+    null
+  )
 
   const [rxLiquid, setRxLiquid] = useState(
     String(prescriptionPrefill?.iddsiLiquidLevel ?? 2)
@@ -256,13 +261,18 @@ function DrawerBody({
   const [ctarSets, setCtarSets] = useState("3")
   const [ctarReps, setCtarReps] = useState("5")
   const [ctarHold, setCtarHold] = useState("5")
-  const [voicePack, setVoicePack] = useState<"cantonese" | "mandarin">("cantonese")
-  const [followupDate, setFollowupDate] = useState(() => defaultFollowupDateTime(7))
+  const [voicePack, setVoicePack] = useState<"cantonese" | "mandarin">(
+    "cantonese"
+  )
+  const [followupDate, setFollowupDate] = useState(() =>
+    defaultFollowupDateTime(7)
+  )
   const [doctorNote, setDoctorNote] = useState("")
   const [rxResult, setRxResult] = useState<PrescriptionIssueResult | null>(null)
 
   const [replyText, setReplyText] = useState(
-    ticket?.resolutionNote || "已电话联系照护者，请按最新增稠配比慢口喂食并观察呼吸声音。"
+    ticket?.resolutionNote ||
+      translate("已电话联系照护者，请按最新增稠配比慢口喂食并观察呼吸声音。")
   )
   const [closeTicket, setCloseTicket] = useState(false)
 
@@ -294,9 +304,14 @@ function DrawerBody({
       })
       clearDirty()
       setWstResult(result)
-      onSaved(`已保存洼田饮水试验：${result.wstGrade} 级（${result.gradeLabel}）。`)
+      onSaved(
+        translate("已保存洼田饮水试验：{{wstGrade}} 级（{{gradeLabel}}）。", {
+          wstGrade: result.wstGrade,
+          gradeLabel: result.gradeLabel,
+        })
+      )
     } catch (reason) {
-      handleRequestError(reason, "洼田饮水试验提交失败。")
+      handleRequestError(reason, translate("洼田饮水试验提交失败。"))
     } finally {
       setSubmitting(false)
     }
@@ -316,9 +331,13 @@ function DrawerBody({
       })
       clearDirty()
       setVvstResult(result)
-      onSaved(`已更新 V-VST 与 FOIS ${result.foisLevel} 级评估。`)
+      onSaved(
+        translate("已更新 V-VST 与 FOIS {{foisLevel}} 级评估。", {
+          foisLevel: result.foisLevel,
+        })
+      )
     } catch (reason) {
-      handleRequestError(reason, "V-VST 提交失败。")
+      handleRequestError(reason, translate("V-VST 提交失败。"))
     } finally {
       setSubmitting(false)
     }
@@ -343,9 +362,13 @@ function DrawerBody({
       })
       clearDirty()
       setRxResult(result)
-      onSaved(`已签发新处方 v${result.versionId}。`)
+      onSaved(
+        translate("已签发新处方 v{{versionId}}。", {
+          versionId: result.versionId,
+        })
+      )
     } catch (reason) {
-      handleRequestError(reason, "处方签发失败。")
+      handleRequestError(reason, translate("处方签发失败。"))
     } finally {
       setSubmitting(false)
     }
@@ -363,10 +386,16 @@ function DrawerBody({
       })
       clearDirty()
       onSaved(
-        `工单 ${ticket.alertCode} 已回复（${result.workflowStage === "CLOSED" ? "已闭环" : "跟进中"}）。`
+        translate("工单 {{code}} 已回复（{{status}}）。", {
+          code: ticket.alertCode,
+          status:
+            result.workflowStage === "CLOSED"
+              ? translate("已闭环")
+              : translate("跟进中"),
+        })
       )
     } catch (reason) {
-      handleRequestError(reason, "工单回复失败。")
+      handleRequestError(reason, translate("工单回复失败。"))
     } finally {
       setSubmitting(false)
     }
@@ -383,23 +412,24 @@ function DrawerBody({
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className="text-muted-foreground">
-            当前诊区：{activeLocationLabel || "全部诊区"}
+            {translate("当前诊区：")}
+            {activeLocationLabel || translate("全部诊区")}
           </span>
           <Badge size="sm" variant="secondary">
-            {filteredQueue.length} 位患者
+            {translate("{{length}}位患者", { length: filteredQueue.length })}
           </Badge>
         </div>
 
         <div className="relative">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
-            aria-label="筛选查房队列"
+            aria-label={translate("筛选查房队列")}
             className="ps-8"
             onChange={(event) => {
               setQueueQuery(event.target.value)
               setQueuePage(1)
             }}
-            placeholder="输入编号、脱敏姓名或诊断"
+            placeholder={translate("输入编号、脱敏姓名或诊断")}
             size="sm"
             type="search"
             value={queueQuery}
@@ -408,7 +438,7 @@ function DrawerBody({
 
         {pagedQueue.pageItems.length === 0 ? (
           <p className="py-8 text-center text-xs text-muted-foreground">
-            当前诊区下无匹配患者。
+            {translate("当前诊区下无匹配患者。")}
           </p>
         ) : (
           <div className="space-y-1.5">
@@ -440,17 +470,24 @@ function DrawerBody({
                         size="sm"
                         variant={highRisk ? "error" : "secondary"}
                       >
-                        {item.currentGrade} 级
+                        {translate("{{currentGrade}}级", {
+                          currentGrade: item.currentGrade,
+                        })}
                       </Badge>
                       {current && (
                         <Badge size="sm" variant="info">
-                          当前
+                          {translate("当前")}
                         </Badge>
                       )}
                     </div>
                     <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                      {item.diagnosis} · {item.deviceSn || "未绑"}
-                      {item.pendingTickets > 0 ? ` · 待办 ${item.pendingTickets}` : ""}
+                      {translate(item.diagnosis)} ·{" "}
+                      {item.deviceSn || translate("未绑")}
+                      {item.pendingTickets > 0
+                        ? translate(" · 待办 {{pendingTickets}}", {
+                            pendingTickets: item.pendingTickets,
+                          })
+                        : ""}
                     </p>
                   </div>
                 </button>
@@ -462,11 +499,15 @@ function DrawerBody({
         {pagedQueue.totalPages > 1 && (
           <div className="flex items-center justify-between border-t pt-2.5 text-xs text-muted-foreground">
             <span>
-              第 {pagedQueue.start}–{pagedQueue.end} / {pagedQueue.total} 位
+              {translate("第 {{start}}–{{end}}/ {{total}}位", {
+                start: pagedQueue.start,
+                end: pagedQueue.end,
+                total: pagedQueue.total,
+              })}
             </span>
             <div className="flex items-center gap-1">
               <Button
-                aria-label="上一页查房患者"
+                aria-label={translate("上一页查房患者")}
                 disabled={pagedQueue.page <= 1}
                 onClick={() => setQueuePage((p) => Math.max(1, p - 1))}
                 size="xs"
@@ -478,7 +519,7 @@ function DrawerBody({
                 {pagedQueue.page}/{pagedQueue.totalPages}
               </span>
               <Button
-                aria-label="下一页查房患者"
+                aria-label={translate("下一页查房患者")}
                 disabled={pagedQueue.page >= pagedQueue.totalPages}
                 onClick={() =>
                   setQueuePage((p) => Math.min(pagedQueue.totalPages, p + 1))
@@ -519,12 +560,12 @@ function DrawerBody({
             <TabsTab value="vvst">V-VST/FOIS</TabsTab>
             <TabsTab value="prescription">
               <Pill />
-              IDDSI 处方
+              {translate("IDDSI 处方")}
             </TabsTab>
             {ticket && (
               <TabsTab value="ticket">
                 <Ticket />
-                工单
+                {translate("工单")}
               </TabsTab>
             )}
           </TabsList>
@@ -543,8 +584,12 @@ function DrawerBody({
       {mode === "wst" && (
         <form className="clinical-form space-y-4" onSubmit={handleWstSubmit}>
           <div className="space-y-1.5">
-            <Label htmlFor="wst-elapsed">30mL 饮水耗时（秒）</Label>
-            <p className="text-[11px] text-muted-foreground">范围 0.1–120 秒</p>
+            <Label htmlFor="wst-elapsed">
+              {translate("30mL 饮水耗时（秒）")}
+            </Label>
+            <p className="text-[11px] text-muted-foreground">
+              {translate("范围 0.1–120 秒")}
+            </p>
             <ClinicalNumberInput
               id="wst-elapsed"
               max={120}
@@ -559,8 +604,10 @@ function DrawerBody({
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="wst-count">吞咽次数</Label>
-            <p className="text-[11px] text-muted-foreground">1–10 次整数</p>
+            <Label htmlFor="wst-count">{translate("吞咽次数")}</Label>
+            <p className="text-[11px] text-muted-foreground">
+              {translate("1–10 次整数")}
+            </p>
             <ClinicalNumberInput
               id="wst-count"
               max={10}
@@ -575,7 +622,7 @@ function DrawerBody({
             />
           </div>
           <div className="space-y-1.5">
-            <Label>呛咳表现</Label>
+            <Label>{translate("呛咳表现")}</Label>
             <Select
               items={[...CHOKING_ITEMS]}
               onValueChange={(value) => {
@@ -590,7 +637,7 @@ function DrawerBody({
               }}
               value={chokingLevel}
             >
-              <SelectTrigger aria-label="呛咳表现">
+              <SelectTrigger aria-label={translate("呛咳表现")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectPopup>
@@ -603,18 +650,26 @@ function DrawerBody({
             </Select>
           </div>
           <Button className="w-full" loading={submitting} type="submit">
-            提交 WST 并自动计级
+            {translate("提交 WST 并自动计级")}
           </Button>
           {wstResult && (
             <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs leading-5">
               <div className="flex items-center gap-2 font-semibold">
                 <CheckCircle2 className="size-4 text-primary" />
-                <span>洼田 {wstResult.wstGrade} 级</span>
+                <span>
+                  {translate("洼田 {{wstGrade}}级", {
+                    wstGrade: wstResult.wstGrade,
+                  })}
+                </span>
                 <Badge variant={wstResult.isAbnormal ? "warning" : "success"}>
-                  {wstResult.isAbnormal ? "建议关注" : "未见异常"}
+                  {wstResult.isAbnormal
+                    ? translate("建议关注")
+                    : translate("未见异常")}
                 </Badge>
               </div>
-              <p className="mt-1 text-muted-foreground">{wstResult.gradeLabel}</p>
+              <p className="mt-1 text-muted-foreground">
+                {wstResult.gradeLabel}
+              </p>
             </div>
           )}
         </form>
@@ -623,16 +678,23 @@ function DrawerBody({
       {mode === "vvst" && (
         <form className="clinical-form space-y-4" onSubmit={handleVvstSubmit}>
           <div className="space-y-2">
-            <Label>3×3 容积黏度试饮矩阵（点击单元格切换安全/呛咳/湿音）</Label>
+            <Label>
+              {translate(
+                "3×3 容积黏度试饮矩阵（点击单元格切换安全/呛咳/湿音）"
+              )}
+            </Label>
             <div className="overflow-x-auto rounded-lg border">
               <table className="w-full text-xs">
                 <thead className="border-b bg-muted/40">
                   <tr>
                     <th className="px-2 py-1.5 text-left font-medium text-muted-foreground">
-                      单口量
+                      {translate("单口量")}
                     </th>
                     {MATRIX_VISCOSITIES.map((vis) => (
-                      <th key={vis} className="px-2 py-1.5 text-center font-medium">
+                      <th
+                        key={vis}
+                        className="px-2 py-1.5 text-center font-medium"
+                      >
                         {MATRIX_LABELS[vis]}
                       </th>
                     ))}
@@ -641,7 +703,9 @@ function DrawerBody({
                 <tbody className="divide-y">
                   {MATRIX_VOLUMES.map((vol) => (
                     <tr key={vol}>
-                      <td className="px-2 py-1.5 font-mono font-medium">{vol}</td>
+                      <td className="px-2 py-1.5 font-mono font-medium">
+                        {vol}
+                      </td>
                       {MATRIX_VISCOSITIES.map((vis) => {
                         const state = matrix[vol]?.[vis] ?? "safe"
                         return (
@@ -686,7 +750,7 @@ function DrawerBody({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label>推荐液体稠度</Label>
+              <Label>{translate("推荐液体稠度")}</Label>
               <Select
                 items={[...IDDSI_LIQUID_ITEMS]}
                 onValueChange={(value) => {
@@ -697,7 +761,7 @@ function DrawerBody({
                 }}
                 value={vvstLiquid}
               >
-                <SelectTrigger aria-label="推荐液体稠度">
+                <SelectTrigger aria-label={translate("推荐液体稠度")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -710,7 +774,7 @@ function DrawerBody({
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="vvst-bolus">单口上限 (mL)</Label>
+              <Label htmlFor="vvst-bolus">{translate("单口上限 (mL)")}</Label>
               <ClinicalNumberInput
                 id="vvst-bolus"
                 max={20}
@@ -726,7 +790,9 @@ function DrawerBody({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="vvst-fois">FOIS 摄食分级（1–7 级）</Label>
+            <Label htmlFor="vvst-fois">
+              {translate("FOIS 摄食分级（1–7 级）")}
+            </Label>
             <ClinicalNumberInput
               id="vvst-fois"
               max={7}
@@ -741,13 +807,16 @@ function DrawerBody({
           </div>
 
           <Button className="w-full" loading={submitting} type="submit">
-            保存 V-VST 与 FOIS
+            {translate("保存 V-VST 与 FOIS")}
           </Button>
 
           {vvstResult?.prescriptionDraft && (
             <div className="space-y-2 rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs">
               <p className="font-medium text-foreground">
-                已生成处方建议：{vvstResult.prescriptionDraft.recommendedLabel}
+                {translate("已生成处方建议：{{recommendedLabel}}", {
+                  recommendedLabel:
+                    vvstResult.prescriptionDraft.recommendedLabel,
+                })}
               </p>
               <Button
                 className="w-full"
@@ -762,7 +831,7 @@ function DrawerBody({
                 type="button"
                 variant="outline"
               >
-                一键带入 IDDSI 处方
+                {translate("一键带入 IDDSI 处方")}
                 <ArrowRight />
               </Button>
             </div>
@@ -771,10 +840,13 @@ function DrawerBody({
       )}
 
       {mode === "prescription" && (
-        <form className="clinical-form space-y-3.5" onSubmit={handlePrescriptionSubmit}>
+        <form
+          className="clinical-form space-y-3.5"
+          onSubmit={handlePrescriptionSubmit}
+        >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label>液体 IDDSI 等级</Label>
+              <Label>{translate("液体 IDDSI 等级")}</Label>
               <Select
                 items={[...IDDSI_LIQUID_ITEMS]}
                 onValueChange={(value) => {
@@ -785,7 +857,7 @@ function DrawerBody({
                 }}
                 value={rxLiquid}
               >
-                <SelectTrigger aria-label="液体 IDDSI 等级">
+                <SelectTrigger aria-label={translate("液体 IDDSI 等级")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -798,7 +870,7 @@ function DrawerBody({
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>食物质地 IDDSI 等级</Label>
+              <Label>{translate("食物质地 IDDSI 等级")}</Label>
               <Select
                 items={[...IDDSI_FOOD_ITEMS]}
                 onValueChange={(value) => {
@@ -809,7 +881,7 @@ function DrawerBody({
                 }}
                 value={rxFood}
               >
-                <SelectTrigger aria-label="食物质地 IDDSI 等级">
+                <SelectTrigger aria-label={translate("食物质地 IDDSI 等级")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -825,7 +897,7 @@ function DrawerBody({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="rx-bolus">单口上限 (mL)</Label>
+              <Label htmlFor="rx-bolus">{translate("单口上限 (mL)")}</Label>
               <ClinicalNumberInput
                 id="rx-bolus"
                 max={20}
@@ -839,7 +911,7 @@ function DrawerBody({
               />
             </div>
             <div className="space-y-1.5">
-              <Label>语音提示音包</Label>
+              <Label>{translate("语音提示音包")}</Label>
               <Select
                 items={[...VOICE_PACK_ITEMS]}
                 onValueChange={(value) => {
@@ -850,7 +922,7 @@ function DrawerBody({
                 }}
                 value={voicePack}
               >
-                <SelectTrigger aria-label="语音提示音包">
+                <SelectTrigger aria-label={translate("语音提示音包")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -866,7 +938,7 @@ function DrawerBody({
 
           <div className="grid grid-cols-3 gap-2">
             <div className="space-y-1.5">
-              <Label htmlFor="rx-sets">CTAR 组/日</Label>
+              <Label htmlFor="rx-sets">{translate("CTAR 组/日")}</Label>
               <ClinicalNumberInput
                 id="rx-sets"
                 max={6}
@@ -880,7 +952,7 @@ function DrawerBody({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="rx-reps">次/组</Label>
+              <Label htmlFor="rx-reps">{translate("次/组")}</Label>
               <ClinicalNumberInput
                 id="rx-reps"
                 max={15}
@@ -894,7 +966,7 @@ function DrawerBody({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="rx-hold">保持(s)</Label>
+              <Label htmlFor="rx-hold">{translate("保持(s)")}</Label>
               <ClinicalNumberInput
                 id="rx-hold"
                 max={15}
@@ -910,7 +982,7 @@ function DrawerBody({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="rx-followup">计划复诊时间</Label>
+            <Label htmlFor="rx-followup">{translate("计划复诊时间")}</Label>
             <Input
               id="rx-followup"
               onChange={(event) => {
@@ -923,34 +995,45 @@ function DrawerBody({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="rx-note">临床医嘱说明</Label>
+            <Label htmlFor="rx-note">{translate("临床医嘱说明")}</Label>
             <Textarea
               id="rx-note"
               onChange={(event) => {
                 markDirty()
                 setDoctorNote(event.target.value)
               }}
-              placeholder="如：餐后保持直立坐位 30 分钟，配合口腔清洁"
+              placeholder={translate(
+                "如：餐后保持直立坐位 30 分钟，配合口腔清洁"
+              )}
               rows={2}
               value={doctorNote}
             />
           </div>
 
           <Button className="w-full" loading={submitting} type="submit">
-            签发新版本处方并同步四域
+            {translate("签发新版本处方并同步四域")}
           </Button>
 
           {rxResult && (
             <div className="space-y-1 rounded-lg border border-success/25 bg-success/8 p-3 text-xs leading-5">
               <p className="font-semibold text-success-foreground">
-                处方 v{rxResult.versionId} 已签发（{rxResult.signedBy}）
+                {translate("处方 v{{versionId}}已签发（{{signedBy}}）", {
+                  versionId: rxResult.versionId,
+                  signedBy: rxResult.signedBy,
+                })}
               </p>
               {rxResult.elderlyHeadline && (
-                <p>长辈端提示：{rxResult.elderlyHeadline}</p>
+                <p>
+                  {translate("长辈端提示：{{elderlyHeadline}}", {
+                    elderlyHeadline: rxResult.elderlyHeadline,
+                  })}
+                </p>
               )}
               {rxResult.familyScoops && (
                 <p className="text-muted-foreground">
-                  家属 200mL 冲调：{rxResult.familyScoops}
+                  {translate("家属 200mL 冲调：{{familyScoops}}", {
+                    familyScoops: rxResult.familyScoops,
+                  })}
                 </p>
               )}
             </div>
@@ -967,11 +1050,15 @@ function DrawerBody({
                 {formatMdtStage(ticket.workflowStage).label}
               </Badge>
             </div>
-            <p className="mt-1 font-medium text-foreground">{ticket.titleDoctor}</p>
+            <p className="mt-1 font-medium text-foreground">
+              {ticket.titleDoctor}
+            </p>
             <p className="mt-1 text-muted-foreground">{ticket.detailText}</p>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ticket-reply">护师 / 医师回访回复</Label>
+            <Label htmlFor="ticket-reply">
+              {translate("护师 / 医师回访回复")}
+            </Label>
             <Textarea
               id="ticket-reply"
               minLength={1}
@@ -994,10 +1081,10 @@ function DrawerBody({
               }}
               type="checkbox"
             />
-            <span>回复后直接将本工单标记为已闭环</span>
+            <span>{translate("回复后直接将本工单标记为已闭环")}</span>
           </label>
           <Button className="w-full" loading={submitting} type="submit">
-            发送回访留言
+            {translate("发送回访留言")}
           </Button>
         </form>
       )}
@@ -1020,11 +1107,14 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
       const activeEl = document.activeElement
       const nestedModal =
         activeEl instanceof HTMLElement
-          ? activeEl.closest('[role="dialog"], [role="alertdialog"], [role="listbox"]')
+          ? activeEl.closest(
+              '[role="dialog"], [role="alertdialog"], [role="listbox"]'
+            )
           : null
-      const drawer = activeEl instanceof HTMLElement
-        ? activeEl.closest("[data-clinical-drawer]")
-        : null
+      const drawer =
+        activeEl instanceof HTMLElement
+          ? activeEl.closest("[data-clinical-drawer]")
+          : null
       if (
         nestedModal instanceof HTMLElement &&
         nestedModal !== drawer &&
@@ -1067,7 +1157,7 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
     <>
       {open && !isWide && (
         <button
-          aria-label="收起临床工作区"
+          aria-label={translate("收起临床工作区")}
           className="fixed inset-0 z-40 bg-foreground/20 backdrop-blur-[1px]"
           onClick={hideOrClose}
           type="button"
@@ -1090,7 +1180,9 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
         <div className="flex items-start justify-between gap-2 border-b pb-3">
           <div>
             <p className="text-[11px] font-medium text-muted-foreground">
-              {props.patientLabel} · 临床工作区
+              {translate("{{patientLabel}}· 临床工作区", {
+                patientLabel: props.patientLabel,
+              })}
             </p>
             <h2 className="mt-0.5 text-sm font-semibold">{meta.title}</h2>
             <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
@@ -1100,29 +1192,37 @@ export function ClinicalWorkspaceDrawer(props: ClinicalWorkspaceDrawerProps) {
           <div className="flex shrink-0 items-center gap-0.5">
             {props.onHide && (
               <Button
-                aria-label="暂存并收起工作区"
+                aria-label={translate("暂存并收起工作区")}
                 onClick={props.onHide}
                 size="icon-xs"
-                title="暂存收起（保留草稿）"
+                title={translate("暂存收起（保留草稿）")}
                 variant="ghost"
               >
                 <ArrowRight />
               </Button>
             )}
             <Button
-              aria-label={expanded ? "恢复标准宽度" : "展开宽屏工作区"}
+              aria-label={
+                expanded
+                  ? translate("恢复标准宽度")
+                  : translate("展开宽屏工作区")
+              }
               onClick={() => setExpanded((prev) => !prev)}
               size="icon-xs"
-              title={expanded ? "恢复标准宽度" : "展开宽屏工作区"}
+              title={
+                expanded
+                  ? translate("恢复标准宽度")
+                  : translate("展开宽屏工作区")
+              }
               variant="ghost"
             >
               {expanded ? <Minimize2 /> : <Maximize2 />}
             </Button>
             <Button
-              aria-label="关闭临床工作区"
+              aria-label={translate("关闭临床工作区")}
               onClick={onClose}
               size="icon-xs"
-                title="关闭并丢弃草稿"
+              title={translate("关闭并丢弃草稿")}
               variant="ghost"
             >
               <X />

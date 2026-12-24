@@ -10,10 +10,12 @@ import {
   requestJson,
   text,
 } from "./live-data.ts"
+import { translate } from "../i18n.ts"
 
 export type AlertLevel = "red" | "yellow" | "normal"
 export type TriageQueueTab = "high_risk" | "attention" | "stable" | "all"
-export type MdtStageFilter = "ALL" | "WAIT_SLP" | "WAIT_DOCTOR" | "WAIT_NURSE" | "CLOSED"
+export type MdtStageFilter =
+  "ALL" | "WAIT_SLP" | "WAIT_DOCTOR" | "WAIT_NURSE" | "CLOSED"
 
 export type TriagePatient = {
   patientId: number
@@ -386,7 +388,8 @@ export type TicketReplyResult = {
   workflowStage: string
 }
 
-export type TriageSortKey = "default" | "grade" | "smoothRate" | "suspected" | "tickets"
+export type TriageSortKey =
+  "default" | "grade" | "smoothRate" | "suspected" | "tickets"
 export type SortDirection = "asc" | "desc"
 export type TriageQuickFilter = "electrode" | "shutdown" | "offline" | "tickets"
 
@@ -435,10 +438,17 @@ export type ResearchExportResult = {
   recordCount: number
 }
 
-export const RULE_AI_CATEGORIES = new Set(["delay", "wet_voice", "wet_cough", "artifact"])
+export const RULE_AI_CATEGORIES = new Set([
+  "delay",
+  "wet_voice",
+  "wet_cough",
+  "artifact",
+])
 
 export function isClinicianRole(role: string): boolean {
-  return role === "doctor" || role === "slp" || role === "nurse" || role === "admin"
+  return (
+    role === "doctor" || role === "slp" || role === "nurse" || role === "admin"
+  )
 }
 
 export function isProfessionalReviewer(role: string): boolean {
@@ -451,13 +461,13 @@ export function canReviewWaveform(role: string): boolean {
 
 export function formatClinicalRole(role: string): string {
   const map: Record<string, string> = {
-    admin: "平台管理员",
-    doctor: "康复医师",
-    slp: "言语治疗师",
-    nurse: "延续护师",
-    researcher: "科研人员",
-    patient: "患者",
-    family: "家属",
+    admin: translate("平台管理员"),
+    doctor: translate("康复医师"),
+    slp: translate("言语治疗师"),
+    nurse: translate("延续护师"),
+    researcher: translate("科研人员"),
+    patient: translate("患者"),
+    family: translate("家属"),
   }
   return map[role] ?? role
 }
@@ -471,7 +481,9 @@ export function defaultFollowupDateTime(daysAhead = 7): string {
     day: "2-digit",
   }).formatToParts(target)
   const map = Object.fromEntries(
-    parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value])
+    parts
+      .filter((part) => part.type !== "literal")
+      .map((part) => [part.type, part.value])
   )
   return `${map.year ?? "2026"}-${map.month ?? "12"}-${map.day ?? "18"} 09:00`
 }
@@ -511,9 +523,25 @@ const LOCATION_REMEMBER_KEY = "swallowcare.cossUi.locationRemember"
 const LOCATION_OWNER_KEY = "swallowcare.cossUi.locationOwner"
 const RECENT_PATIENTS_KEY = "swallowcare.cossUi.recentPatients"
 const TRIAGE_VIEW_KEY = "swallowcare.cossUi.triageView"
-const TRIAGE_QUEUE_TABS: TriageQueueTab[] = ["all", "high_risk", "attention", "stable"]
-const TRIAGE_SORT_KEYS: TriageSortKey[] = ["default", "grade", "smoothRate", "suspected", "tickets"]
-const TRIAGE_QUICK_FILTERS: TriageQuickFilter[] = ["electrode", "shutdown", "offline", "tickets"]
+const TRIAGE_QUEUE_TABS: TriageQueueTab[] = [
+  "all",
+  "high_risk",
+  "attention",
+  "stable",
+]
+const TRIAGE_SORT_KEYS: TriageSortKey[] = [
+  "default",
+  "grade",
+  "smoothRate",
+  "suspected",
+  "tickets",
+]
+const TRIAGE_QUICK_FILTERS: TriageQuickFilter[] = [
+  "electrode",
+  "shutdown",
+  "offline",
+  "tickets",
+]
 
 const GRADE_RANK: Record<string, number> = {
   IV: 4,
@@ -629,8 +657,8 @@ export function buildClinicalLocations(
   const options: ClinicalLocationOption[] = [
     {
       id: "all",
-      label: "全部诊区",
-      subtitle: "当前账号权限内全部随访患者",
+      label: translate("全部诊区"),
+      subtitle: translate("当前账号权限内全部随访患者"),
       count: patients.length,
     },
   ]
@@ -664,7 +692,7 @@ export function buildClinicalLocations(
       options.push({
         id: `hospital:${name}`,
         label: name,
-        subtitle: "协作院区 / 机构",
+        subtitle: translate("协作院区 / 机构"),
         count,
       })
     }
@@ -676,10 +704,13 @@ export function buildClinicalLocations(
       ? meta.mdtGroup
         ? `${meta.hospitalName} · ${meta.mdtGroup}`
         : meta.hospitalName
-      : meta.mdtGroup || "科室评估工作站"
+      : meta.mdtGroup || translate("科室评估工作站")
     options.push({
       id: `ws:${wsId}`,
-      label: hospitalCounts.size > 1 ? `诊位 · ${wsId}` : `评估诊位 · ${wsId}`,
+      label:
+        hospitalCounts.size > 1
+          ? translate("诊位 · {{wsId}}", { wsId: wsId })
+          : translate("评估诊位 · {{wsId}}", { wsId: wsId }),
       subtitle,
       count: meta.count,
     })
@@ -702,7 +733,7 @@ export function buildClinicalLocations(
       options.push({
         id: `mdt:${group}`,
         label: group,
-        subtitle: meta.hospitalName || "MDT 诊疗组",
+        subtitle: meta.hospitalName || translate("MDT 诊疗组"),
         count: meta.count,
       })
     }
@@ -717,7 +748,8 @@ export function filterLocationsByQuery(
   const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   if (!tokens.length) return options
   return options.filter((option) => {
-    const haystack = `${option.label} ${option.subtitle} ${option.id}`.toLowerCase()
+    const haystack =
+      `${option.label} ${option.subtitle} ${option.id}`.toLowerCase()
     return tokens.every((token) => haystack.includes(token))
   })
 }
@@ -756,20 +788,20 @@ export function formatMdtStage(stage: string): {
   label: string
   tone: "error" | "warning" | "info" | "success" | "outline"
 } {
-  if (stage === "WAIT_DOCTOR") return { label: "待医师处置", tone: "error" }
-  if (stage === "WAIT_SLP") return { label: "待 SLP 复核", tone: "warning" }
-  if (stage === "WAIT_NURSE") return { label: "待护师回访", tone: "info" }
-  if (stage === "CLOSED") return { label: "已闭环", tone: "success" }
-  return { label: stage || "未知阶段", tone: "outline" }
+  if (stage === "WAIT_DOCTOR")
+    return { label: translate("待医师处置"), tone: "error" }
+  if (stage === "WAIT_SLP")
+    return { label: translate("待 SLP 复核"), tone: "warning" }
+  if (stage === "WAIT_NURSE")
+    return { label: translate("待护师回访"), tone: "info" }
+  if (stage === "CLOSED") return { label: translate("已闭环"), tone: "success" }
+  return { label: stage || translate("未知阶段"), tone: "outline" }
 }
 
 export function isLocationRemembered(username?: string): boolean {
   if (typeof localStorage === "undefined") return false
   try {
-    if (
-      username &&
-      localStorage.getItem(LOCATION_OWNER_KEY) !== username
-    ) {
+    if (username && localStorage.getItem(LOCATION_OWNER_KEY) !== username) {
       return false
     }
     return localStorage.getItem(LOCATION_REMEMBER_KEY) === "1"
@@ -898,7 +930,10 @@ export function readTriageViewState(): Partial<TriageViewState> {
     if (parsed.sortDir === "asc" || parsed.sortDir === "desc") {
       next.sortDir = parsed.sortDir
     }
-    if (typeof parsed.pageSize === "number" && [8, 20, 50].includes(parsed.pageSize)) {
+    if (
+      typeof parsed.pageSize === "number" &&
+      [8, 20, 50].includes(parsed.pageSize)
+    ) {
       next.pageSize = parsed.pageSize
     }
     if (Number.isInteger(parsed.page) && (parsed.page as number) > 0) {
@@ -977,17 +1012,22 @@ function normalizeAlertLevel(value: unknown): AlertLevel {
   return "normal"
 }
 
-function normalizeTriagePatient(item: Record<string, unknown>): TriagePatient | null {
+function normalizeTriagePatient(
+  item: Record<string, unknown>
+): TriagePatient | null {
   const patientId = numberOrNull(item.patient_id ?? item.patientId)
   if (patientId === null) return null
   return {
     patientId: Math.round(patientId),
     patientCode: text(item.patient_code ?? item.patientCode, `#${patientId}`),
-    maskedName: text(item.masked_name ?? item.maskedName, "未登记"),
-    surnameBadge: text(item.surname_badge ?? item.surnameBadge, "患"),
+    maskedName: text(item.masked_name ?? item.maskedName, translate("未登记")),
+    surnameBadge: text(
+      item.surname_badge ?? item.surnameBadge,
+      translate("患")
+    ),
     gender: text(item.gender, "—"),
     age: numberOrNull(item.age),
-    diagnosis: text(item.diagnosis, "待补充诊断"),
+    diagnosis: text(item.diagnosis, translate("待补充诊断")),
     hospitalName: text(item.hospital_name ?? item.hospitalName),
     mdtGroup: text(item.mdt_group ?? item.mdtGroup),
     currentGrade: text(item.current_grade ?? item.currentGrade, "—"),
@@ -995,14 +1035,22 @@ function normalizeTriagePatient(item: Record<string, unknown>): TriagePatient | 
     deviceSn: text(item.device_sn ?? item.deviceSn),
     workstationId: text(item.workstation_id ?? item.workstationId),
     deviceOnline: text(item.device_online ?? item.deviceOnline, "offline"),
-    pendingTickets: Math.round(number(item.pending_tickets ?? item.pendingTickets)),
-    latestSessionId: numberOrNull(item.latest_session_id ?? item.latestSessionId),
-    latestSmoothPct: numberOrNull(item.latest_smooth_pct ?? item.latestSmoothPct),
+    pendingTickets: Math.round(
+      number(item.pending_tickets ?? item.pendingTickets)
+    ),
+    latestSessionId: numberOrNull(
+      item.latest_session_id ?? item.latestSessionId
+    ),
+    latestSmoothPct: numberOrNull(
+      item.latest_smooth_pct ?? item.latestSmoothPct
+    ),
     latestSyncStatus: text(item.latest_sync_status ?? item.latestSyncStatus),
     latestAbnormalShutdown: boolean(
       item.latest_abnormal_shutdown ?? item.latestAbnormalShutdown
     ),
-    latestIsSimulated: boolean(item.latest_is_simulated ?? item.latestIsSimulated),
+    latestIsSimulated: boolean(
+      item.latest_is_simulated ?? item.latestIsSimulated
+    ),
     latestDataOrigin: text(item.latest_data_origin ?? item.latestDataOrigin),
     latestWatermarkLabel: text(
       item.latest_watermark_label ?? item.latestWatermarkLabel
@@ -1010,7 +1058,9 @@ function normalizeTriagePatient(item: Record<string, unknown>): TriagePatient | 
     maxImpedanceKohm: numberOrNull(
       item.max_impedance_kohm ?? item.maxImpedanceKohm
     ),
-    electrodeDetached: boolean(item.electrode_detached ?? item.electrodeDetached),
+    electrodeDetached: boolean(
+      item.electrode_detached ?? item.electrodeDetached
+    ),
     pendingSyncCount: Math.round(
       number(item.pending_sync_count ?? item.pendingSyncCount)
     ),
@@ -1031,17 +1081,20 @@ function normalizeTriagePatient(item: Record<string, unknown>): TriagePatient | 
 }
 
 export async function fetchTriage(token: string): Promise<TriagePayload> {
-  const payload = await requestJson("/api/v1/hospital/triage?daily_monitoring=true", {
-    token,
-    cache: "no-store",
-  })
-  if (!isRecord(payload)) throw new Error("分诊队列返回格式不正确。")
+  const payload = await requestJson(
+    "/api/v1/hospital/triage?daily_monitoring=true",
+    {
+      token,
+      cache: "no-store",
+    }
+  )
+  if (!isRecord(payload)) throw new Error(translate("分诊队列返回格式不正确。"))
   const clinicianRaw = isRecord(payload.clinician) ? payload.clinician : {}
   const kpiRaw = isRecord(payload.kpi) ? payload.kpi : {}
   const patientsRaw = Array.isArray(payload.patients) ? payload.patients : []
   return {
     clinician: {
-      displayName: text(clinicianRaw.display_name, "医护成员"),
+      displayName: text(clinicianRaw.display_name, translate("医护成员")),
       role: text(clinicianRaw.role),
       hospitalName: text(clinicianRaw.hospital_name),
       mdtGroup: text(clinicianRaw.mdt_group),
@@ -1075,19 +1128,21 @@ export async function fetchPatientAssessment(
     allowNotFound: true,
   })
   if (payload === null) return null
-  if (!isRecord(payload)) throw new Error("患者评估数据格式不正确。")
+  if (!isRecord(payload)) throw new Error(translate("患者评估数据格式不正确。"))
   const qualityRaw = isRecord(payload.quality_gate) ? payload.quality_gate : {}
   const pdfRaw = isRecord(payload.pdf_archive) ? payload.pdf_archive : null
   const finalRaw = isRecord(payload.final_report) ? payload.final_report : null
   const rxPreviewRaw = isRecord(payload.recommended_prescription_preview)
     ? payload.recommended_prescription_preview
     : null
-  const biomarkersRaw = Array.isArray(payload.biomarkers) ? payload.biomarkers : []
+  const biomarkersRaw = Array.isArray(payload.biomarkers)
+    ? payload.biomarkers
+    : []
   return {
     sessionId: Math.round(number(payload.session_id)),
     sessionCode: text(payload.session_code, "—"),
     patientCode: text(payload.patient_code, `#${patientId}`),
-    maskedName: text(payload.masked_name, "未登记"),
+    maskedName: text(payload.masked_name, translate("未登记")),
     diagnosis: text(payload.diagnosis, "—"),
     swallowGrade: text(payload.swallow_grade, "—"),
     safetyScore: numberOrNull(payload.safety_score),
@@ -1100,12 +1155,14 @@ export async function fetchPatientAssessment(
     isSimulated: boolean(payload.is_simulated),
     dataOrigin: text(payload.data_origin),
     watermarkLabel: text(payload.watermark_label),
-    serverReceivedAt: formatBeijingDateTime(text(payload.server_received_at, "—")),
-    aiReviewBadge: text(payload.ai_review_badge, "待复核"),
+    serverReceivedAt: formatBeijingDateTime(
+      text(payload.server_received_at, "—")
+    ),
+    aiReviewBadge: text(payload.ai_review_badge, translate("待复核")),
     conclusionHeadline: text(payload.conclusion_headline),
     biomarkers: biomarkersRaw.filter(isRecord).map((item) => ({
       key: text(item.key),
-      label: text(item.label, "指标"),
+      label: text(item.label, translate("指标")),
       value: numberOrNull(item.value),
       unit: text(item.unit),
       normalRule: text(item.normal_rule),
@@ -1176,16 +1233,21 @@ export async function fetchPatientProfile(
   token: string,
   patientId: number
 ): Promise<PatientProfile> {
-  const payload = await requestJson(`/api/v1/hospital/patients/${patientId}/profile`, {
-    token,
-    cache: "no-store",
-  })
+  const payload = await requestJson(
+    `/api/v1/hospital/patients/${patientId}/profile`,
+    {
+      token,
+      cache: "no-store",
+    }
+  )
   if (!isRecord(payload) || !isRecord(payload.patient)) {
-    throw new Error("患者临床档案格式不正确。")
+    throw new Error(translate("患者临床档案格式不正确。"))
   }
   const p = payload.patient
   const scalesRaw = isRecord(payload.five_scales) ? payload.five_scales : {}
-  const adherenceRaw = isRecord(payload.home_adherence) ? payload.home_adherence : {}
+  const adherenceRaw = isRecord(payload.home_adherence)
+    ? payload.home_adherence
+    : {}
   const rxListRaw = Array.isArray(payload.prescription_history)
     ? payload.prescription_history
     : []
@@ -1196,7 +1258,7 @@ export async function fetchPatientProfile(
     patient: {
       patientId: Math.round(number(p.patient_id, patientId)),
       patientCode: text(p.patient_code, `#${patientId}`),
-      maskedName: text(p.masked_name, "未登记"),
+      maskedName: text(p.masked_name, translate("未登记")),
       gender: text(p.gender, "—"),
       age: numberOrNull(p.age),
       diagnosis: text(p.diagnosis, "—"),
@@ -1222,14 +1284,14 @@ export async function fetchPatientProfile(
       iddsiFood: text(rx.iddsi_food, "—"),
       bolusLimitMl: Math.round(number(rx.bolus_limit_ml, 5)),
       ctar: text(rx.ctar, "—"),
-      signedBy: text(rx.signed_by, "待医师签名"),
+      signedBy: text(rx.signed_by, translate("待医师签名")),
       isActive: boolean(rx.is_active),
       createdAt: formatBeijingDateTime(text(rx.created_at, "—")),
     })),
     sessionHistory: sessionListRaw.filter(isRecord).map((row) => ({
       sessionId: Math.round(number(row.session_id)),
       sessionCode: text(row.session_code, "—"),
-      mealLabel: text(row.meal_label, "常规评估"),
+      mealLabel: text(row.meal_label, translate("常规评估")),
       startedAt: formatBeijingDateTime(text(row.started_at, "—")),
       swallowGrade: text(row.swallow_grade, "—"),
       safetyScore: numberOrNull(row.safety_score),
@@ -1250,7 +1312,9 @@ function normalizeNumericChannels(raw: unknown): Record<string, number[]> {
   const out: Record<string, number[]> = {}
   for (const [key, value] of Object.entries(raw)) {
     if (!Array.isArray(value)) continue
-    out[key] = value.map((entry) => (typeof entry === "number" ? entry : Number(entry)))
+    out[key] = value.map((entry) =>
+      typeof entry === "number" ? entry : Number(entry)
+    )
   }
   return out
 }
@@ -1264,8 +1328,10 @@ export async function fetchSessionWaveforms(
     `/api/v1/hospital/sessions/${sessionId}/waveforms?professional=${professional ? "true" : "false"}`,
     { token, cache: "no-store" }
   )
-  if (!isRecord(payload)) throw new Error("波形数据格式不正确。")
-  const specsRaw = Array.isArray(payload.channel_specs) ? payload.channel_specs : []
+  if (!isRecord(payload)) throw new Error(translate("波形数据格式不正确。"))
+  const specsRaw = Array.isArray(payload.channel_specs)
+    ? payload.channel_specs
+    : []
   const clipsRaw = Array.isArray(payload.clips) ? payload.clips : []
   return {
     sessionId: Math.round(number(payload.session_id, sessionId)),
@@ -1325,12 +1391,15 @@ export async function submitWaveformReview(
   clipId: number,
   body: WaveformReviewPayload
 ): Promise<WaveformReviewResult> {
-  const payload = await requestJson(`/api/v1/hospital/waveforms/${clipId}/review`, {
-    method: "POST",
-    token,
-    body: JSON.stringify(body),
-  })
-  if (!isRecord(payload)) throw new Error("复核提交返回格式不正确。")
+  const payload = await requestJson(
+    `/api/v1/hospital/waveforms/${clipId}/review`,
+    {
+      method: "POST",
+      token,
+      body: JSON.stringify(body),
+    }
+  )
+  if (!isRecord(payload)) throw new Error(translate("复核提交返回格式不正确。"))
   return {
     clipId: Math.round(number(payload.clip_id, clipId)),
     reviewStatus: text(payload.review_status),
@@ -1351,7 +1420,7 @@ export async function fetchReviewAudit(
   if (!Array.isArray(payload)) return []
   return payload.filter(isRecord).map((row) => ({
     id: Math.round(number(row.id)),
-    reviewerName: text(row.reviewer_name, "医护人员"),
+    reviewerName: text(row.reviewer_name, translate("医护人员")),
     createdAt: formatBeijingDateTime(text(row.created_at, "—")),
     clipCode: text(row.clip_code, "—"),
     fromStatus: text(row.from_status, "—"),
@@ -1366,12 +1435,15 @@ export async function submitSessionFinalSignoff(
   sessionId: number,
   body: SessionFinalSignoffPayload
 ): Promise<SessionFinalSignoffResult> {
-  const payload = await requestJson(`/api/v1/hospital/sessions/${sessionId}/final`, {
-    method: "POST",
-    token,
-    body: JSON.stringify(body),
-  })
-  if (!isRecord(payload)) throw new Error("定稿签发返回格式不正确。")
+  const payload = await requestJson(
+    `/api/v1/hospital/sessions/${sessionId}/final`,
+    {
+      method: "POST",
+      token,
+      body: JSON.stringify(body),
+    }
+  )
+  if (!isRecord(payload)) throw new Error(translate("定稿签发返回格式不正确。"))
   return {
     auditId: Math.round(number(payload.audit_id)),
     sessionId: Math.round(number(payload.session_id, sessionId)),
@@ -1403,13 +1475,16 @@ export async function fetchResearchExport(
     {
       headers: {
         Authorization: `Bearer ${token}`,
-        Accept: options.fmt === "csv" ? "text/csv, application/json" : "application/json",
+        Accept:
+          options.fmt === "csv"
+            ? "text/csv, application/json"
+            : "application/json",
       },
       cache: "no-store",
     }
   )
   if (response.status === 401) {
-    throw new AuthExpiredError("登录已失效，请重新登录。")
+    throw new AuthExpiredError(translate("登录已失效，请重新登录。"))
   }
   const rawText = await response.text()
   let parsed: unknown
@@ -1451,7 +1526,8 @@ export async function submitWstScale(
     token,
     body: JSON.stringify(body),
   })
-  if (!isRecord(payload)) throw new Error("洼田饮水试验提交返回格式不正确。")
+  if (!isRecord(payload))
+    throw new Error(translate("洼田饮水试验提交返回格式不正确。"))
   return {
     saved: boolean(payload.saved),
     scaleId: Math.round(number(payload.scale_id)),
@@ -1470,7 +1546,8 @@ export async function submitVvstFois(
     token,
     body: JSON.stringify(body),
   })
-  if (!isRecord(payload)) throw new Error("V-VST 与 FOIS 提交返回格式不正确。")
+  if (!isRecord(payload))
+    throw new Error(translate("V-VST 与 FOIS 提交返回格式不正确。"))
   const draftRaw = isRecord(payload.prescription_draft)
     ? payload.prescription_draft
     : null
@@ -1497,7 +1574,7 @@ export async function issuePrescription(
     token,
     body: JSON.stringify(body),
   })
-  if (!isRecord(payload)) throw new Error("处方签发返回格式不正确。")
+  if (!isRecord(payload)) throw new Error(translate("处方签发返回格式不正确。"))
   const previewRaw = isRecord(payload.multi_terminal_preview)
     ? payload.multi_terminal_preview
     : {}
@@ -1519,7 +1596,7 @@ export async function fetchMdtTickets(
     ? `/api/v1/hospital/mdt-tickets?stage=${encodeURIComponent(stage)}`
     : "/api/v1/hospital/mdt-tickets"
   const payload = await requestJson(url, { token, cache: "no-store" })
-  if (!isRecord(payload)) throw new Error("MDT 工单列表格式不正确。")
+  if (!isRecord(payload)) throw new Error(translate("MDT 工单列表格式不正确。"))
   const rows = Array.isArray(payload.tickets) ? payload.tickets : []
   return {
     total: Math.round(number(payload.total)),
@@ -1535,7 +1612,7 @@ export async function fetchMdtTickets(
       alertType: text(row.alert_type),
       severity: text(row.severity),
       reviewAlertLevel: text(row.review_alert_level),
-      titleDoctor: text(row.title_doctor, "临床工单"),
+      titleDoctor: text(row.title_doctor, translate("临床工单")),
       detailText: text(row.detail_text),
       status: text(row.status),
       workflowStage: text(row.workflow_stage),
@@ -1554,15 +1631,30 @@ export async function replyMdtTicket(
   alertId: number,
   body: TicketReplyPayload
 ): Promise<TicketReplyResult> {
-  const payload = await requestJson(`/api/v1/hospital/mdt-tickets/${alertId}/reply`, {
-    method: "POST",
-    token,
-    body: JSON.stringify(body),
-  })
-  if (!isRecord(payload)) throw new Error("工单回复返回格式不正确。")
+  const payload = await requestJson(
+    `/api/v1/hospital/mdt-tickets/${alertId}/reply`,
+    {
+      method: "POST",
+      token,
+      body: JSON.stringify(body),
+    }
+  )
+  if (!isRecord(payload)) throw new Error(translate("工单回复返回格式不正确。"))
   return {
     replied: boolean(payload.replied),
     ticketStatus: text(payload.ticket_status),
     workflowStage: text(payload.workflow_stage),
   }
+}
+
+export function formatLocalizedCtarSummary(summary: string): string {
+  const match = summary.match(
+    /^每日\s*(\d+)\s*组\s*×\s*(\d+)\s*次（保持\s*(\d+)s）$/
+  )
+  if (!match) return summary
+  return translate("每日 {{sets}} 组 × {{reps}} 次（保持 {{sec}}s）", {
+    sets: match[1],
+    reps: match[2],
+    sec: match[3],
+  })
 }
