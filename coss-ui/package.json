@@ -21,10 +21,13 @@
     "clsx": "^2.1.1",
     "cn": "^0.5.2",
     "geist": "^1.9.2",
+    "i18next": "^27.2.16",
+    "i18next-browser-languagedetector": "^8.3.2",
     "lucide-react": "^1.88.0",
     "radix-ui": "^1.8.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-i18next": "^18.0.4",
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4"
   },

@@ -48,6 +48,15 @@ npm run lint
 - 栏目、科室范围和报告选中项写入地址栏，刷新或分享链接可恢复。
 - 右下角操作提示、成功自动消失、错误常驻；不插入页面顶部挤动布局。
 
+## 多语言（与 OpenMRS 3 对齐）
+
+- 右上角账户菜单内的语言行（未登录时右上角语言图标按钮）打开「更改语言」弹窗，交互对齐 OpenMRS 3 `ChangeLanguageModal`。
+- 支持 `en`（English）与 `zh`（中文）。语言代码与 OpenMRS 3 的 `allowedLocales` 保持一致；O3 上游 `zh_TW.json` 当前为空，故不伪造繁体翻译。
+- 语言检测优先级：`?lang=` 查询参数（如 `?lang=en`、`?lang=zh`）→ 本次会话语言 → `localStorage` 已保存默认语言 → 浏览器语言 → 默认中文。
+- 勾选「更新您的默认语言环境」写入 `localStorage` 并作为默认语言；取消勾选仅写入本次会话存储。两种情况下保存后均与 O3 一样刷新页面，确保全部文案与状态一致重渲染。
+- 英文翻译凡在 OpenMRS 3 官方语言包（`openmrs-esm-core`、`openmrs-esm-patient-chart`、`openmrs-esm-patient-management` 各模块 `en.json` / `zh_CN.json` / `zh.json`）中存在的，优先原样采用官方英文；其余吞咽专科词条采用与 O3 术语一致的临床英文。
+- 当前多语言仅覆盖 `coss-ui/`；旧版 `cloud_web/`（`/web/`）与 `clinical_web/`（`/console/`）保持原样。
+
 ## coss UI 配置
 
 - 组件由 shadcn CLI 从 `https://coss.com/ui/r/{name}.json` 拉取。
