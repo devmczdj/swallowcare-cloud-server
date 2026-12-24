@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
+from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -11,7 +12,7 @@ from .models import Patient, Prescription
 from .timeutil import cn_datetime
 
 
-def _local_plan(value: str) -> tuple[str | None, str | None]:
+def _local_plan(value: str) -> tuple[Optional[str], Optional[str]]:
     # Prescription strings are Beijing wall time. Never disclose unparsed legacy free text.
     value = (value or "").strip()
     try:

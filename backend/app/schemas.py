@@ -234,13 +234,13 @@ class MdtTicketQuery(BaseModel):
     """Optional filters narrow the verified clinician's scope. An empty list selects nobody."""
 
     model_config = {"extra": "forbid", "strict": True}
-    patient_ids: list[Annotated[int, Field(ge=1, le=9223372036854775807)]] | None = Field(
+    patient_ids: Optional[List[Annotated[int, Field(ge=1, le=9223372036854775807)]]] = Field(
         default=None, max_length=10000,
     )
-    stage: Literal["WAIT_SLP", "WAIT_DOCTOR", "WAIT_NURSE", "CLOSED"] | None = None
+    stage: Optional[Literal["WAIT_SLP", "WAIT_DOCTOR", "WAIT_NURSE", "CLOSED"]] = None
     page: int = Field(default=1, ge=1, le=2147483647)
     page_size: int = Field(default=30, ge=1, le=100)
-    snapshot_id: int | None = Field(default=None, ge=0, le=9223372036854775807)
+    snapshot_id: Optional[int] = Field(default=None, ge=0, le=9223372036854775807)
 
 
 class NurseTicketReplyRequest(BaseModel):

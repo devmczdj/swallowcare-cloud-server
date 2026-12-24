@@ -1047,7 +1047,7 @@ def query_mdt_tickets(
     return _ticket_window(db, clinician, body.stage, body)
 
 
-def _ticket_window(db: Session, clinician: User, stage: str | None, paging: MdtTicketQuery | None):
+def _ticket_window(db: Session, clinician: User, stage: Optional[str], paging: Optional[MdtTicketQuery]):
     q = db.query(Alert)
     allowed = accessible_patient_ids(db, clinician, require_medical=True)
     if allowed is not None:
