@@ -2016,6 +2016,8 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
         "gender": "男", "birth_year": 1960, "diagnosis": "测试",
     })
     assert bound.status_code == 200, bound.text
+    assert "已自动激活" not in bound.json()["esim_status"]
+    assert client.get(self_check, headers=new_family).json()["online_status"] == "offline"
     assert "birth_year" not in bound.json()["patient"]
     patient_id = bound.json()["patient"]["id"]
     assert patient_id != original_patient
@@ -4627,3 +4629,56 @@ def test_mobile_family_summary_and_portal_use_the_same_beijing_calendar(client, 
     assert summary["total_alerts"] == 2 and len(chat["nurse_messages"]) == 1
     assert read(f"family/{pid}/trends?range_days=7")["comfort_14d_avg"] == 4
     assert read(f"portal/trends?patient_id={pid}&days=1")["point_count"] == 1
+
+
+def test_mobile_device_cards_use_saved_state_and_never_invent_a_patient_device(client, phase1_scope):
+    from datetime import datetime
+    from uuid import uuid4
+    from app.database import SessionLocal
+    from app.models import Device, Alert
+
+    (_, pid, sn), _ = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    restricted = _phase1_user("family", patient_id=pid, device_sn=sn)
+    assert "4G" not in _login(client, "patient")["network_declaration"]
+    with SessionLocal() as db:
+        device = db.query(Device).filter_by(device_sn=sn).one()
+        device.last_heartbeat_at = datetime(2026, 1, 1, 1, 2, 3)
+        device.online_status = "offline"
+        db.add(Device(device_sn=uuid4().hex, patient_id=pid, lifecycle_status="retired",
+                      last_heartbeat_at=datetime(2026, 1, 2)))
+        alert = Alert(patient_id=pid, alert_code=uuid4().hex, device_sn=sn, alert_type="wet_voice_aspiration",
+                      title_family="测试", title_doctor="测试", detail_text="测试")
+        db.add(alert)
+        db.commit()
+        alert_id = alert.id
+    url = f"/api/v1/patient/{pid}"
+    dashboard = f"/api/v1/family/{pid}/dashboard"
+    home = client.get(url + "/home", headers=patient).json()
+    status = client.get(dashboard, headers=family).json()["device_status"]
+    assert status["has_device"] and status["device_sn"] == sn and status["connection_mode"] == "usb_sd_gateway"
+    assert status["last_heartbeat_at"] == home["last_heartbeat_at"] == "2026-01-01T01:02:03Z"
+    assert home["collar_guard_text"] == status["network_badge"] == "设备上次记录为离线"
+    assert home["show_gentle_banner"] is True
+    assert client.get(url + "/home", headers=restricted).json()["show_gentle_banner"] is False
+    check = client.get(f"/api/v1/devices/{sn}/self-check", headers=patient).json()
+    assert check["check_source"] == "stored_device_state" and check["online_status"] == "offline"
+    notice = client.get(f"/api/v1/devices/{sn}/protection", headers=patient).json()["service_notice_preview"]
+    assert notice["preview_only"] and sn in notice["patient_label"]
+    with SessionLocal() as db:
+        db.query(Device).filter_by(device_sn=sn).one().lifecycle_status = "retired"
+        db.get(Alert, alert_id).workflow_stage = "CLOSED"
+        db.commit()
+    home = client.get(url + "/home", headers=patient).json()
+    status = client.get(dashboard, headers=family).json()["device_status"]
+    assert not home["show_gentle_banner"] and "平稳" not in home["calm_status_headline"]
+    assert not status["has_device"] and status["device_sn"] == "" and status["last_heartbeat_at"] is None
+    assert status["network_badge"] == home["collar_guard_text"] == "暂无已绑定的可用设备"
+    receipt = client.post(url + "/comfort-7pt", headers=patient, json={
+        "patient_id": pid, "region_scores": {"前颈正中": 2}, "overall_feeling": "有点勒紧",
+    })
+    assert receipt.status_code == 200
+    with SessionLocal() as db:
+        generated = db.query(Alert).filter_by(patient_id=pid, alert_type="over_pressure_65kpa").one()
+        assert generated.device_sn == ""

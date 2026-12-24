@@ -23,7 +23,6 @@ from ..models import (
     CareBinding,
     CareMessage,
     ClinicalScale,
-    Device,
     MealObservation,
     Patient,
     Prescription,
@@ -37,7 +36,7 @@ from ..schemas import (
     MealObservationRequest,
     PatientBirthYearUpdateRequest,
 )
-from ..patient_profile import apply_patient_birth_year
+from ..patient_profile import apply_patient_birth_year, current_device, device_status_label
 from ..security import CLINICIAN_ROLES, can_access_patient, get_accessible_patient, get_current_user
 from ..timeutil import age_from_birth_year, cn_date_key, cn_datetime, utc_iso, utc_now, utc_timestamp
 from ..translation import score_eat10, translate_prescription_for_elderly
@@ -128,9 +127,9 @@ def get_patient_home(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """03 今日安心关怀首页（思源宋体暖调问候 + 今日四餐进度 + 女儿粤语叮嘱）。"""
+    """03 今日四餐进度与家属叮嘱。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
-    device = db.query(Device).filter(Device.patient_id == patient.id).first()
+    device = current_device(db, patient.id)
     now = utc_now()
     checkin = checkin_on(db, patient.id, cn_date_key(now))
     latest_voice = (
@@ -145,10 +144,11 @@ def get_patient_home(
             Alert.patient_id == patient.id,
             Alert.alert_type == "wet_voice_aspiration",
             Alert.status.in_(["PENDING", "CLAIMED"]),
+            Alert.workflow_stage != "CLOSED",
         )
         .order_by(Alert.created_at.desc())
         .first()
-    )
+    ) if _can_view_medical_details(db, current_user, patient) else None
 
     hour = cn_datetime(now).hour
     greet_period = "早上好" if hour < 11 else ("中午好" if hour < 14 else ("下午好" if hour < 18 else "晚上好"))
@@ -160,9 +160,10 @@ def get_patient_home(
         "birth_year": patient.birth_year if is_self else None,
         "needs_birth_year": patient.birth_year is None,
         "greeting": f"{patient.call_name}，{greet_period}",
-        "calm_status_headline": "今天吞咽很平稳，继续小口慢喝就好" if pending_gentle is None else "刚才喝水有点急，先歇两分钟慢慢喝",
+        "calm_status_headline": "在这里记录今天的吃喝" if pending_gentle is None else "有一条提醒待确认",
         "show_gentle_banner": pending_gentle is not None,
-        "collar_guard_text": "颈环正安静守护中" if (device and device.online_status == "online") else "颈环正在记录中，放心使用",
+        "collar_guard_text": device_status_label(device),
+        "last_heartbeat_at": utc_iso(device.last_heartbeat_at) if device else None,
         "voice_broadcast_label": dialect_label,
         "checkin_date": checkin.checkin_date,
         "has_checkin": checkin.id is not None,
@@ -332,7 +333,7 @@ def submit_comfort_7pt(
     patient = _get_patient_or_404(db, patient_id, current_user)
     _require_matching_patient_id(body.patient_id, patient_id)
     on_behalf, relation_label, relation_role = _require_self_or_family_reporter(db, current_user, patient.id)
-    device = db.query(Device).filter(Device.patient_id == patient.id).first()
+    device = current_device(db, patient.id)
     scores = [max(1, min(7, int(v))) for v in body.region_scores.values()]
     if not scores:
         raise HTTPException(status_code=400, detail="请至少填写一项舒适度评分")
@@ -369,7 +370,7 @@ def submit_comfort_7pt(
         alt = Alert(
             alert_code=f"ALT-TIGHT-{utc_timestamp()}-{uuid.uuid4().hex[:4].upper()}",
             patient_id=patient.id,
-            device_sn=device.device_sn if device else "NS-0108",
+            device_sn=device.device_sn if device else "",
             alert_type="over_pressure_65kpa",
             severity="medium",
             title_family=(
@@ -456,7 +457,7 @@ def ack_gentle_self_help(
     }
 
 
-def _can_view_meals(db: Session, user: User, patient: Patient) -> bool:
+def _can_view_medical_details(db: Session, user: User, patient: Patient) -> bool:
     if user.role == "patient":
         return _has_self_binding(db, user, patient.id)
     if user.role in CLINICIAN_ROLES and not user.badge_verified:
@@ -475,7 +476,7 @@ def get_daily_checkin(
     """23 今日吃喝与餐后口腔清洁打卡本。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
     row = checkin_on(db, patient.id, cn_date_key(utc_now()))
-    return checkin_snapshot(db, row, include_meals=_can_view_meals(db, current_user, patient))
+    return checkin_snapshot(db, row, include_meals=_can_view_medical_details(db, current_user, patient))
 
 
 @router.get("/{patient_id}/checkin/history")
@@ -487,7 +488,7 @@ def get_checkin_history(
 ):
     """最近 1–14 个北京时间日历日。只返回有打卡记录的日期。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
-    if not _can_view_meals(db, current_user, patient):
+    if not _can_view_medical_details(db, current_user, patient):
         raise HTTPException(status_code=403, detail="无权查阅逐餐记录")
     today = cn_datetime(utc_now()).date()
     start = (today - timedelta(days=days - 1)).isoformat()
@@ -548,7 +549,7 @@ def update_daily_checkin(
     _require_matching_patient_id(body.patient_id, patient_id)
     patient = _get_patient_or_404(db, patient_id, current_user)
     _require_self_or_family_reporter(db, current_user, patient_id)
-    include_meals = _can_view_meals(db, current_user, patient)
+    include_meals = _can_view_medical_details(db, current_user, patient)
     changes = body.model_dump(include=set(EDITABLE), exclude_none=True)
     if not changes:
         raise HTTPException(status_code=422, detail="请至少选择一项打卡内容")

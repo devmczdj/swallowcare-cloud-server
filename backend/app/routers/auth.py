@@ -66,7 +66,7 @@ def _issue_session_payload(user: User, db: Session) -> dict:
         "access_token": token,
         "token_type": "bearer",
         "next_screen": next_screen,
-        "network_declaration": "4G Cat.1 颈环直连云端，全程免手机蓝牙配对",
+        "network_declaration": "小程序从云端读取已同步的数据。设备状态以最近一次上报为准。",
         "user": {
             "id": user.id,
             "username": user.username,
@@ -291,7 +291,7 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
         "linked_patients": linked_items,
         "available_modes": [
             {"mode": "patient", "title": "长辈关怀大字版", "desc": "暖米白大字语音 · 零波形零焦虑"},
-            {"mode": "family", "title": "家属远程看护版", "desc": "实时守护 · 黄金三步 · 粤语叮嘱"},
+            {"mode": "family", "title": "家属远程看护版", "desc": "居家记录 · 提醒跟进 · 复诊留言"},
             {
                 "mode": "doctor",
                 "title": "医护执业工作台",

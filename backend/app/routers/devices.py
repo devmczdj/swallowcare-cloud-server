@@ -28,7 +28,7 @@ def bind_device(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """17 微信扫码绑定 4G 颈环 SN 与患者首次建档（免手机蓝牙配对）。"""
+    """17 设备序列号绑定与患者建档，绑定操作不代表设备已经联网。"""
     sn = body.device_sn.strip().upper()
     device = db.query(Device).filter(Device.device_sn == sn).first()
     if device is None:
@@ -56,8 +56,6 @@ def bind_device(
 
     device.patient_id = patient.id
     device.lifecycle_status = "bound"
-    device.online_status = "online"
-    device.last_heartbeat_at = utc_now()
 
     db.add(
         CareBinding(
@@ -76,7 +74,8 @@ def bind_device(
         "bound": True,
         "next_screen": "02",
         "device_sn": device.device_sn,
-        "esim_status": "4G Cat.1 eSIM 已自动激活上线（无需操作手机蓝牙）",
+        "connection_mode": device.connection_mode,
+        "esim_status": "设备绑定完成，未执行通信卡激活。",
         "patient": {
             "id": patient.id,
             "patient_code": patient.patient_code,
@@ -92,7 +91,7 @@ def get_device_self_check(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """02 4G 颈环五点自检与 180° 前颈静压安全表盘；任一点 ≥50kΩ 或静压 >65kPa 时阻断进入并引导至 18。"""
+    """02 读取设备上次记录的检测数据。本请求不触发硬件检测。"""
     device = get_accessible_device(db, current_user, device_sn)
 
     check = evaluate_device_self_check(
@@ -108,6 +107,9 @@ def get_device_self_check(
     return {
         "device_sn": device.device_sn,
         "patient_id": device.patient_id,
+        "connection_mode": device.connection_mode,
+        "online_status": device.online_status,
+        "check_source": "stored_device_state",
         "battery_pct": device.battery_pct,
         "signal_rssi": device.signal_rssi,
         "last_heartbeat_at": utc_iso(device.last_heartbeat_at),
@@ -135,10 +137,10 @@ def get_device_self_check(
             },
             {
                 "code": "weak_4g_cache",
-                "title": "4G 弱网离线缓存续传",
+                "title": "检查数据同步状态",
                 "steps": [
-                    f"颈环本机内置 {device.offline_cache_hours:.0f} 小时环形存储，电梯/地下室等盲区不丢数据",
-                    "回到客厅或窗边恢复 4G 信号后自动断点续传至云端",
+                    f"上次记录的待同步数量为 {device.pending_sync_count}。",
+                    "请核对设备和工作站上的同步记录。",
                 ],
             },
         ],
@@ -389,17 +391,18 @@ def get_device_protection(
     return {
         "device_sn": device.device_sn,
         "service_notice_preview": {
-            "title": "居家进食看护提醒",
-            "patient_label": "张伯伯（颈环 NS-0108）",
-            "summary": "12:14 午餐喝汤偏急，检出轻微湿音，建议点击查看黄金三步确认安全",
-            "cta_label": "进入小程序查看急救指引 ›",
+            "preview_only": True,
+            "title": "居家看护提醒示例",
+            "patient_label": f"设备 {device.device_sn}",
+            "summary": "仅展示通知样式，未向微信发送消息。",
+            "cta_label": "查看提醒列表 ›",
             "target_screen": "07",
         },
         "offline_resilience": {
             "cache_capacity_hours": device.offline_cache_hours,
             "pending_sync_count": device.pending_sync_count,
             "online_status": device.online_status,
-            "auto_resume_enabled": True,
+            "auto_resume_enabled": False,  # Telemetry ingestion does not start uploads on a device.
         },
         "guards": {
             "low_battery_silent_family": device.low_battery_silent_family,

@@ -21,14 +21,13 @@ from ..models import (
     CareMessage,
     CareMessageLink,
     ClinicalScale,
-    Device,
     Patient,
     Prescription,
     SwallowSession,
     User,
 )
 from ..patient_invite import create_patient_self_invite
-from ..patient_profile import scale_submitter_meta
+from ..patient_profile import current_device, device_status_label, scale_submitter_meta
 from ..schemas import (
     AlertClaimOrResolveRequest,
     CareCircleMemberRequest,
@@ -86,9 +85,9 @@ def get_family_dashboard(
     current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
     db: Session = Depends(get_db),
 ):
-    """06 远程在线看护首页。"""
+    """06 家属看护首页，展示已同步的记录。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
-    device = db.query(Device).filter(Device.patient_id == patient.id).first()
+    device = current_device(db, patient.id)
     now = utc_now()
     today = cn_date_key(now)
     week = _clinical_sessions(db, patient.id, 7, now)
@@ -112,11 +111,14 @@ def get_family_dashboard(
         },
         "today_checkin": checkin_snapshot(db, checkin),
         "device_status": {
+            "has_device": device is not None,
+            "connection_mode": device.connection_mode if device else None,
+            "last_heartbeat_at": utc_iso(device.last_heartbeat_at) if device else None,
             "device_sn": device.device_sn if device else "",
             "online_status": device.online_status if device else "offline",
             "battery_pct": device.battery_pct if device else 0,
             "pdt_pressure_kpa": device.pdt_pressure_kpa if device else 0.0,
-            "network_badge": "4G 实时在线（免蓝牙）" if (device and device.online_status == "online") else "弱网缓存中",
+            "network_badge": device_status_label(device),
         },
         "kpi": {
             "smooth_rate_pct": smooth_avg,
@@ -623,7 +625,7 @@ def invite_care_member(
             raise HTTPException(status_code=403, detail="邀请人不能授予高于自身的医疗查看权限")
         if body.alert_priority < inviter.alert_priority:
             raise HTTPException(status_code=403, detail="邀请人不能授予高于自身的告警优先级别")
-    device = db.query(Device).filter(Device.patient_id == patient.id).first()
+    device = current_device(db, patient.id)
     new_user = User(
         openid=f"wx_invited_{uuid.uuid4().hex}",
         role="family",
@@ -635,7 +637,7 @@ def invite_care_member(
     binding = CareBinding(
         user_id=new_user.id,
         patient_id=patient.id,
-        device_sn=device.device_sn if device else "NS-0108",
+        device_sn=device.device_sn if device else "",
         relation_role=body.relation_role,
         relation_label=body.relation_label,
         alert_priority=body.alert_priority,

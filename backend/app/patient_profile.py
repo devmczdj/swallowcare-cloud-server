@@ -6,8 +6,25 @@ import json
 
 from sqlalchemy.orm import Session
 
-from .models import AuditLog, Patient, User
+from .models import AuditLog, Device, Patient, User
 from .timeutil import age_from_birth_year, utc_iso, utc_now
+
+
+def current_device(db: Session, patient_id: int) -> Device | None:
+    """Use the most recently reported bound device. Do not fall back to a demo serial."""
+    return db.query(Device).filter_by(patient_id=patient_id, lifecycle_status="bound").order_by(
+        Device.last_heartbeat_at.desc(), Device.id.desc(),
+    ).first()
+
+
+def device_status_label(device: Device | None) -> str:
+    if device is None:
+        return "暂无已绑定的可用设备"
+    return {
+        "online": "设备上次记录为在线",
+        "offline": "设备上次记录为离线",
+        "weak_4g_cache": "设备上次记录为弱网缓存",
+    }.get(device.online_status, "设备状态待确认")
 
 
 def patient_profile_payload(patient: Patient) -> dict:
