@@ -4575,3 +4575,55 @@ def test_mobile_private_api_responses_do_not_enter_shared_caches(client, phase1_
         assert response.headers.get("cache-control") == "private, no-store", endpoint
     for public in ("/health", "/web/"):
         assert "no-store" not in client.get(public).headers.get("cache-control", "")
+
+
+def test_mobile_family_summary_and_portal_use_the_same_beijing_calendar(client, phase1_scope, monkeypatch):
+    from datetime import datetime, timedelta
+    from uuid import uuid4
+    from app.database import SessionLocal
+    from app.models import Alert, ClinicalScale, CareMessage
+    from app.routers import family, v1_portal
+
+    (_, pid, sn), (_, other, _) = phase1_scope
+    actor = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    # Beijing 2027-01-01 00:03. The 14-day window starts on Dec 19 at 00:00.
+    now = datetime(2026, 12, 31, 16, 3)
+    start = datetime(2026, 12, 18, 16)
+    monkeypatch.setattr(family, "utc_now", lambda: now)
+    monkeypatch.setattr(v1_portal, "utc_now", lambda: now)
+    with SessionLocal() as db:
+        for when, label, score in [
+            (start - timedelta(seconds=1), "刚过期", 1), (start, "边界", 6),
+            (now, "当天", 4), (now + timedelta(seconds=1), "未来", 1),
+        ]:
+            _phase1_session(db, pid, sn, label, started_at=when, smooth_rate_pct=score)
+            for kind in ["EAT_10", "COMFORT_7PT"]:
+                db.add(ClinicalScale(patient_id=pid, scale_type=kind, score_value=score, grade_label=label,
+                                     recorded_by_role="patient", created_at=when))
+            for owner, kind in [(pid, "followup"), (pid, "nurse_message"), (other, "followup")]:
+                db.add(Alert(patient_id=owner, alert_code=uuid4().hex, device_sn="", alert_type=kind,
+                             title_family=label, title_doctor=label, detail_text=label, created_at=when))
+        db.add(CareMessage(patient_id=pid, channel="nurse_chat", sender_name="测试", sender_role="family",
+                           content_text="更早的留言仍保留", created_at=start - timedelta(days=1)))
+        db.commit()
+
+    def read(url):
+        result = client.get("/api/v1/" + url, headers=actor)
+        assert result.status_code == 200
+        return result.json()
+
+    portal = read(f"portal/trends?patient_id={pid}&days=14")
+    trend = read(f"family/{pid}/trends")
+    chat = read(f"family/{pid}/followup-and-chat")
+    summary = chat["portable_summary_14d"]
+    for view in (portal, trend, summary):
+        assert view["start_date"] == "2026-12-19" and view["end_date"] == "2027-01-01"
+        assert view["window_timezone"] == "Asia/Shanghai"
+    assert [s["smooth_rate_pct"] for s in portal["series"]] == [6, 4]
+    assert [s["smooth_pct"] for s in trend["trajectory_14d"]] == [6, 4]
+    assert trend["comfort_14d_avg"] == 5
+    assert [row["label"] for row in trend["eat10_history"]] == ["边界", "当天"]
+    assert summary["latest_eat10"] == summary["latest_comfort"] == "当天"
+    assert summary["total_alerts"] == 2 and len(chat["nurse_messages"]) == 1
+    assert read(f"family/{pid}/trends?range_days=7")["comfort_14d_avg"] == 4
+    assert read(f"portal/trends?patient_id={pid}&days=1")["point_count"] == 1

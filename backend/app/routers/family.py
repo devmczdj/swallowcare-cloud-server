@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import uuid
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from ..care_messages import exchange_message, recent_window
@@ -36,20 +36,24 @@ from ..schemas import (
     NurseMessageRequest,
 )
 from ..security import CLINICIAN_ROLES, get_accessible_patient, require_roles, require_verified_clinician
-from ..timeutil import cn_date_key, cn_datetime, cn_label, utc_iso, utc_now
+from ..timeutil import cn_date_key, cn_window_start, cn_label, utc_iso, utc_now
 from ..translation import IDDSI_LIQUID_MAP, compute_thickener_recipe
 
 router = APIRouter(prefix="/api/v1/family", tags=["06-08/15/25-28 照护家人远程看护端"])
 
 
 def _clinical_sessions(db: Session, patient_id: int, days: int, now: datetime) -> list[SwallowSession]:
-    local_now = cn_datetime(now).replace(hour=0, minute=0, second=0, microsecond=0)
-    today = local_now.astimezone(timezone.utc).replace(tzinfo=None)
     return db.query(SwallowSession).filter(
         SwallowSession.patient_id == patient_id,
-        SwallowSession.started_at >= today - timedelta(days=days - 1),
+        SwallowSession.started_at >= cn_window_start(now, days),
         SwallowSession.started_at <= now,
     ).order_by(SwallowSession.started_at.asc(), SwallowSession.id.asc()).all()
+
+
+def _scales_in_window(db: Session, patient_id: int, start: datetime, now: datetime):
+    return db.query(ClinicalScale).filter(
+        ClinicalScale.patient_id == patient_id, ClinicalScale.created_at.between(start, now),
+    )
 
 
 def _smooth_trajectory(sessions: list[SwallowSession]) -> list[dict]:
@@ -325,17 +329,12 @@ def get_family_trends(
     plan = followup_for(patient, rx)
     now = utc_now()
     trajectory = _smooth_trajectory(_clinical_sessions(db, patient.id, range_days, now))
-    comfort_rows = (
-        db.query(ClinicalScale)
-        .filter(ClinicalScale.patient_id == patient.id, ClinicalScale.scale_type == "COMFORT_7PT")
-        .order_by(ClinicalScale.created_at.desc())
-        .limit(14)
-        .all()
-    )
+    start = cn_window_start(now, range_days)
+    scales = _scales_in_window(db, patient.id, start, now)
+    comfort_avg = scales.filter_by(scale_type="COMFORT_7PT").with_entities(func.avg(ClinicalScale.score_value)).scalar()
     eat10_rows = (
-        db.query(ClinicalScale)
-        .filter(ClinicalScale.patient_id == patient.id, ClinicalScale.scale_type == "EAT_10")
-        .order_by(ClinicalScale.created_at.asc())
+        scales.filter_by(scale_type="EAT_10")
+        .order_by(ClinicalScale.created_at.asc(), ClinicalScale.id.asc())
         .all()
     )
     care_count = (
@@ -347,11 +346,11 @@ def get_family_trends(
         .count()
     )
 
-    comfort_avg = round(sum(r.score_value for r in comfort_rows) / len(comfort_rows), 1) if comfort_rows else None
     liq_info = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
 
     return {
         "range_days": range_days,
+        "window_timezone": "Asia/Shanghai", "start_date": cn_date_key(start), "end_date": cn_date_key(now),
         "trajectory_14d": trajectory,
         "has_active_prescription": rx is not None,
         "diet_progress": {
@@ -360,7 +359,7 @@ def get_family_trends(
             "bolus_limit_ml": rx.bolus_limit_ml,
             "prescription_version": rx.version_id,
         } if rx else None,
-        "comfort_14d_avg": comfort_avg,
+        "comfort_14d_avg": round(comfort_avg, 1) if comfort_avg is not None else None,
         "eat10_history": [
             {
                 "date": cn_label(r.created_at, "%m-%d"),
@@ -672,19 +671,11 @@ def get_followup_and_chat(
     plan = followup_for(patient, rx)
     now = utc_now()
     trajectory = _smooth_trajectory(_clinical_sessions(db, patient.id, 14, now))
-    latest_eat10 = (
-        db.query(ClinicalScale)
-        .filter(ClinicalScale.patient_id == patient.id, ClinicalScale.scale_type == "EAT_10")
-        .order_by(ClinicalScale.created_at.desc())
-        .first()
-    )
-    latest_comfort = (
-        db.query(ClinicalScale)
-        .filter(ClinicalScale.patient_id == patient.id, ClinicalScale.scale_type == "COMFORT_7PT")
-        .order_by(ClinicalScale.created_at.desc())
-        .first()
-    )
-    alert_cnt = _family_alerts(db, patient.id).count()
+    start = cn_window_start(now, 14)
+    scales = _scales_in_window(db, patient.id, start, now).order_by(ClinicalScale.created_at.desc(), ClinicalScale.id.desc())
+    latest_eat10 = scales.filter_by(scale_type="EAT_10").first()
+    latest_comfort = scales.filter_by(scale_type="COMFORT_7PT").first()
+    alert_cnt = _family_alerts(db, patient.id).filter(Alert.created_at.between(start, now)).count()
     messages = (
         db.query(CareMessage, Alert.id, Alert.status, Alert.workflow_stage)
         .outerjoin(CareMessageLink, CareMessageLink.message_id == CareMessage.id)
@@ -714,6 +705,7 @@ def get_followup_and_chat(
             "followup_date": followup_label(plan),
         },
         "portable_summary_14d": {
+            "window_timezone": "Asia/Shanghai", "start_date": cn_date_key(start), "end_date": cn_date_key(now),
             "smooth_rate_change": (
                 f"{trajectory[0]['smooth_pct']}% → {trajectory[-1]['smooth_pct']}%" if len(trajectory) >= 2 else None
             ),

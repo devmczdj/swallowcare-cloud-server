@@ -10,7 +10,6 @@ Strictly aligns with the V1.0 4-module Mini-Program spec:
 from __future__ import annotations
 
 import math
-from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -31,7 +30,7 @@ from ..security import (
     require_verified_clinician,
     scope_raw_files,
 )
-from ..timeutil import cn_label, utc_iso, utc_now
+from ..timeutil import cn_date_key, cn_label, cn_window_start, utc_iso, utc_now
 
 router = APIRouter(prefix="/api/v1/portal", tags=["V1.0 微信小程序应用端（设备查看 · 监测记录 · 上位机结果与趋势只读展示）"])
 
@@ -444,14 +443,16 @@ def get_v1_historical_trends(
         q = q.filter(SwallowSession.is_simulated == False)  # noqa: E712
 
     now = utc_now()
+    start = cn_window_start(now, days)
     window = q.options(load_only(*TREND_COLUMNS)).filter(
-        SwallowSession.started_at >= now - timedelta(days=days),
+        SwallowSession.started_at >= start,
         SwallowSession.started_at <= now,
     ).order_by(SwallowSession.started_at.desc(), SwallowSession.id.desc()).limit(days * 4 + 1).all()
     rows = list(reversed(window[:days * 4]))
     return {
         **scope,
         "days": days,
+        "window_timezone": "Asia/Shanghai", "start_date": cn_date_key(start), "end_date": cn_date_key(now),
         "point_count": len(rows),
         "has_more": len(window) > days * 4,
         "series": [
