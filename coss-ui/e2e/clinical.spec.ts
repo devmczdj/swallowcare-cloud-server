@@ -344,3 +344,82 @@ for (const status of [401, 403]) {
     }
   )
 }
+
+test("an older task is reachable by page, stage and patient even outside the first 30", async ({
+  page,
+}) => {
+  await signIn(page, preview + "&view=tickets", "dr_zhou")
+  const main = page.getByRole("main")
+  const oldest = main.getByText("PAGE-00", { exact: true })
+  await expect(main.getByText("PAGE-36", { exact: true })).toBeVisible()
+  await expect(main.getByText("待办 37", { exact: true })).toBeVisible()
+  const next = main.getByRole("button", { name: "下一页" })
+  for (let i = 1; i <= 6; i++) {
+    await next.click()
+    await expect(
+      main.getByText("PAGE-" + String(36 - 6 * i).padStart(2, "0"), {
+        exact: true,
+      })
+    ).toBeVisible()
+  }
+  await expect(oldest).toBeVisible()
+  await main.getByRole("tab", { name: "待护师回访" }).click()
+  await expect(main.getByRole("button", { name: "查看病历" })).toHaveCount(1)
+  await expect(oldest).toBeVisible()
+  await main.getByRole("button", { name: "查看病历" }).click()
+  await expect(page.getByLabel("复制患者编号").first()).toBeVisible()
+  await page
+    .getByRole("button", { name: /处方与工单/ })
+    .first()
+    .click()
+  await expect(oldest).toBeVisible()
+  await expect(main.getByText("PAGE-36", { exact: true })).toHaveCount(0)
+})
+
+test("a scoped ticket page can retry a temporary failure without showing another location", async ({
+  page,
+}) => {
+  await signIn(page, preview + "&view=tickets", "admin")
+  await page.getByRole("radio").filter({ hasText: "WS-LAB-01" }).last().click()
+  await page.getByRole("button", { name: "确认切换" }).click()
+  const main = page.getByRole("main")
+  await expect(main.getByText("待办 37", { exact: true })).toBeVisible()
+  await expect(main.getByText("PAGE-36", { exact: true })).toBeVisible()
+  await page.route(
+    "**/api/v1/hospital/mdt-tickets/query",
+    (route) => route.fulfill({ status: 503, json: { detail: "fixture" } }),
+    { times: 1 }
+  )
+  await main.getByRole("tab", { name: "待护师回访" }).click()
+  await expect(main.getByText("工单暂不可用")).toBeVisible()
+  await expect(main.getByText("PAGE-36", { exact: true })).toHaveCount(0)
+  await main.getByRole("button", { name: "重试" }).click()
+  await expect(main.getByText("PAGE-00", { exact: true })).toBeVisible()
+  await expect(main.getByText(/ALT-100/)).toHaveCount(0)
+  await page.setViewportSize({ width: 360, height: 780 })
+  await expectNoHorizontalOverflow(page)
+})
+
+test("a legacy queue discloses its 30-row limit", async ({ page }) => {
+  await page.route("**/api/v1/hospital/mdt-tickets**", async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    delete json.pagination
+    await route.fulfill({ response, json })
+  })
+  await signIn(page, preview + "&view=tickets", "dr_zhou")
+  await expect(page.getByText(/服务端仅提供最近 30 条工单/)).toBeVisible()
+  await expect(page.getByText("PAGE-36", { exact: true })).toBeVisible()
+})
+
+test("English stage tabs can scroll without widening a phone layout", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 780 })
+  await signIn(page, "/preview/?lang=en&view=tickets", "dr_zhou")
+  await expect(page.getByText("PAGE-36", { exact: true })).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  await page.getByRole("tab", { name: "Pending nurse follow-up" }).click()
+  await expect(page.getByText("PAGE-00", { exact: true })).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+})

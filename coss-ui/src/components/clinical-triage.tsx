@@ -12,6 +12,10 @@ import {
   Ticket,
 } from "lucide-react"
 
+import {
+  LimitedTicketHistory,
+  useTicketPage,
+} from "@/components/clinical-ticket-page"
 import { ClinicalWorkspaceDrawer } from "@/components/clinical-workspace-drawer"
 import type { ClinicalPatientInitialView } from "@/components/clinical-patient-chart"
 import { Badge } from "@/components/ui/badge"
@@ -858,6 +862,7 @@ export function ClinicalTriagePage({
 }
 
 type MdtTicketsPageProps = {
+  patientIds: number[] | null
   token: string
   payload: MdtTicketsPayload
   locationFiltered?: boolean
@@ -879,6 +884,7 @@ const STAGE_TABS: Array<{ value: MdtStageFilter; label: string }> = [
 ]
 
 export function MdtTicketsPage({
+  patientIds,
   token,
   payload,
   locationFiltered,
@@ -897,11 +903,16 @@ export function MdtTicketsPage({
   )
 
   const guard = requestSafeAction ?? ((fn: () => void) => fn())
-  const filtered =
-    stage === "ALL"
-      ? payload.tickets
-      : payload.tickets.filter((item) => item.workflowStage === stage)
-  const paged = paginateItems(filtered, page, TICKETS_PAGE_SIZE)
+  const { slice: paged, feedback } = useTicketPage({
+    token,
+    source: payload.pagination,
+    items: payload.tickets,
+    patientIds,
+    stage,
+    page,
+    pageSize: TICKETS_PAGE_SIZE,
+    onAuthExpired,
+  })
 
   return (
     <div className="space-y-5">
@@ -909,7 +920,7 @@ export function MdtTicketsPage({
         <div>
           <p className="text-xs text-muted-foreground">
             {translate("MDT 多学科协作流转 {{v}}", {
-              v: locationFiltered ? ` · 当前诊区：${activeLocationLabel}` : "",
+              v: locationFiltered ? " · " + activeLocationLabel : "",
             })}
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -939,6 +950,7 @@ export function MdtTicketsPage({
         <Card className="min-w-0 flex-1">
           <CardPanel className="space-y-4">
             <Tabs
+              className="max-w-full min-w-0 overflow-x-auto pb-1"
               onValueChange={(value) => {
                 if (
                   value === "ALL" ||
@@ -953,7 +965,7 @@ export function MdtTicketsPage({
               }}
               value={stage}
             >
-              <TabsList variant="underline">
+              <TabsList className="min-w-max" variant="underline">
                 {STAGE_TABS.map((item) => (
                   <TabsTab key={item.value} value={item.value}>
                     {item.label}
@@ -962,11 +974,16 @@ export function MdtTicketsPage({
               </TabsList>
             </Tabs>
 
-            {paged.pageItems.length === 0 ? (
+            {!payload.pagination && payload.total >= 30 && (
+              <LimitedTicketHistory />
+            )}
+            {feedback}
+            {!feedback && paged.pageItems.length === 0 && (
               <p className="py-10 text-center text-sm text-muted-foreground">
                 {translate("当前流转阶段下暂无工单。")}
               </p>
-            ) : (
+            )}
+            {!feedback && paged.pageItems.length > 0 && (
               <>
                 <div className="space-y-2.5">
                   {paged.pageItems.map((ticket) => {
@@ -1058,7 +1075,7 @@ export function MdtTicketsPage({
                     <div className="flex items-center gap-1.5">
                       <Button
                         disabled={paged.page <= 1}
-                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        onClick={() => setPage(paged.page - 1)}
                         size="xs"
                         variant="outline"
                       >
@@ -1070,9 +1087,7 @@ export function MdtTicketsPage({
                       </span>
                       <Button
                         disabled={paged.page >= paged.totalPages}
-                        onClick={() =>
-                          setPage((p) => Math.min(paged.totalPages, p + 1))
-                        }
+                        onClick={() => setPage(paged.page + 1)}
                         size="xs"
                         variant="outline"
                       >

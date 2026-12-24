@@ -90,7 +90,7 @@ import {
   fetchMdtTickets,
   fetchTriage,
   filterPatientsByLocation,
-  filterTicketsByLocation,
+  scopedTicketQueue,
   isLocationRemembered,
   readRecentPatientIds,
   readStoredLocation,
@@ -281,29 +281,7 @@ export function App() {
     resolvedLocationId
   )
   const scopedTickets = tickets
-    ? (() => {
-        const filtered = filterTicketsByLocation(
-          tickets.tickets,
-          locationPatients,
-          resolvedLocationId
-        )
-        return {
-          ...tickets,
-          tickets: filtered,
-          pendingTotal:
-            resolvedLocationId === "all"
-              ? tickets.pendingTotal
-              : filtered.filter((item) => item.workflowStage !== "CLOSED")
-                  .length,
-          pendingHighRisk:
-            resolvedLocationId === "all"
-              ? tickets.pendingHighRisk
-              : filtered.filter(
-                  (item) =>
-                    item.workflowStage !== "CLOSED" && item.severity === "high"
-                ).length,
-        }
-      })()
+    ? scopedTicketQueue(tickets, locationPatients, resolvedLocationId)
     : null
   const isOutOfLocation =
     resolvedLocationId !== "all" &&
@@ -336,8 +314,9 @@ export function App() {
         )
       : null
   const activePatientOpenTickets =
-    patientTickets?.filter((ticket) => ticket.workflowStage !== "CLOSED")
-      .length ?? activePatientSummary?.pendingTickets
+    tickets?.pagination?.byPatient.find(
+      (row) => row.patientId === selectedPatientId
+    )?.pendingTotal ?? activePatientSummary?.pendingTickets
 
   useEffect(() => {
     try {
@@ -1150,6 +1129,12 @@ export function App() {
                           }
                           followup={activePatientSummary?.followup ?? null}
                           patientTickets={patientTickets}
+                          ticketPagination={tickets?.pagination ?? null}
+                          limitedTicketHistory={Boolean(
+                            tickets &&
+                            !tickets.pagination &&
+                            tickets.total >= 30
+                          )}
                           isOutOfLocation={isOutOfLocation}
                           initialView={patientInitialView}
                           locationPatients={locationPatients}
@@ -1216,6 +1201,12 @@ export function App() {
                   )}
                   {activeView === "tickets" && scopedTickets && (
                     <MdtTicketsPage
+                      key={resolvedLocationId}
+                      patientIds={
+                        resolvedLocationId === "all"
+                          ? null
+                          : locationPatients.map((p) => p.patientId)
+                      }
                       activeLocationLabel={
                         activeLocationOption?.label ?? translate("全部诊区")
                       }

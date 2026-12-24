@@ -31,6 +31,10 @@ import {
   type PrescriptionPrefill,
   type WorkspaceMode,
 } from "@/components/clinical-workspace-drawer"
+import {
+  LimitedTicketHistory,
+  useTicketPage,
+} from "@/components/clinical-ticket-page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardPanel } from "@/components/ui/card"
@@ -53,6 +57,7 @@ import {
   isProfessionalReviewer,
   paginateItems,
   type MdtTicketItem,
+  type TicketPagination,
   type PatientAssessment,
   type PatientProfile,
   type ReviewAuditItem,
@@ -84,6 +89,8 @@ type ClinicalPatientChartProps = {
   printedBy: string
   locationPatients: TriagePatient[]
   patientTickets: MdtTicketItem[] | null
+  ticketPagination: TicketPagination | null
+  limitedTicketHistory: boolean
   activeLocationLabel: string
   isOutOfLocation: boolean
   initialView?: ClinicalPatientInitialView | null
@@ -125,6 +132,8 @@ export function ClinicalPatientChart({
   printedBy,
   locationPatients,
   patientTickets,
+  ticketPagination,
+  limitedTicketHistory,
   activeLocationLabel,
   isOutOfLocation,
   initialView,
@@ -152,7 +161,6 @@ export function ClinicalPatientChart({
   const [assessment, setAssessment] = useState<PatientAssessment | null>(null)
   const [waveforms, setWaveforms] = useState<WaveformPayload | null>(null)
   const [reviewAudit, setReviewAudit] = useState<ReviewAuditItem[]>([])
-  const tickets = patientTickets ?? []
   const [copiedField, setCopiedField] = useState<"code" | "device" | null>(null)
   const copyTimerRef = useRef<number | null>(null)
   const bannerRef = useRef<HTMLElement | null>(null)
@@ -162,6 +170,19 @@ export function ClinicalPatientChart({
   const [scalePages, setScalePages] = useState<Record<string, number>>({})
   const [rxPage, setRxPage] = useState(1)
   const [ticketPage, setTicketPage] = useState(1)
+  const {
+    slice: pagedTickets,
+    items: tickets,
+    feedback: ticketFeedback,
+  } = useTicketPage({
+    token,
+    source: ticketPagination,
+    items: patientTickets ?? [],
+    patientIds: [patientId],
+    page: ticketPage,
+    pageSize: ORDER_PAGE_SIZE,
+    onAuthExpired,
+  })
   const [printTime, setPrintTime] = useState("")
 
   const [drawerOpen, setDrawerOpen] = useState(Boolean(initialView?.drawerMode))
@@ -445,7 +466,6 @@ export function ClinicalPatientChart({
     rxPage,
     ORDER_PAGE_SIZE
   )
-  const pagedTickets = paginateItems(tickets, ticketPage, ORDER_PAGE_SIZE)
 
   const siderailItems: Array<{
     mode: WorkspaceMode
@@ -467,9 +487,16 @@ export function ClinicalPatientChart({
         ? translate("工单暂不可用")
         : openTicket
           ? translate("回访 MDT 工单")
-          : translate("暂无待办工单"),
+          : translate("工单记录"),
       icon: Ticket,
-      badge: tickets.filter((t) => t.workflowStage !== "CLOSED").length,
+      badge:
+        ticketPagination?.byPatient.find((row) => row.patientId === patientId)
+          ?.pendingTotal ??
+        tickets.filter(
+          (t) =>
+            t.workflowStage !== "CLOSED" &&
+            ["PENDING", "CLAIMED"].includes(t.status)
+        ).length,
       disabled: tickets.length === 0,
     },
     { mode: "queue", label: translate("查房患者列表"), icon: Users },
@@ -1393,13 +1420,16 @@ export function ClinicalPatientChart({
                   <h3 className="text-sm font-semibold">
                     {translate("关联 MDT 预警工单")}
                   </h3>
-                  {tickets.length === 0 ? (
+                  {limitedTicketHistory && <LimitedTicketHistory />}
+                  {ticketFeedback}
+                  {!ticketFeedback && tickets.length === 0 && (
                     <p className="py-4 text-center text-xs text-muted-foreground">
                       {patientTickets
                         ? translate("当前患者名下暂无异常预警工单。")
                         : translate("工单暂不可用")}
                     </p>
-                  ) : (
+                  )}
+                  {!ticketFeedback && tickets.length > 0 && (
                     <>
                       <div className="space-y-2">
                         {pagedTickets.pageItems.map((ticket) => (
@@ -1471,7 +1501,7 @@ export function ClinicalPatientChart({
                             <Button
                               disabled={pagedTickets.page <= 1}
                               onClick={() =>
-                                setTicketPage((p) => Math.max(1, p - 1))
+                                setTicketPage(pagedTickets.page - 1)
                               }
                               size="xs"
                               variant="outline"
@@ -1483,9 +1513,7 @@ export function ClinicalPatientChart({
                                 pagedTickets.page >= pagedTickets.totalPages
                               }
                               onClick={() =>
-                                setTicketPage((p) =>
-                                  Math.min(pagedTickets.totalPages, p + 1)
-                                )
+                                setTicketPage(pagedTickets.page + 1)
                               }
                               size="xs"
                               variant="outline"

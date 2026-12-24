@@ -3,6 +3,7 @@
 import os
 import secrets
 import sys
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -29,10 +30,24 @@ def serve(folder: Path) -> None:
     from app.clinical_seed import seed_realistic_clinical_data
     from app.database import Base, SessionLocal, engine
     from app.main import app
+    from app.models import Alert, Patient
 
     Base.metadata.create_all(engine)
     with SessionLocal() as session:
         seed_realistic_clinical_data(session, staff_password=login, admin_password=login)
+        # Keep a longer queue in the second institution. Its oldest task belongs
+        # to a different patient and stage than all 36 newer entries.
+        patients = dict(session.query(Patient.patient_code, Patient.id).all())
+        for index in range(37):
+            code = "2001" if index == 0 else "2002"
+            session.add(Alert(
+                patient_id=patients["#" + code], alert_code=f"PAGE-{index:02d}", device_sn=f"NS-{code}",
+                title_family="联调", title_doctor="分页验证", detail_text="本地模拟工单",
+                alert_type="electrode_detached", severity="medium",
+                created_at=datetime(2026, 1, 1, 10),
+                workflow_stage="WAIT_NURSE" if index == 0 else "WAIT_SLP",
+            ))
+        session.commit()
     app.mount("/preview", StaticFiles(directory=ROOT / "coss-ui" / "dist", html=True))
     try:
         uvicorn.run(app, host="127.0.0.1", port=18768, log_level="warning")

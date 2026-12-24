@@ -304,7 +304,20 @@ export type MdtTicketItem = {
   createdAt: string
 }
 
+export type TicketPagination = {
+  page: number
+  pageSize: number
+  matchingTotal: number
+  snapshotId: number
+  byPatient: Array<{
+    patientId: number
+    pendingTotal: number
+    pendingHighRisk: number
+  }>
+}
+
 export type MdtTicketsPayload = {
+  pagination: TicketPagination | null
   total: number
   pendingTotal: number
   pendingHighRisk: number
@@ -1660,21 +1673,124 @@ export async function issuePrescription(
   }
 }
 
+export function scopedTicketQueue(
+  payload: MdtTicketsPayload,
+  patients: TriagePatient[],
+  locationId: string
+) {
+  if (locationId === "all") return payload
+  const tickets = filterTicketsByLocation(payload.tickets, patients, locationId)
+  const allowed = new Set(patients.map((p) => p.patientId))
+  const counts = payload.pagination?.byPatient.filter((row) =>
+    allowed.has(row.patientId)
+  )
+  const pending = tickets.filter(
+    (t) =>
+      t.workflowStage !== "CLOSED" && ["PENDING", "CLAIMED"].includes(t.status)
+  )
+  return {
+    ...payload,
+    tickets,
+    pendingTotal: counts
+      ? counts.reduce((sum, row) => sum + row.pendingTotal, 0)
+      : pending.length,
+    pendingHighRisk: counts
+      ? counts.reduce((sum, row) => sum + row.pendingHighRisk, 0)
+      : pending.filter(
+          (t) =>
+            t.alertType === "wet_voice_aspiration" &&
+            (t.reviewAlertLevel === "red" || t.severity === "high")
+        ).length,
+  }
+}
+
 export async function fetchMdtTickets(
   token: string,
   stage?: Exclude<MdtStageFilter, "ALL">
 ): Promise<MdtTicketsPayload> {
-  const url = stage
-    ? `/api/v1/hospital/mdt-tickets?stage=${encodeURIComponent(stage)}`
-    : "/api/v1/hospital/mdt-tickets"
+  const params = new URLSearchParams({ include_pagination: "true" })
+  if (stage) params.set("stage", stage)
+  return readTickets(token, "/api/v1/hospital/mdt-tickets?" + params.toString())
+}
+
+export async function queryTicketPage(
+  token: string,
+  body: string
+): Promise<PaginationSlice<MdtTicketItem>> {
+  const payload = await readTickets(
+    token,
+    "/api/v1/hospital/mdt-tickets/query",
+    body
+  )
+  if (!payload.pagination)
+    throw new Error(translate("MDT 工单列表格式不正确。"))
+  const { page, pageSize, matchingTotal: total } = payload.pagination
+  const offset = (page - 1) * pageSize
+  return {
+    page,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    start: total ? offset + 1 : 0,
+    end: offset + payload.tickets.length,
+    pageItems: payload.tickets,
+  }
+}
+
+async function readTickets(
+  token: string,
+  url: string,
+  body?: string
+): Promise<MdtTicketsPayload> {
   const payload = await requestJson(url, {
     token,
     cache: "no-store",
+    ...(body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        }
+      : {}),
     expiredOnForbidden: translate("当前账号无临床工作台访问权限，已退出登录。"),
   })
-  if (!isRecord(payload)) throw new Error(translate("MDT 工单列表格式不正确。"))
-  const rows = Array.isArray(payload.tickets) ? payload.tickets : []
+  if (!isRecord(payload) || !Array.isArray(payload.tickets))
+    throw new Error(translate("MDT 工单列表格式不正确。"))
+  const rows = payload.tickets
+  const meta = payload.pagination
+  let pagination: TicketPagination | null = null
+  if (isRecord(meta)) {
+    const page = number(meta.page),
+      pageSize = number(meta.page_size),
+      matchingTotal = number(meta.matching_total, -1),
+      snapshotId = number(meta.snapshot_id, -1)
+    if (
+      ![page, pageSize, matchingTotal, snapshotId].every(
+        Number.isSafeInteger
+      ) ||
+      page < 1 ||
+      pageSize < 1 ||
+      matchingTotal < 0 ||
+      snapshotId < 0 ||
+      rows.length > pageSize
+    ) {
+      throw new Error(translate("MDT 工单列表格式不正确。"))
+    }
+    pagination = {
+      page,
+      pageSize,
+      matchingTotal,
+      snapshotId,
+      byPatient: Array.isArray(meta.by_patient)
+        ? meta.by_patient.filter(isRecord).map((row) => ({
+            patientId: number(row.patient_id),
+            pendingTotal: number(row.pending_total),
+            pendingHighRisk: number(row.pending_high_risk),
+          }))
+        : [],
+    }
+  }
   return {
+    pagination,
     total: Math.round(number(payload.total)),
     pendingTotal: Math.round(number(payload.pending_total)),
     pendingHighRisk: Math.round(number(payload.pending_high_risk)),

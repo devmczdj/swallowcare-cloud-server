@@ -1052,4 +1052,7 @@ export const enMessages: Record<string, string> = {
     "Check your connection and sync again, or open another available page in the sidebar.",
   "当前账号无临床工作台访问权限，已退出登录。":
     "This account cannot access the clinical workspace. You have been signed out.",
+  "正在读取工单…": "Loading tasks…",
+  "服务端仅提供最近 30 条工单，当前列表可能不完整。":
+    "This server only returns the latest 30 tasks. Older tasks may be missing.",
 }
