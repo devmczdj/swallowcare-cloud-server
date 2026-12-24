@@ -7,7 +7,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, update
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from ..checkins import checkin_on, checkin_snapshot
@@ -65,6 +65,31 @@ def _get_patient_or_404(db: Session, patient_id: int, user: User, *, require_med
     return get_accessible_patient(db, user, patient_id, "未找到受监护长辈档案", require_medical=require_medical)
 
 
+def _family_alerts(db: Session, patient_id: int):
+    # Questions sent to the care team belong in the chat, never in the family's call queue.
+    return db.query(Alert).filter(Alert.patient_id == patient_id, Alert.alert_type != "nurse_message")
+
+
+def _open_family_alerts(query):
+    return query.filter(Alert.workflow_stage != "CLOSED", Alert.status.in_(["PENDING", "CLAIMED"]))
+
+
+def _recent_window(query, model, page_size, before_id, *, anchors=None):
+    """Seek by the same timestamp and ID used to order a patient's scoped query."""
+    if before_id is not None:
+        index = anchors if anchors is not None else query
+        anchor = index.with_entities(model.created_at, model.id).filter(model.id == before_id).first()
+        if anchor is None:
+            raise HTTPException(status_code=404, detail="列表位置已失效，请刷新")
+        query = query.filter(or_(
+            model.created_at < anchor.created_at,
+            (model.created_at == anchor.created_at) & (model.id < anchor.id),
+        ))
+    window = query.order_by(model.created_at.desc(), model.id.desc()).limit(page_size + 1).all()
+    rows = window[:page_size]
+    return rows, rows[-1].id if len(window) > page_size else None
+
+
 @router.get("/{patient_id}/dashboard")
 def get_family_dashboard(
     patient_id: int,
@@ -80,9 +105,8 @@ def get_family_dashboard(
     sessions = [s for s in week if cn_date_key(s.started_at) == today]
     trajectory = _smooth_trajectory(week)
     active_alert = (
-        db.query(Alert)
-        .filter(Alert.patient_id == patient.id, Alert.status.in_(["PENDING", "CLAIMED"]))
-        .order_by(Alert.created_at.desc())
+        _open_family_alerts(_family_alerts(db, patient.id))
+        .order_by(Alert.created_at.desc(), Alert.id.desc())
         .first()
     )
     checkin = checkin_on(db, patient.id, today)
@@ -166,20 +190,21 @@ def get_family_session_detail(
 @router.get("/{patient_id}/alerts")
 def list_family_alerts(
     patient_id: int,
+    page_size: int = Query(default=10, ge=1, le=50),
+    before_alert_id: int | None = Query(default=None, gt=0),
+    open_only: bool = False,
     current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
     db: Session = Depends(get_db),
 ):
     """07 呛水黄金三步急救 SOP 与多家属防重拨协同回执。"""
     _get_patient_or_404(db, patient_id, current_user, require_medical=True)
-    alerts = (
-        db.query(Alert)
-        .filter(Alert.patient_id == patient_id)
-        .order_by(Alert.created_at.desc(), Alert.id.desc())
-        .limit(10)
-        .all()
-    )
+    query = _family_alerts(db, patient_id)
+    pending = _open_family_alerts(query)
+    alerts, cursor = _recent_window(pending if open_only else query, Alert, page_size, before_alert_id, anchors=query)
     return {
         "patient_id": patient_id,
+        "pending_total": pending.count(),
+        "next_before_alert_id": cursor,
         "golden_three_steps": [
             {"step": 1, "title": "立即停水 · 扶正微低头", "desc": "停止进食饮水，协助长辈坐直并下巴微收，严禁仰头"},
             {"step": 2, "title": "深吸气轻咳 · 发“啊”音自查", "desc": "引导轻咳两声清嗓，听发声是否清亮无湿漉漉水泡音"},
@@ -189,6 +214,7 @@ def list_family_alerts(
         "alerts": [
             {
                 "alert_id": a.id,
+                "patient_id": a.patient_id,
                 "alert_code": a.alert_code,
                 "alert_type": a.alert_type,
                 "severity": a.severity,
@@ -214,16 +240,22 @@ def family_alert_action(
     current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
     db: Session = Depends(get_db),
 ):
-    """07 分布式协同抢单锁：主照护人认领后锁单防重复惊扰老人；确认安全后回写 25 餐次轴与 32 MDT 工单。"""
+    """07 先认领再跟进。仅认领人可以记录处理结果。"""
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if alert is None:
         raise HTTPException(status_code=404, detail="告警不存在")
     _get_patient_or_404(db, alert.patient_id, current_user, require_medical=True)
+    if body.patient_id is not None and body.patient_id != alert.patient_id:
+        raise HTTPException(status_code=422, detail="提醒与当前患者不一致")
+    if alert.alert_type == "nurse_message":
+        raise HTTPException(status_code=409, detail="家属留言由医护在回访工单中回复")
 
     now = utc_now()
+    identity = {"patient_id": alert.patient_id, "alert_id": alert.id}
     open_alert = (
         update(Alert)
-        .where(Alert.id == alert_id, Alert.status.in_(["PENDING", "CLAIMED"]), Alert.workflow_stage != "CLOSED")
+        .where(Alert.id == alert_id, Alert.patient_id == alert.patient_id, Alert.alert_type != "nurse_message",
+               Alert.status.in_(["PENDING", "CLAIMED"]), Alert.workflow_stage != "CLOSED")
         .execution_options(synchronize_session=False)
     )
     if body.action == "claim":
@@ -240,49 +272,55 @@ def family_alert_action(
             raise HTTPException(status_code=409, detail="告警已结单，不能重新认领")
         if alert.status == "CLAIMED" and alert.claimed_by_user_id != current_user.id:
             return {
+                **identity,
                 "locked_by_other": True,
                 "status": alert.status,
                 "claimed_by_name": alert.claimed_by_name,
-                "message": f"{alert.claimed_by_name} 已正在联系长辈处理，系统已自动静默锁单，避免多人重复致电惊扰老人。",
+                "message": f"{alert.claimed_by_name} 已认领本次跟进。",
             }
         return {
+            **identity,
             "locked_by_other": False,
             "status": alert.status,
             "claimed_by_name": alert.claimed_by_name,
-            "message": "您已认领本次跟进，其余家属端已自动静默锁定。",
+            "message": "您已认领本次跟进。",
         }
 
     if body.action == "resolve":
-        changed = db.execute(open_alert.values(
-            status="RESOLVED",
-            claimed_by_user_id=func.coalesce(Alert.claimed_by_user_id, current_user.id),
-            claimed_by_name=func.coalesce(func.nullif(Alert.claimed_by_name, ""), current_user.display_name),
-            claimed_at=func.coalesce(Alert.claimed_at, now),
-            resolved_at=now, resolution_note=body.resolution_note,
+        note = body.resolution_note.strip()
+        changed = db.execute(open_alert.where(
+            Alert.status == "CLAIMED", Alert.claimed_by_user_id == current_user.id,
+        ).values(
+            status="RESOLVED", resolved_at=now, resolution_note=note,
         )).rowcount
         if not changed:
             db.rollback()
-            raise HTTPException(status_code=409, detail="告警已结单")
+            raise HTTPException(status_code=409, detail="请刷新提醒，仅当前认领人可提交未完成的跟进")
 
         # 同步回写至单餐事件时间轴（25 屏）
+        synced = False
         if alert.session_id:
-            sess = db.query(SwallowSession).filter(SwallowSession.id == alert.session_id).first()
+            sess = db.query(SwallowSession).filter(
+                SwallowSession.id == alert.session_id, SwallowSession.patient_id == alert.patient_id,
+            ).with_for_update().first()
             if sess:
                 events = json.loads(sess.timeline_events_json or "[]")
                 events.append({
                     "time": cn_label(now, "%H:%M"),
                     "type": "care",
-                    "title": f"{current_user.display_name} 已确认安全：{body.resolution_note}",
+                    "title": f"{current_user.display_name} 已记录跟进结果" + (f" · {note}" if note else ""),
                     "status": "ok",
                 })
                 sess.timeline_events_json = json.dumps(events, ensure_ascii=False)
+                synced = True
 
         db.commit()
         return {
+            **identity,
             "resolved": True,
-            "status": alert.status,
-            "resolution_note": alert.resolution_note,
-            "synced_to_session": alert.session_id is not None,
+            "status": "RESOLVED",
+            "resolution_note": note,
+            "synced_to_session": synced,
         }
 
     raise HTTPException(status_code=400, detail="action 仅支持 claim 或 resolve")
@@ -657,7 +695,7 @@ def get_followup_and_chat(
         .order_by(ClinicalScale.created_at.desc())
         .first()
     )
-    alert_cnt = db.query(Alert).filter(Alert.patient_id == patient.id).count()
+    alert_cnt = _family_alerts(db, patient.id).count()
     msgs = (
         db.query(CareMessage)
         .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "nurse_chat")

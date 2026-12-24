@@ -174,7 +174,8 @@ class GentleSelfHelpAckRequest(BaseModel):
 
 class AlertClaimOrResolveRequest(BaseModel):
     action: str = Field(..., description="claim | resolve")
-    resolution_note: str = Field(default="已电话确认长辈坐直缓和，安全无碍")
+    patient_id: Optional[int] = Field(default=None, gt=0)
+    resolution_note: str = Field(default="", max_length=500)
 
 
 class FamilyVoicePushRequest(BaseModel):

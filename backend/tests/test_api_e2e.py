@@ -4267,3 +4267,65 @@ def test_meal_storage_upgrade_preserves_legacy_checkins_without_backfill():
         assert saved["lunch_done"] and saved["checkin_date"] == "2026-02-01" and saved["thickened_cups"] == 2
         assert saved["meal_entries"] == {} and db.query(MealObservation).count() == 0
     engine.dispose()
+
+
+def test_mobile_alert_owner_scope_and_paging(client, phase1_scope):
+    from datetime import datetime
+    from app.database import SessionLocal
+    from app.models import Alert, SwallowSession
+
+    (_, pid, sn), (_, other, other_sn) = phase1_scope
+    owner = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    second = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    foreign = _phase1_user("family", patient_id=other, device_sn=other_sn, medical=True)
+    with SessionLocal() as db:
+        own_session = _phase1_session(db, pid, sn, "mine")
+        foreign_session = _phase1_session(db, other, other_sn, "other")
+        def alert(i, **fields):
+            return Alert(alert_code=f"MA-{pid}-{i}", patient_id=pid, device_sn=sn, title_family="提醒",
+                         title_doctor="提醒", detail_text="", created_at=datetime(2026, 1, 1),
+                         alert_type=fields.pop("alert_type", "electrode_detach"), **fields)
+        actual = [alert(i, session_id=own_session.id) for i in range(12)]
+        broken = alert(12, session_id=foreign_session.id)
+        question = alert(13, alert_type="nurse_message")
+        closed = alert(14, workflow_stage="CLOSED", status="RESOLVED")
+        db.add_all([*actual, broken, question, closed])
+        db.commit()
+        active = [broken.id] + [a.id for a in reversed(actual)]
+        own_id, foreign_id, question_id = own_session.id, foreign_session.id, question.id
+
+    path = f"/api/v1/family/{pid}/alerts"
+    def action(aid, account, verb, **fields):
+        return client.post(f"/api/v1/family/alerts/{aid}/action", headers=account, json={"action": verb, **fields})
+
+    first = client.get(path, headers=owner).json()
+    assert first["pending_total"] == 13 and len(first["alerts"]) == 10
+    assert first["next_before_alert_id"] == first["alerts"][-1]["alert_id"]
+    assert all(item["patient_id"] == pid and item["alert_id"] != question_id for item in first["alerts"])
+    assert action(question_id, owner, "claim").status_code == 409
+    assert client.get(f"/api/v1/family/{pid}/dashboard", headers=owner).json()["active_alert"]["alert_id"] == active[0]
+    assert client.get(path + "?page_size=51", headers=owner).status_code == 422
+    assert client.get(f"/api/v1/family/{other}/alerts?before_alert_id={active[1]}", headers=foreign).status_code == 404
+    page = client.get(path + "?open_only=true&page_size=2", headers=owner).json()
+    assert [a["alert_id"] for a in page["alerts"]] == active[:2]
+    target = page["next_before_alert_id"]
+    assert action(target, owner, "resolve").status_code == 409
+    assert action(target, foreign, "claim").status_code == 403
+    assert action(target, owner, "claim", patient_id=other).status_code == 422
+    claimed = action(target, owner, "claim", patient_id=pid).json()
+    assert not claimed["locked_by_other"] and claimed["patient_id"] == pid and claimed["alert_id"] == target
+    assert action(target, second, "claim").json()["locked_by_other"]
+    assert action(target, second, "resolve", resolution_note="误操作").status_code == 409
+    done = action(target, owner, "resolve").json()
+    assert done["resolution_note"] == "" and done["synced_to_session"] and done["status"] == "RESOLVED"
+    assert action(target, owner, "resolve").status_code == 409
+    # A cursor still works when its alert is no longer in the open queue.
+    rest = client.get(path + f"?open_only=true&page_size=20&before_alert_id={target}", headers=owner).json()
+    assert [a["alert_id"] for a in rest["alerts"]] == active[2:]
+    assert rest["pending_total"] == 12 and rest["next_before_alert_id"] is None
+    assert action(active[0], owner, "claim").status_code == 200
+    assert not action(active[0], owner, "resolve", resolution_note="已记录").json()["synced_to_session"]
+    with SessionLocal() as db:
+        events = json.loads(db.get(SwallowSession, own_id).timeline_events_json)
+        assert len(events) == 1 and events[0]["title"].endswith("已记录跟进结果")
+        assert json.loads(db.get(SwallowSession, foreign_id).timeline_events_json) == []
