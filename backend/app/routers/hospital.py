@@ -23,7 +23,7 @@ from sqlalchemy import case, func, update
 from sqlalchemy.orm import Session, load_only
 
 from ..algorithm_plugin import format_data_watermark
-from ..care_messages import exchange_message
+from ..care_messages import exchange_message, recent_window
 from ..checkins import blank_checkin, checkin_snapshot, recent_checkins
 from ..clinical_queue import SUSPECTED_CATEGORIES, alert_levels, latest_sessions, suspected_counts
 from ..config import (
@@ -35,6 +35,8 @@ from ..followups import FOLLOWUP_TIMEZONE, followup_plans
 from ..models import (
     Alert,
     AuditLog,
+    CareMessage,
+    CareMessageLink,
     ClinicalScale,
     Device,
     Patient,
@@ -1162,6 +1164,46 @@ def _ticket_window(db: Session, clinician: User, stage: Optional[str], paging: O
     }
 
 
+def _accessible_ticket(db: Session, clinician: User, alert_id: int) -> tuple[Alert, Patient]:
+    alert = db.get(Alert, alert_id)
+    if alert is None:
+        raise HTTPException(status_code=404, detail="工单不存在")
+    patient = get_accessible_patient(db, clinician, alert.patient_id, "工单不存在", require_medical=True)
+    return alert, patient
+
+
+@router.get("/mdt-tickets/{alert_id}/messages")
+def get_mdt_messages(
+    alert_id: int,
+    message_limit: int = Query(default=20, ge=1, le=50),
+    before_message_id: Optional[int] = Query(default=None, gt=0),
+    clinician: User = Depends(require_verified_clinician),
+    db: Session = Depends(get_db),
+):
+    """工单内的留言和回复。只提供角色，不回传家属姓名或客户端请求号。"""
+    alert, patient = _accessible_ticket(db, clinician, alert_id)
+    q = (
+        db.query(CareMessage, CareMessageLink.is_reply)
+        .options(load_only(CareMessage.content_text, CareMessage.created_at, CareMessage.sender_role))
+        .join(CareMessageLink, CareMessageLink.message_id == CareMessage.id)
+        .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "nurse_chat",
+                CareMessageLink.alert_id == alert.id)
+    )
+    messages, cursor = recent_window(q, CareMessage, message_limit, before_message_id, row_id=lambda row: row[0].id)
+    return {
+        "patient_id": patient.id, "alert_id": alert.id, "ticket_status": alert.status,
+        "workflow_stage": alert.workflow_stage, "next_before_message_id": cursor,
+        "messages": [
+            {
+                "message_id": message.id, "is_reply": is_reply,
+                "sender_role": message.sender_role, "content_text": message.content_text,
+                "created_at_iso": utc_iso(message.created_at),
+            }
+            for message, is_reply in reversed(messages)
+        ],
+    }
+
+
 @router.post("/mdt-tickets/{alert_id}/reply")
 def reply_mdt_ticket(
     alert_id: int,
@@ -1170,10 +1212,7 @@ def reply_mdt_ticket(
     db: Session = Depends(get_db),
 ):
     """32 -> 28 延续护师/医师回访回复，同步写回家属端 28 留言板并推进工单闭环。"""
-    alert = db.query(Alert).filter(Alert.id == alert_id).first()
-    if alert is None:
-        raise HTTPException(status_code=404, detail="工单不存在")
-    patient = get_accessible_patient(db, clinician, alert.patient_id, "工单不存在", require_medical=True)
+    alert, patient = _accessible_ticket(db, clinician, alert_id)
     if body.patient_id is not None and body.patient_id != patient.id:
         raise HTTPException(status_code=422, detail="工单与当前患者不一致")
     return exchange_message(

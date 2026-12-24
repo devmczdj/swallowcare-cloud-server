@@ -7,10 +7,10 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import or_, update
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from ..care_messages import exchange_message
+from ..care_messages import exchange_message, recent_window
 from ..checkins import checkin_on, checkin_snapshot
 from ..config import APP_ENV
 from ..database import get_db
@@ -74,22 +74,6 @@ def _family_alerts(db: Session, patient_id: int):
 
 def _open_family_alerts(query):
     return query.filter(Alert.workflow_stage != "CLOSED", Alert.status.in_(["PENDING", "CLAIMED"]))
-
-
-def _recent_window(query, model, page_size, before_id, *, anchors=None, row_id=lambda row: row.id):
-    """Seek by the same timestamp and ID used to order a patient's scoped query."""
-    if before_id is not None:
-        index = anchors if anchors is not None else query
-        anchor = index.with_entities(model.created_at, model.id).filter(model.id == before_id).first()
-        if anchor is None:
-            raise HTTPException(status_code=404, detail="列表位置已失效，请刷新")
-        query = query.filter(or_(
-            model.created_at < anchor.created_at,
-            (model.created_at == anchor.created_at) & (model.id < anchor.id),
-        ))
-    window = query.order_by(model.created_at.desc(), model.id.desc()).limit(page_size + 1).all()
-    rows = window[:page_size]
-    return rows, row_id(rows[-1]) if len(window) > page_size else None
 
 
 @router.get("/{patient_id}/dashboard")
@@ -202,7 +186,7 @@ def list_family_alerts(
     _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     query = _family_alerts(db, patient_id)
     pending = _open_family_alerts(query)
-    alerts, cursor = _recent_window(pending if open_only else query, Alert, page_size, before_alert_id, anchors=query)
+    alerts, cursor = recent_window(pending if open_only else query, Alert, page_size, before_alert_id, anchors=query)
     return {
         "patient_id": patient_id,
         "pending_total": pending.count(),
@@ -713,7 +697,7 @@ def get_followup_and_chat(
     if message_limit is None and before_message_id is None:
         msgs = messages.order_by(CareMessage.created_at.asc(), CareMessage.id.asc()).all()
     else:
-        window, cursor = _recent_window(
+        window, cursor = recent_window(
             messages, CareMessage, message_limit or 50, before_message_id, row_id=lambda row: row[0].id,
         )
         msgs = list(reversed(window))

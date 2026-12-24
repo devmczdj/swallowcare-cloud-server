@@ -5,12 +5,28 @@ from __future__ import annotations
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import Alert, CareMessage, CareMessageLink, Device, Patient, User
 from .timeutil import utc_now
+
+
+def recent_window(query, model, page_size, before_id, *, anchors=None, row_id=lambda row: row.id):
+    """Seek by the same timestamp and ID used to order a patient's scoped query."""
+    if before_id is not None:
+        index = anchors if anchors is not None else query
+        anchor = index.with_entities(model.created_at, model.id).filter(model.id == before_id).first()
+        if anchor is None:
+            raise HTTPException(status_code=404, detail="列表位置已失效，请刷新")
+        query = query.filter(or_(
+            model.created_at < anchor.created_at,
+            (model.created_at == anchor.created_at) & (model.id < anchor.id),
+        ))
+    window = query.order_by(model.created_at.desc(), model.id.desc()).limit(page_size + 1).all()
+    rows = window[:page_size]
+    return rows, row_id(rows[-1]) if len(window) > page_size else None
 
 
 def _receipt(message: CareMessage, ticket: Alert, *, reply: bool, replayed: bool) -> dict:

@@ -4409,6 +4409,20 @@ def test_mobile_chat_threads_retries_and_authorization(client, phase1_scope):
     assert [row["id"] for row in thread] == [first["message_id"], receipt["message_id"], closed["message_id"]]
     assert all(row["workflow_stage"] == "CLOSED" and row["alert_id"] == aid for row in thread)
     assert messages(alert_id=second["alert_id"])["nurse_messages"] == [all_rows[2]]
+    history = f"/api/v1/hospital/mdt-tickets/{aid}/messages"
+    for guest in (family, unverified, outside):
+        assert client.get(history, headers=guest).status_code == 403
+    current = client.get(history, headers=nurse, params={"message_limit": 2}).json()
+    assert current["patient_id"] == pid and current["alert_id"] == aid and current["workflow_stage"] == "CLOSED"
+    assert current["next_before_message_id"] == receipt["message_id"]
+    assert [m["content_text"] for m in current["messages"]] == ["针对问题一的回复", "处理完毕"]
+    assert all(m["is_reply"] and m["sender_role"] == "nurse" for m in current["messages"])
+    earlier = client.get(history, headers=nurse, params={"before_message_id": current["next_before_message_id"]}).json()
+    assert [m["message_id"] for m in earlier["messages"]] == [first["message_id"]]
+    question = earlier["messages"][0]
+    assert not question["is_reply"] and question["sender_role"] == "family"
+    assert set(question) == {"message_id", "is_reply", "sender_role", "content_text", "created_at_iso"}
+    assert client.get(history, headers=nurse, params={"before_message_id": second["message_id"]}).status_code == 404
     assert client.get(chat, headers=limited).status_code == 403
     assert client.get(chat, headers=foreign).status_code == 403
     assert client.get(chat, headers=family, params={"before_message_id": another["message_id"]}).status_code == 404
