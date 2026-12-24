@@ -904,7 +904,7 @@ def get_patient_clinical_profile(
             "current_fois": patient.current_fois,
         },
         "five_scales": scales_grouped,
-        "today_checkin": checkin_snapshot(current),
+        "today_checkin": checkin_snapshot(db, current),
         "home_adherence": {
             "days_tracked": len(checkins),
             "ctar_sets_target": target,

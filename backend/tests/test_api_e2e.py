@@ -4111,3 +4111,159 @@ def test_mobile_checkin_legacy_duplicates_show_one_current_day(client, phase1_sc
     assert profile["today_checkin"]["ctar_sets_completed"] == 2
     with SessionLocal() as db:
         assert db.query(DailyCheckin).filter_by(patient_id=pid).count() == 2
+
+
+def test_mobile_meal_observations_are_explicit_and_shared_only_with_authorized_readers(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, MealObservation
+
+    (org, pid, sn), (other_org, other, _) = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    limited = _phase1_user("family", patient_id=pid, device_sn=sn, medical=False)
+    doctor = _phase1_user("doctor", org_id=org, badge=True)
+    nurse = _phase1_user("nurse", org_id=org, badge=True)
+    outside = _phase1_user("doctor", org_id=other_org, badge=True)
+    unverified = _phase1_user("nurse", org_id=org, patient_id=pid, device_sn=sn, medical=True)
+    path = f"/api/v1/patient/{pid}/checkin"
+    url = path + "/meals/lunch"
+    initial = client.get(path, headers=patient).json()
+    assert initial["meal_entries"] == {}
+    body = {"patient_id": pid, "checkin_date": initial["checkin_date"], "expected_revision": initial["revision"],
+            "effort": 1, "signs": [1, 0], "helper": 1}
+
+    for account in (family, doctor, nurse, limited, outside, unverified):
+        assert client.put(url, headers=account, json=body).status_code == 403
+    for account in (doctor, nurse, unverified):
+        assert client.put(path, headers=account, json={"patient_id": pid, "lunch_done": True}).status_code == 403
+    for change in (
+        {"effort": -1}, {"effort": True}, {"helper": "0"}, {"helper": 2}, {"signs": []},
+        {"signs": [2, 1]}, {"signs": [1, 1]}, {"signs": [3]}, {"signs": [False]},
+        {"patient_id": other}, {"recorded_by_user_id": 999}, {"checkin_date": None},
+    ):
+        assert client.put(url, headers=patient, json={**body, **change}).status_code == 422
+    assert client.put(path + "/meals/late", headers=patient, json=body).status_code == 422
+    assert client.put(url, headers=patient, json={**body, "checkin_date": "2000-01-01"}).status_code == 409
+    assert client.get(path, headers=patient).json() == initial
+
+    ack = client.put(url, headers=patient, json=body)
+    assert ack.status_code == 200, ack.text
+    fresh = client.get(path, headers=patient).json()
+    assert ack.json() == {"updated": True, **fresh}
+    assert fresh["lunch_done"] and not fresh["breakfast_done"]
+    entry = fresh["meal_entries"]["lunch"]
+    assert entry["signs"] == [0, 1] and entry["effort"] == 1 and entry["helper"] == 1
+    assert entry["recorded_at_iso"].endswith("Z") and "recorded_by_user_id" not in entry
+    assert client.put(url, headers=patient, json=body).status_code == 409
+    same = client.put(url, headers=patient, json={**body, "expected_revision": fresh["revision"]})
+    assert same.json() == ack.json()
+    for account in (limited, outside, unverified):
+        assert client.get(path + "/history", headers=account).status_code == 403
+        assert client.get(f"/api/v1/family/{pid}/dashboard", headers=account).status_code == 403
+    assert "meal_entries" not in client.get(path, headers=limited).json()
+    assert client.get(path + "/history?days=15", headers=patient).status_code == 422
+    for account in (patient, family, doctor, nurse):
+        history = client.get(path + "/history?days=7", headers=account).json()
+        assert history["records"] == [fresh] and history["patient_id"] == pid
+    assert client.get(f"/api/v1/family/{pid}/dashboard", headers=family).json()["today_checkin"] == fresh
+    assert client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=nurse).json()["today_checkin"] == fresh
+    with SessionLocal() as db:
+        row = db.query(DailyCheckin).filter_by(patient_id=pid).one()
+        item = db.query(MealObservation).filter_by(checkin_id=row.id).one()
+        assert item.family_assisted and item.recorded_by_user_id == client.get(
+            "/api/v1/auth/me", headers=patient,
+        ).json()["user"]["id"]
+
+
+def test_mobile_meal_correction_withdrawal_and_legacy_completion_do_not_resurrect_details(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, MealObservation
+
+    (_, pid, sn), _ = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    path = f"/api/v1/patient/{pid}/checkin"
+
+    def current():
+        state = client.get(path, headers=patient).json()
+        return {"patient_id": pid, "checkin_date": state["checkin_date"], "expected_revision": state["revision"]}
+
+    def meal(effort, signs):
+        response = client.put(path + "/meals/snack", headers=patient,
+                              json={**current(), "effort": effort, "signs": signs, "helper": 0})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    legacy = client.put(path, headers=patient, json={"patient_id": pid, "breakfast_done": True})
+    assert legacy.json()["meal_entries"] == {}
+    first = meal(2, [0])
+    correction = meal(0, [2])
+    assert first["revision"] != correction["revision"]
+    assert correction["meal_entries"]["snack"]["effort"] == 0
+    assert correction["meal_entries"]["snack"]["signs"] == [2]
+    assert set(correction["meal_entries"]) == {"snack"}
+    assert client.put(path, headers=patient, json={"patient_id": pid, "snack_done": False}).status_code == 409
+    assert client.put(path, headers=family, json={**current(), "snack_done": False}).status_code == 403
+    removed = client.put(path, headers=patient, json={**current(), "snack_done": False})
+    assert removed.status_code == 200 and not removed.json()["snack_done"] and removed.json()["meal_entries"] == {}
+    retried = client.put(path, headers=patient, json={"patient_id": pid, "snack_done": True})
+    assert retried.json()["snack_done"] and retried.json()["meal_entries"] == {}
+    history = client.get(path + "/history", headers=family).json()["records"]
+    assert len(history) == 1 and history[0]["meal_entries"] == {}
+    with SessionLocal() as db:
+        row = db.query(DailyCheckin).filter_by(patient_id=pid).one()
+        changes = db.query(MealObservation).filter_by(checkin_id=row.id).order_by(MealObservation.id).all()
+        assert [(c.effort, c.withdrawn) for c in changes] == [(2, False), (0, False), (None, True)]
+
+
+def test_mobile_meal_parallel_edits_have_one_winner(client, phase1_scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    (_, pid, sn), _ = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    path = f"/api/v1/patient/{pid}/checkin"
+    before = client.get(path, headers=patient).json()
+    gate = Barrier(2, timeout=8)
+
+    def edit(effort):
+        gate.wait()
+        return client.put(path + "/meals/dinner", headers=patient, json={
+            "patient_id": pid, "checkin_date": before["checkin_date"], "expected_revision": before["revision"],
+            "effort": effort, "signs": [2], "helper": 0,
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(edit, (0, 1)))
+    assert sorted(response.status_code for response in results) == [200, 409]
+    winner = next(r.json() for r in results if r.status_code == 200)
+    assert {"updated": True, **client.get(path, headers=patient).json()} == winner
+
+
+def test_meal_storage_upgrade_preserves_legacy_checkins_without_backfill():
+    from sqlalchemy import create_engine, inspect
+    from sqlalchemy.orm import Session
+
+    from app.checkins import checkin_snapshot
+    from app.database import Base
+    from app.models import DailyCheckin, MealObservation, Patient
+    from app.phase2_migration import upgrade
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        table for table in Base.metadata.sorted_tables if table.name != "meal_observations"
+    ])
+    with Session(engine) as db:
+        patient = Patient(patient_uuid="migration", patient_code="MIG", full_name="测试", call_name="测试", diagnosis="")
+        db.add(patient)
+        db.flush()
+        db.add(DailyCheckin(patient_id=patient.id, checkin_date="2026-02-01", lunch_done=True, thickened_cups=2))
+        db.commit()
+    assert not inspect(engine).has_table("meal_observations")
+    upgrade(engine)
+    upgrade(engine)
+    with Session(engine) as db:
+        saved = checkin_snapshot(db, db.query(DailyCheckin).one())
+        assert saved["lunch_done"] and saved["checkin_date"] == "2026-02-01" and saved["thickened_cups"] == 2
+        assert saved["meal_entries"] == {} and db.query(MealObservation).count() == 0
+    engine.dispose()

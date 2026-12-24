@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for the V1.0 Multimodal Swallowing Monitoring Cloud Platform (16 core tables).
+"""SQLAlchemy ORM models for the V1.0 Multimodal Swallowing Monitoring Cloud Platform.
 
 V1.0 Architecture Boundary:
 - Terminal (2x SEMG + Sound + Vib., USB/SD) -> PC Workstation (All Signal Analysis & Data Gateway)
@@ -366,6 +366,23 @@ class DailyCheckin(Base):
     oral_hygiene_done: Mapped[bool] = mapped_column(Boolean, default=False)
     ctar_sets_completed: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class MealObservation(Base):
+    """Append-only patient reports. A completion flag alone never supplies an observation."""
+
+    __tablename__ = "meal_observations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    checkin_id: Mapped[int] = mapped_column(ForeignKey("daily_checkins.id"), index=True)
+    meal_slot: Mapped[str] = mapped_column(String(16))
+    recorded_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    withdrawn: Mapped[bool] = mapped_column(Boolean, default=False)
+    effort: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    throat_clearing: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    choking: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    family_assisted: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
 
 
 class CareMessage(Base):

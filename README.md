@@ -41,7 +41,7 @@ swallowcare-cloud-server/
 │   │   ├── main.py                        # FastAPI 入口、/health、/api/v1/cloud-hub/summary 及 /web 挂载
 │   │   ├── config.py                      # 环境变量、安全红线阈值与零云端算法开关
 │   │   ├── database.py                    # SQLAlchemy 引擎（本地默认 SQLite，生产无缝切换 MySQL 8）
-│   │   ├── models.py                      # 16 张核心业务与审计表 ORM 模型
+│   │   ├── models.py                      # 核心业务与审计表 ORM 模型
 │   │   ├── schemas.py                     # Pydantic v2 请求/响应数据契约
 │   │   ├── security.py                    # JWT 签发校验与密码/令牌安全工具
 │   │   ├── simulator.py                   # 轻量启动期演示数据（SEED_DEMO_DATA=1 时才写入）
@@ -55,7 +55,7 @@ swallowcare-cloud-server/
 │   │   ├── simulate_workstation_push.py   # 模拟 PC 上位机上传原始数据+评估结果（支持防篡改 422 演练与拆分上传）
 │   │   └── simulate_4g_push.py            # V2.0 无线遥测演进接口模拟推送脚本
 │   ├── sql/
-│   │   └── schema.sql                     # 16 张共享核心表标准 SQL Schema（兼容 SQLite / MySQL 8 / PostgreSQL）
+│   │   └── schema.sql                     # SQLite 建表参考，其他数据库使用 SQLAlchemy 迁移
 │   ├── nginx/
 │   │   └── swallowcare.conf               # 生产环境 Nginx TLS 1.2/1.3 反向代理配置（64MB 上传限额）
 │   ├── tests/

@@ -33,7 +33,7 @@ from ..schemas import (
     FamilyVoicePushRequest,
     NurseMessageRequest,
 )
-from ..security import get_accessible_patient, require_roles
+from ..security import CLINICIAN_ROLES, get_accessible_patient, require_roles, require_verified_clinician
 from ..timeutil import cn_date_key, cn_datetime, cn_label, utc_iso, utc_now, utc_timestamp
 from ..translation import IDDSI_LIQUID_MAP, compute_thickener_recipe
 
@@ -60,6 +60,8 @@ def _smooth_trajectory(sessions: list[SwallowSession]) -> list[dict]:
 
 
 def _get_patient_or_404(db: Session, patient_id: int, user: User, *, require_medical: bool = False) -> Patient:
+    if require_medical and user.role in CLINICIAN_ROLES:
+        require_verified_clinician(user)
     return get_accessible_patient(db, user, patient_id, "未找到受监护长辈档案", require_medical=require_medical)
 
 
@@ -94,7 +96,7 @@ def get_family_dashboard(
             "call_name": patient.call_name,
             "diagnosis": patient.diagnosis,
         },
-        "today_checkin": checkin_snapshot(checkin),
+        "today_checkin": checkin_snapshot(db, checkin),
         "device_status": {
             "device_sn": device.device_sn if device else "",
             "online_status": device.online_status if device else "offline",

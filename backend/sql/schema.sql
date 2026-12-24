@@ -1,12 +1,12 @@
 -- ============================================================================
--- 多模态吞咽监测与分析系统（咽安护 SwallowCare）· V1.0 共享数据库 Schema（16 张核心表）
+-- 多模态吞咽监测与分析系统（咽安护 SwallowCare）· V1.0 共享数据库 Schema
 -- 总体架构原则（V1.0 导师定稿红线）：
 --   1. 多模态吞咽监测终端：2组SEMG + 吞咽声Sound + 颈部机械振动Vib. / MCU同步采集 / SD卡离线 / USB本地接口
 --   2. PC上位机（核心数据网关与分析工作站）：USB实时接收 & SD卡导入 / 承担全部正式信号分析与算法计算 / 任务队列断点续传HTTPS上传
 --   3. 云端服务器（数据管理与存储中心）：组织与用户权限 / 终端档案 / 原始数据存储校验 / 上位机分析结果存储 / 索引查询下载审计（不部署分析算法）
 --   4. 微信小程序（用户应用端）：只读取和展示云端数据（设备查看 / 监测记录 / 上位机分析结果 / 历史趋势与报告）
 -- 硬件时间域约定：SEMG-1(舌骨上)/SEMG-2(舌骨下) 1kHz int32 ADC、Sound、Vib. 统一使用 STM32 32-bit 硬件微秒计数器
--- 兼容引擎：MySQL 8.0+ / PostgreSQL 14+ / SQLite 3
+-- 此文件为 SQLite 建表参考。MySQL / PostgreSQL 部署使用 SQLAlchemy 迁移，见同目录 README.md。
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS organizations (
@@ -310,6 +310,23 @@ CREATE TABLE IF NOT EXISTS daily_checkins (
     updated_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (patient_id) REFERENCES patients(id)
 );
+
+-- 逐餐自述是独立记录。保留每次更正和撤回，不从旧打卡布尔值推断明细。
+CREATE TABLE IF NOT EXISTS meal_observations (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    checkin_id           INTEGER NOT NULL,
+    meal_slot            VARCHAR(16) NOT NULL,
+    recorded_by_user_id  INTEGER NOT NULL,
+    recorded_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    withdrawn            BOOLEAN NOT NULL DEFAULT 0,
+    effort               INTEGER,
+    throat_clearing      BOOLEAN,
+    choking              BOOLEAN,
+    family_assisted      BOOLEAN,
+    FOREIGN KEY (checkin_id) REFERENCES daily_checkins(id),
+    FOREIGN KEY (recorded_by_user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS ix_meal_observations_checkin_id ON meal_observations(checkin_id);
 
 CREATE TABLE IF NOT EXISTS care_messages (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,

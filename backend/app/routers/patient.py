@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import json
 import uuid
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import timedelta
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from ..checkins import EDITABLE, checkin_on, checkin_snapshot, lock_patient, recent_checkins, save_checkin
+from ..checkins import EDITABLE, checkin_on, checkin_snapshot, lock_patient, meal_entries, recent_checkins, save_checkin
 from ..database import get_db
 from ..followups import FOLLOWUP_TIMEZONE, followup_for
 from ..models import (
@@ -21,6 +24,7 @@ from ..models import (
     CareMessage,
     ClinicalScale,
     Device,
+    MealObservation,
     Patient,
     Prescription,
     User,
@@ -30,10 +34,11 @@ from ..schemas import (
     DailyCheckinUpdateRequest,
     Eat10SubmitRequest,
     GentleSelfHelpAckRequest,
+    MealObservationRequest,
     PatientBirthYearUpdateRequest,
 )
 from ..patient_profile import apply_patient_birth_year
-from ..security import get_accessible_patient, get_current_user
+from ..security import CLINICIAN_ROLES, can_access_patient, get_accessible_patient, get_current_user
 from ..timeutil import age_from_birth_year, cn_date_key, cn_datetime, utc_iso, utc_now, utc_timestamp
 from ..translation import score_eat10, translate_prescription_for_elderly
 
@@ -451,6 +456,16 @@ def ack_gentle_self_help(
     }
 
 
+def _can_view_meals(db: Session, user: User, patient: Patient) -> bool:
+    if user.role == "patient":
+        return _has_self_binding(db, user, patient.id)
+    if user.role in CLINICIAN_ROLES and not user.badge_verified:
+        return False
+    return user.role in (CLINICIAN_ROLES | {"family", "admin"}) and can_access_patient(
+        db, user, patient, require_medical=True,
+    )
+
+
 @router.get("/{patient_id}/checkin")
 def get_daily_checkin(
     patient_id: int,
@@ -459,7 +474,67 @@ def get_daily_checkin(
 ):
     """23 今日吃喝与餐后口腔清洁打卡本。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
-    return checkin_snapshot(checkin_on(db, patient.id, cn_date_key(utc_now())))
+    row = checkin_on(db, patient.id, cn_date_key(utc_now()))
+    return checkin_snapshot(db, row, include_meals=_can_view_meals(db, current_user, patient))
+
+
+@router.get("/{patient_id}/checkin/history")
+def get_checkin_history(
+    patient_id: int,
+    days: int = Query(default=7, ge=1, le=14),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """最近 1–14 个北京时间日历日。只返回有打卡记录的日期。"""
+    patient = _get_patient_or_404(db, patient_id, current_user)
+    if not _can_view_meals(db, current_user, patient):
+        raise HTTPException(status_code=403, detail="无权查阅逐餐记录")
+    today = cn_datetime(utc_now()).date()
+    start = (today - timedelta(days=days - 1)).isoformat()
+    rows = [row for row in recent_checkins(db, patient_id, today.isoformat()) if row.checkin_date >= start]
+    entries = meal_entries(db, rows)
+    return {
+        "patient_id": patient_id, "checkin_timezone": "Asia/Shanghai",
+        "start_date": start, "end_date": today.isoformat(),
+        "records": [checkin_snapshot(db, row, entries=entries) for row in rows],
+    }
+
+
+@router.put("/{patient_id}/checkin/meals/{slot}")
+def record_meal(
+    patient_id: int,
+    slot: Literal["breakfast", "lunch", "dinner", "snack"],
+    body: MealObservationRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """本人逐餐自述。餐次标记与明细同时保存，协助填写不会改变登录身份。"""
+    _require_matching_patient_id(body.patient_id, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
+    if current_user.role != "patient" or not _has_self_binding(db, current_user, patient.id):
+        raise HTTPException(status_code=403, detail="逐餐自述仅由本人账号提交")
+    lock_patient(db, patient.id)
+    now = utc_now()
+    today = cn_date_key(now)
+    if body.checkin_date != today:
+        raise HTTPException(status_code=409, detail="打卡日期已变化，请刷新后再确认")
+    row = checkin_on(db, patient.id, today, locked=True)
+    snapshot = checkin_snapshot(db, row, locked=True)
+    if body.expected_revision != snapshot["revision"]:
+        raise HTTPException(status_code=409, detail="打卡记录已更新，请刷新后再确认")
+    previous = snapshot["meal_entries"].get(slot)
+    if previous and all(previous[key] == getattr(body, key) for key in ("effort", "signs", "helper")):
+        return {"updated": True, **snapshot}
+    setattr(row, slot + "_done", True)
+    row.updated_at = now
+    db.add(row)
+    db.flush()
+    db.add(MealObservation(
+        checkin_id=row.id, meal_slot=slot, recorded_by_user_id=current_user.id, recorded_at=now,
+        effort=body.effort, throat_clearing=0 in body.signs, choking=1 in body.signs,
+        family_assisted=body.helper == 1,
+    ))
+    return {"updated": True, **save_checkin(db, row)}
 
 
 @router.put("/{patient_id}/checkin")
@@ -471,7 +546,9 @@ def update_daily_checkin(
 ):
     """23 更新今日吃喝、增稠饮水杯数与防吸入性肺炎口腔清洁打卡。"""
     _require_matching_patient_id(body.patient_id, patient_id)
-    _get_patient_or_404(db, patient_id, current_user)
+    patient = _get_patient_or_404(db, patient_id, current_user)
+    _require_self_or_family_reporter(db, current_user, patient_id)
+    include_meals = _can_view_meals(db, current_user, patient)
     changes = body.model_dump(include=set(EDITABLE), exclude_none=True)
     if not changes:
         raise HTTPException(status_code=422, detail="请至少选择一项打卡内容")
@@ -481,15 +558,27 @@ def update_daily_checkin(
     if body.checkin_date is not None and body.checkin_date != today:
         raise HTTPException(status_code=409, detail="打卡日期已变化，请刷新后再确认")
     row = checkin_on(db, patient_id, today, locked=True)
-    snapshot = checkin_snapshot(row)
+    entries = meal_entries(db, [row], locked=True)
+    snapshot = checkin_snapshot(db, row, include_meals=include_meals, entries=entries)
     if body.expected_revision is not None and body.expected_revision != snapshot["revision"]:
         raise HTTPException(status_code=409, detail="打卡记录已更新，请刷新后再确认")
     if row.id is not None and all(getattr(row, name) == value for name, value in changes.items()):
         return {"updated": True, **snapshot}
+    for slot in entries.get(row.id, {}):
+        if changes.get(slot + "_done") is not False:
+            continue
+        if not (current_user.role == "patient" and include_meals):
+            raise HTTPException(status_code=403, detail="只有本人账号可以撤回逐餐自述")
+        if not body.checkin_date or not body.expected_revision:
+            raise HTTPException(status_code=409, detail="已有逐餐自述，请刷新并核对后再撤回")
+        db.add(MealObservation(
+            checkin_id=row.id, meal_slot=slot, recorded_by_user_id=current_user.id,
+            recorded_at=now, withdrawn=True,
+        ))
     for name, value in changes.items():
         setattr(row, name, value)
     row.updated_at = now
-    return {"updated": True, **save_checkin(db, row)}
+    return {"updated": True, **save_checkin(db, row, include_meals=include_meals)}
 
 
 @router.post("/{patient_id}/eat10")

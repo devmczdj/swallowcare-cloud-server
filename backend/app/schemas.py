@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .algorithm_plugin import AlgorithmOutputPayload
 
@@ -142,6 +142,27 @@ class DailyCheckinUpdateRequest(BaseModel):
     sit_upright_30m: Optional[bool] = None
     oral_hygiene_done: Optional[bool] = None
     ctar_sets_completed: Optional[int] = Field(default=None, ge=0, le=10)
+
+
+class MealObservationRequest(BaseModel):
+    """Explicit patient response, separate from a legacy meal-completion checkbox."""
+
+    model_config = {"extra": "forbid", "strict": True}
+    patient_id: int = Field(gt=0)
+    checkin_date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    effort: int = Field(ge=0, le=2, description="本人自述。0 不费劲，1 有点费劲，2 很费劲。")
+    signs: List[Annotated[int, Field(ge=0, le=2)]] = Field(
+        min_length=1, max_length=2, description="0 清嗓，1 呛到，2 都没有。2 必须单独选择。",
+    )
+    helper: int = Field(ge=0, le=1, description="0 本人填写，1 家人协助。实际登录身份由服务端记录。")
+
+    @field_validator("signs")
+    @classmethod
+    def distinct_observations(cls, signs: List[int]) -> List[int]:
+        if len(set(signs)) != len(signs) or (2 in signs and len(signs) != 1):
+            raise ValueError("表现选项不能重复，选择「都没有」时不可同时勾选其他项")
+        return sorted(signs)
 
 
 class GentleSelfHelpAckRequest(BaseModel):
