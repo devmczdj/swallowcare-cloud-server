@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import {
   AlertTriangle,
   ArrowLeft,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -93,6 +94,8 @@ type ClinicalPatientChartProps = {
   ) => void
   onWaveformCountChange?: (count: number | null) => void
   onBannerCompactChange?: (compact: CompactPatientBar | null) => void
+  followup: TriagePatient["followup"]
+  backLabel: string
   onBack: () => void
   onSwitchPatient: (patientId: number) => void
   onReturnToLocationQueue: () => void
@@ -128,6 +131,8 @@ export function ClinicalPatientChart({
   onSectionChange,
   onWaveformCountChange,
   onBannerCompactChange,
+  followup,
+  backLabel,
   onBack,
   onSwitchPatient,
   onReturnToLocationQueue,
@@ -397,7 +402,7 @@ export function ClinicalPatientChart({
           <div className="flex gap-2">
             <Button onClick={() => requestSafeAction(onBack)} variant="outline">
               <ArrowLeft />
-              {translate("返回分诊队列")}
+              {backLabel}
             </Button>
             <Button
               onClick={() => {
@@ -518,7 +523,7 @@ export function ClinicalPatientChart({
                 variant="ghost"
               >
                 <ArrowLeft />
-                {translate("分诊队列")}
+                {backLabel}
               </Button>
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">
                 {p.maskedName.slice(0, 1) || translate("患")}
@@ -593,6 +598,21 @@ export function ClinicalPatientChart({
                     })}
                     {p.deviceSn || translate("未绑定")}
                   </span>
+                  {followup && (
+                    <span className="inline-flex items-center gap-1 text-primary tabular-nums">
+                      <CalendarDays className="size-3.5 shrink-0" />
+                      {translate("复诊计划")} ·{" "}
+                      {followup.date ? (
+                        <span>
+                          {followup.date}{" "}
+                          {followup.time || translate("时间未定")} (
+                          {translate("北京时间")})
+                        </span>
+                      ) : (
+                        translate("待核对")
+                      )}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

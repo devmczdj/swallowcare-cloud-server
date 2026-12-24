@@ -12,6 +12,7 @@ import {
   fetchResearchExport,
   fetchReviewAudit,
   fetchSessionWaveforms,
+  fetchTriage,
   filterLocationsByQuery,
   filterPatientsByLocation,
   filterTicketsByLocation,
@@ -35,10 +36,12 @@ import {
   type TriageViewState,
   type WaveformClipItem,
 } from "./clinical-data.ts"
+import { followupAgenda, initialFollowupView, normalizeFollowup, validDay } from "./followups.ts"
 import { AuthExpiredError } from "./live-data.ts"
 
 function makePatient(overrides: Partial<TriagePatient> = {}): TriagePatient {
   return {
+    followup: null,
     patientId: 1,
     patientCode: "#1001",
     maskedName: "张*国",
@@ -619,6 +622,105 @@ test("session_id assessment query, review audit, final signoff, and research exp
         }),
       (err) => err instanceof AuthExpiredError
     )
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test("follow-ups use the Beijing calendar, keep missing times last and separate unknown plans", () => {
+  assert.equal(validDay("2027-02-29"), false)
+  assert.equal(validDay("2028-02-29"), true)
+  const rows = [
+    ["2027-01-01", null],
+    ["2026-12-31", "23:30"],
+    ["2027-01-01", "00:10"],
+    ["2027-02-29", "10:10"],
+    ["2027-01-11", "12:15"],
+    ["2026-12-29", "22:30"],
+  ].map(([date, time], i) =>
+    makePatient({
+      patientId: i + 1,
+      patientCode: "#" + (i + 1),
+      followup: normalizeFollowup({
+        date,
+        time,
+        version: 3,
+        source: "prescription",
+      }),
+    })
+  )
+  rows.push(makePatient({ patientId: 7, patientCode: "#7" }))
+  const view = followupAgenda(rows, "2027-01-01", initialFollowupView)
+  assert.deepEqual(view.counts, {
+    upcoming: 3,
+    past: 2,
+    verify: 1,
+    unscheduled: 1,
+  })
+  assert.deepEqual(view.days[0], { day: "2027-01-01", count: 2 })
+  assert.deepEqual(
+    view.matches.map((p) => p.patientId),
+    [3, 1, 5]
+  )
+  assert.deepEqual(
+    followupAgenda(rows, "2027-01-01", {
+      ...initialFollowupView,
+      range: "past",
+    }).matches.map((p) => p.patientId),
+    [2, 6]
+  )
+  assert.equal(
+    followupAgenda(rows, "2027-01-01", {
+      ...initialFollowupView,
+      day: "2027-01-11",
+    }).matches[0].patientId,
+    5
+  )
+  assert.equal(
+    followupAgenda(rows, "2026-12-31", initialFollowupView).days[1].day,
+    "2027-01-01"
+  )
+  assert.equal(
+    normalizeFollowup({
+      source: "prescription",
+      date: "2027-01-01",
+      time: "25:00",
+    })?.time,
+    null
+  )
+  assert.equal(normalizeFollowup(null), null)
+  assert.equal(rows[0].patientId, 1)
+})
+
+test("triage requests plans explicitly but hides the schedule on older servers", async () => {
+  const originalFetch = globalThis.fetch
+  let fields: Record<string, unknown> = {}
+  try {
+    globalThis.fetch = (async (path) => {
+      assert.match(String(path), /include_followups=true/)
+      return Response.json({
+        monitoring_date: "2026-12-24",
+        patients: [
+          {
+            patient_id: 7,
+            followup: { source: "profile", date: "2027-01-02", time: "08:30" },
+          },
+        ],
+        ...fields,
+      })
+    }) as typeof fetch
+    assert.equal((await fetchTriage("test")).hasFollowups, false)
+    fields = { followup_timezone: "Asia/Shanghai" }
+    const modern = await fetchTriage("test")
+    assert.equal(modern.hasFollowups, true)
+    assert.deepEqual(modern.patients[0].followup, {
+      date: "2027-01-02",
+      time: "08:30",
+      source: "profile",
+      version: null,
+    })
+    fields.monitoring_date = "invalid"
+    assert.equal((await fetchTriage("test")).hasFollowups, false)
   } finally {
     globalThis.fetch = originalFetch
   }

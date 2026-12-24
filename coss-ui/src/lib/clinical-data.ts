@@ -1,3 +1,4 @@
+import { normalizeFollowup, validDay, type FollowupPlan } from "./followups.ts"
 import { formatBeijingDateTime } from "./dashboard-data.ts"
 import {
   AuthExpiredError,
@@ -18,6 +19,7 @@ export type MdtStageFilter =
   "ALL" | "WAIT_SLP" | "WAIT_DOCTOR" | "WAIT_NURSE" | "CLOSED"
 
 export type TriagePatient = {
+  followup: FollowupPlan | null
   patientId: number
   patientCode: string
   maskedName: string
@@ -64,6 +66,7 @@ export type TriageClinician = {
 }
 
 export type TriagePayload = {
+  hasFollowups: boolean
   clinician: TriageClinician
   piiDesensitizationEnabled: boolean
   kpi: TriageKpi
@@ -1018,6 +1021,7 @@ function normalizeTriagePatient(
   const patientId = numberOrNull(item.patient_id ?? item.patientId)
   if (patientId === null) return null
   return {
+    followup: normalizeFollowup(item.followup),
     patientId: Math.round(patientId),
     patientCode: text(item.patient_code ?? item.patientCode, `#${patientId}`),
     maskedName: text(item.masked_name ?? item.maskedName, translate("未登记")),
@@ -1082,7 +1086,7 @@ function normalizeTriagePatient(
 
 export async function fetchTriage(token: string): Promise<TriagePayload> {
   const payload = await requestJson(
-    "/api/v1/hospital/triage?daily_monitoring=true",
+    "/api/v1/hospital/triage?daily_monitoring=true&include_followups=true",
     {
       token,
       cache: "no-store",
@@ -1109,6 +1113,9 @@ export async function fetchTriage(token: string): Promise<TriagePayload> {
       .filter(isRecord)
       .map(normalizeTriagePatient)
       .filter((item): item is TriagePatient => Boolean(item)),
+    hasFollowups:
+      payload.followup_timezone === "Asia/Shanghai" &&
+      validDay(payload.monitoring_date),
     monitoringDate: text(payload.monitoring_date),
   }
 }

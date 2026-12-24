@@ -357,7 +357,7 @@ function DrawerBody({
         ctar_reps_per_set: Number(ctarReps),
         ctar_hold_sec: Number(ctarHold),
         voice_pack: voicePack,
-        followup_date: followupDate.trim() || defaultFollowupDateTime(7),
+        followup_date: followupDate.replace("T", " "),
         doctor_note: doctorNote.trim(),
       })
       clearDirty()
@@ -982,7 +982,9 @@ function DrawerBody({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="rx-followup">{translate("计划复诊时间")}</Label>
+            <Label htmlFor="rx-followup">
+              {translate("计划复诊时间（北京时间）")}
+            </Label>
             <Input
               id="rx-followup"
               onChange={(event) => {
@@ -990,7 +992,8 @@ function DrawerBody({
                 setFollowupDate(event.target.value)
               }}
               required
-              value={followupDate}
+              type="datetime-local"
+              value={followupDate.replace(" ", "T")}
             />
           </div>
 

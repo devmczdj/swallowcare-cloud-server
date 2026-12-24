@@ -9,6 +9,8 @@ import {
   X,
 } from "lucide-react"
 
+import { ClinicalFollowups } from "@/components/clinical-followups"
+import { initialFollowupView } from "@/lib/followups"
 import { AccountMenu } from "@/components/account-menu"
 import { GuideDialog, LoginDialog } from "@/components/app-dialogs"
 import {
@@ -115,6 +117,7 @@ import { cn } from "@/lib/utils"
 const VIEW_TITLES: Record<ViewId, string> = {
   triage: translate("临床分诊"),
   tickets: translate("MDT 工单"),
+  followups: translate("复诊日程"),
   overview: translate("数据总览"),
   devices: translate("设备管理"),
   reports: translate("评估报告"),
@@ -126,13 +129,14 @@ const SIDEBAR_KEY = "swallowcare.cossUi.sidebarCollapsed"
 const VIEW_IDS: ViewId[] = [
   "triage",
   "tickets",
+  "followups",
   "overview",
   "devices",
   "reports",
   "raw",
   "members",
 ]
-const CLINICAL_VIEWS = new Set<ViewId>(["triage", "tickets"])
+const CLINICAL_VIEWS = new Set<ViewId>(["triage", "tickets", "followups"])
 
 type SyncState = "signed-out" | "syncing" | "live" | "error"
 type Notice = { message: string; tone: "default" | "error" }
@@ -202,6 +206,7 @@ export function App() {
     resolveViewForRole(initialAuth?.user.role ?? null, requestedViewFromUrl())
   )
   const [scopeId, setScopeId] = useState(initialScope)
+  const [followupView, setFollowupView] = useState(initialFollowupView)
   const [locationId, setLocationId] = useState(() =>
     readStoredLocation(initialAuth?.user.username)
   )
@@ -303,8 +308,19 @@ export function App() {
     resolvedLocationId !== "all" &&
     selectedPatientId !== null &&
     !locationPatients.some((p) => p.patientId === selectedPatientId)
+  const fromFollowups = activeView === "followups"
+  const chartBackLabel = fromFollowups
+    ? translate("返回复诊日程")
+    : translate("返回分诊队列")
+  const followupCount = triage?.hasFollowups
+    ? locationPatients.filter(
+        (p) => p.followup?.date && p.followup.date >= triage.monitoringDate
+      ).length
+    : undefined
   const inPatientChart = Boolean(
-    auth && activeView === "triage" && selectedPatientId !== null
+    auth &&
+    (activeView === "triage" || fromFollowups) &&
+    selectedPatientId !== null
   )
   const activePatientSummary =
     selectedPatientId !== null
@@ -341,7 +357,7 @@ export function App() {
       params.set("dept", scopeId)
     }
     if (isAdmin && selectedReportId) params.set("report", selectedReportId)
-    if (activeView === "triage" && selectedPatientId !== null) {
+    if (inPatientChart && selectedPatientId !== null) {
       params.set("patient", String(selectedPatientId))
       if (patientSection !== "summary") params.set("section", patientSection)
     }
@@ -359,6 +375,7 @@ export function App() {
     auth,
     isAdmin,
     isClinicalView,
+    inPatientChart,
     patientSection,
     scopeId,
     selectedPatientId,
@@ -415,11 +432,11 @@ export function App() {
   useEffect(() => {
     const label = !auth
       ? translate("工作台登录")
-      : activeView === "triage" && selectedPatientId !== null
+      : inPatientChart
         ? translate("患者临床工作区")
         : VIEW_TITLES[activeView]
     document.title = translate("{{label}} · 咽安护", { label })
-  }, [activeView, auth, selectedPatientId])
+  }, [activeView, auth, inPatientChart])
 
   const showNotice = useCallback(
     (message: string, tone: Notice["tone"] = "default") => {
@@ -453,6 +470,7 @@ export function App() {
     setCompactPatient(null)
     setFocusRawId(null)
     setRecentPatientIds([])
+    setFollowupView(initialFollowupView)
     setLocationId("all")
     setLocationRemembered(false)
     setDirtyFormTitle(null)
@@ -619,7 +637,7 @@ export function App() {
     setPatientSection(initialView?.section ?? "summary")
     setChartWaveformCount(null)
     setSelectedPatientId(patientId)
-    navigate("triage", true)
+    navigate(fromFollowups ? "followups" : "triage", true)
   }
 
   function closePatientChart() {
@@ -629,6 +647,7 @@ export function App() {
     setChartWaveformCount(null)
     setCompactPatient(null)
     setSelectedPatientId(null)
+    window.scrollTo({ top: 0 })
   }
 
   const selectChartSection = useCallback(
@@ -645,6 +664,7 @@ export function App() {
 
   function handleSelectLocation(nextLocationId: string, remember?: boolean) {
     setLocationId(nextLocationId)
+    setFollowupView(initialFollowupView)
     if (remember !== undefined) setLocationRemembered(remember)
     storeLocation(nextLocationId, remember, auth?.user.username)
     const option = locationOptions.find((item) => item.id === nextLocationId)
@@ -672,6 +692,7 @@ export function App() {
     setChartWaveformCount(null)
     setCompactPatient(null)
     setRecentPatientIds([])
+    setFollowupView(initialFollowupView)
     setLocationId(readStoredLocation(session.user.username))
     setLocationRemembered(isLocationRemembered(session.user.username))
     setPendingLocationPrompt(!isLocationRemembered(session.user.username))
@@ -818,6 +839,7 @@ export function App() {
               <PatientChartNav
                 activeSection={patientSection}
                 collapsed={sidebarCollapsed}
+                backLabel={chartBackLabel}
                 onBack={() => requestSafeAction(closePatientChart)}
                 onSelectSection={selectChartSection}
                 openTicketCount={activePatientOpenTickets}
@@ -837,6 +859,7 @@ export function App() {
                 role={auth?.user.role ?? null}
                 showCounts={Boolean(auth && (data.isLive || triage))}
                 ticketPendingCount={scopedTickets?.pendingTotal}
+                followupCount={followupCount}
                 triageCount={locationPatients.length}
               />
             )}
@@ -879,8 +902,8 @@ export function App() {
             className="sticky top-0 z-30 border-b bg-background/92 backdrop-blur-md"
             data-app-header
           >
-            <div className="flex min-h-16 items-center justify-between gap-3 px-4 lg:px-7">
-              <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="flex min-h-16 items-center justify-between gap-1 px-2 sm:gap-3 sm:px-4 lg:px-7">
+              <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
                 <Button
                   aria-label={translate("打开目录")}
                   className={auth ? "lg:hidden" : "hidden"}
@@ -931,7 +954,7 @@ export function App() {
                     </button>
                   </h1>
                 ) : (
-                  <h1 className="shrink-0 truncate text-lg font-semibold tracking-[-0.025em] sm:text-xl">
+                  <h1 className="min-w-0 text-base leading-tight font-semibold tracking-[-0.025em] max-sm:line-clamp-2 sm:truncate sm:text-lg lg:text-xl">
                     {auth
                       ? inPatientChart
                         ? translate("患者临床工作区")
@@ -953,8 +976,10 @@ export function App() {
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
-                <ThemeToggleButton />
+              <div className="flex shrink-0 items-center gap-0 sm:gap-1.5">
+                <div className="hidden sm:block">
+                  <ThemeToggleButton />
+                </div>
                 {auth && triage && (
                   <GlobalPatientSearchDialog
                     activeLocationId={resolvedLocationId}
@@ -1077,7 +1102,7 @@ export function App() {
                 )
               ) : (
                 <>
-                  {activeView === "triage" && triage && (
+                  {(activeView === "triage" || fromFollowups) && triage && (
                     <>
                       {selectedPatientId !== null ? (
                         <ClinicalPatientChart
@@ -1085,6 +1110,7 @@ export function App() {
                           activeLocationLabel={
                             activeLocationOption?.label ?? translate("全部诊区")
                           }
+                          followup={activePatientSummary?.followup ?? null}
                           isOutOfLocation={isOutOfLocation}
                           initialView={patientInitialView}
                           locationPatients={locationPatients}
@@ -1092,6 +1118,7 @@ export function App() {
                           onSectionChange={selectChartSection}
                           onWaveformCountChange={setChartWaveformCount}
                           onAuthExpired={handleAuthExpired}
+                          backLabel={chartBackLabel}
                           onBack={closePatientChart}
                           onDirtyChange={handleWorkspaceDirty}
                           onNotice={(message, tone) => {
@@ -1107,6 +1134,30 @@ export function App() {
                           section={patientSection}
                           token={auth.token}
                         />
+                      ) : fromFollowups ? (
+                        triage.hasFollowups ? (
+                          <ClinicalFollowups
+                            patients={locationPatients}
+                            today={triage.monitoringDate}
+                            location={
+                              activeLocationOption?.label ??
+                              translate("全部诊区")
+                            }
+                            view={followupView}
+                            onChange={setFollowupView}
+                            onOpenPatient={openPatientChart}
+                          />
+                        ) : (
+                          <div className="space-y-3 text-sm" role="status">
+                            <p>{translate("当前服务端未提供复诊日程。")}</p>
+                            <Button
+                              onClick={() => navigate("triage")}
+                              variant="outline"
+                            >
+                              {translate("返回分诊队列")}
+                            </Button>
+                          </div>
+                        )
                       ) : (
                         <ClinicalTriagePage
                           activeLocationLabel={
@@ -1222,9 +1273,14 @@ export function App() {
               role={auth?.user.role ?? null}
               showCounts={Boolean(auth && (data.isLive || triage))}
               ticketPendingCount={scopedTickets?.pendingTotal}
+              followupCount={followupCount}
               triageCount={locationPatients.length}
             />
             <div className="mt-5 border-t pt-4">
+              <div className="mb-2 flex items-center justify-between px-2.5 text-sm sm:hidden">
+                {translate("外观")}
+                <ThemeToggleButton />
+              </div>
               <Button
                 className="w-full justify-start"
                 render={<a href="/console/" />}

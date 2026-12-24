@@ -68,7 +68,8 @@ export function LocationTriggerButton({
         render={
           <Button
             aria-label={translate("切换当前执业诊区")}
-            className="h-8 max-w-52 gap-1.5 px-2.5 text-xs sm:max-w-64"
+            title={activeOption.label}
+            className="h-8 max-w-44 gap-1.5 px-2.5 text-xs max-md:w-8 max-md:px-0 lg:max-w-52 xl:max-w-64"
             onClick={onClick}
             size="sm"
             variant="outline"
@@ -76,13 +77,21 @@ export function LocationTriggerButton({
         }
       >
         <MapPin className="size-3.5 shrink-0 text-primary" />
-        <span className="truncate font-medium">{activeOption.label}</span>
-        <Badge className="px-1.5 tabular-nums" size="sm" variant="secondary">
+        <span className="hidden truncate font-medium md:inline">
+          {activeOption.label}
+        </span>
+        <Badge
+          className="hidden px-1.5 tabular-nums md:inline-flex"
+          size="sm"
+          variant="secondary"
+        >
           {activeOption.count}
         </Badge>
-        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+        <ChevronDown className="hidden size-3.5 shrink-0 text-muted-foreground md:block" />
       </TooltipTrigger>
-      <TooltipPopup>{translate("切换执业诊区")}</TooltipPopup>
+      <TooltipPopup>
+        {translate("切换执业诊区")} · {activeOption.label}
+      </TooltipPopup>
     </Tooltip>
   )
 }
@@ -298,7 +307,10 @@ export function AppSwitcherMenu({
   }> = [
     { id: "overview", label: translate("平台数据中心"), icon: LayoutDashboard },
   ]
-  const clinicalActive = activeView === "triage" || activeView === "tickets"
+  const clinicalActive =
+    activeView === "triage" ||
+    activeView === "tickets" ||
+    activeView === "followups"
   const dataCenterActive = !clinicalActive
 
   function trigger(fn: () => void) {
@@ -803,8 +815,8 @@ export function GlobalPatientSearchDialog({
         variant="outline"
       >
         <Search className="size-3.5 shrink-0" />
-        <span className="hidden sm:inline">{translate("搜患者")}</span>
-        <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground md:inline">
+        <span className="hidden lg:inline">{translate("搜患者")}</span>
+        <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground lg:inline">
           ⌘K
         </kbd>
       </Button>
