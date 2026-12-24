@@ -865,7 +865,6 @@ export const enMessages: Record<string, string> = {
   选择执业诊区: "Select practice location",
   延续护师: "Extended-care nurse",
   言语治疗师: "Speech-language therapist (SLP)",
-  咽: "S",
   "咽安护 SwallowCare · 临床 MDT 与云端安全中间层 · 只存不管算":
     "SwallowCare · Clinical MDT and secure cloud middleware · Cloud storage only, no signal analysis",
   咽安护工作台: "SwallowCare workspace",

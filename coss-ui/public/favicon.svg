@@ -1,5 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="9" fill="#2e535e"/>
-  <path d="M9 19.4c2.2-3.9 3.9-5.9 5.2-6.1 1.8-.3 2.2 3 4 3 1 0 1.9-.9 2.7-2.7" fill="none" stroke="#f9f7f2" stroke-linecap="round" stroke-width="2.2"/>
-  <path d="M9.2 23.2h5.2" fill="none" stroke="#f9f7f2" stroke-linecap="round" stroke-width="2.2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1120" viewBox="0 0 1120 1120" role="img" aria-label="SwallowLab">
+  <title>SwallowLab</title>
+  <rect x="0" y="0" width="1120" height="1120" rx="193" fill="#fff"/>
+  <g transform="translate(-67 -67)"><path fill="#003669" fill-rule="evenodd" d="M103 253 C335 180 642 189 810 319 Q823 329 835 317
+ C900 252 922 219 1000 219 C1036 219 1059 238 1088 238 H1150
+ C1066 309 1063 395 1034 513 C964 797 736 1000 511 1096
+ C635 940 713 808 698 766 Q695 757 684 759
+ C613 771 432 947 214 1076 L393 836 Q261 849 107 885
+ C283 767 456 701 518 621 C617.2 493 326 323 103 253 Z M1044 296 C995 348 1024 443 965 538 C930 594 877 609 813 614
+ C685 624 656 724 548 757 C585 693 550 595 617 493
+ C672 410 751 388 830 377 C942 361 945 306 1044 296 Z"/><circle cx="823" cy="495" r="69" fill="#00B3AF"/></g>
 </svg>

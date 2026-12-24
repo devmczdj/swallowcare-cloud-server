@@ -156,19 +156,15 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.brand-logo {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-bottom: 8px;
+}
+
 .brand-mark {
   display: none;
-  width: 28px;
-  height: 28px;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid #92AAB2;
-  border-radius: 7px;
-  background: #EAF0F1;
-  color: #2E535E;
-  font-size: 13px;
-  font-weight: 700;
-  flex: none;
 }
 
 .brand-title {
@@ -233,7 +229,7 @@ textarea:focus-visible {
 }
 
 .sidebar.is-collapsed .brand-mark {
-  display: inline-flex;
+  display: block;
 }
 
 .sidebar.is-collapsed .sidebar-toggle svg {

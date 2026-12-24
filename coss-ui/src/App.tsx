@@ -75,6 +75,7 @@ import {
   SheetPopup,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { SwallowLabLogo } from "@/components/swallowlab-logo"
 import { ThemeToggleButton } from "@/components/theme-toggle"
 import {
   Tooltip,
@@ -702,23 +703,21 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
           <div
             className={cn(
               "flex h-16 shrink-0 items-center border-b",
-              sidebarCollapsed ? "justify-center px-2" : "gap-2.5 px-3.5"
+              sidebarCollapsed ? "justify-center gap-1 px-1" : "gap-2 px-3"
             )}
           >
+            <SwallowLabLogo
+              className={sidebarCollapsed ? "size-7" : "size-9"}
+            />
             {!sidebarCollapsed && (
-              <>
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
-                  {translate("咽")}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[14px] font-semibold tracking-tight">
-                    {translate("咽安护工作台")}
-                  </p>
-                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                    {translate("临床 MDT 与数据中心")}
-                  </p>
-                </div>
-              </>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[14px] font-semibold tracking-tight">
+                  {translate("咽安护工作台")}
+                </p>
+                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                  {translate("临床 MDT 与数据中心")}
+                </p>
+              </div>
             )}
             <Tooltip>
               <TooltipTrigger
@@ -1200,7 +1199,10 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
       <Sheet onOpenChange={setMobileNavOpen} open={mobileNavOpen}>
         <SheetPopup className="w-[19rem] max-w-[86vw]" side="left">
           <SheetHeader>
-            <SheetTitle>{translate("咽安护工作台")}</SheetTitle>
+            <SheetTitle className="flex items-center gap-2 pe-5">
+              <SwallowLabLogo className="size-7" />
+              {translate("咽安护工作台")}
+            </SheetTitle>
             <SheetDescription>
               {translate("临床 MDT 与数据归档平台")}
             </SheetDescription>

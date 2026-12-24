@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 
 import { SiteRegistration } from "@/components/site-registration"
+import { SwallowLabLogo } from "@/components/swallowlab-logo"
 import { ThemeToggleButton } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -155,12 +156,7 @@ export function LoginPage({ notice, onSuccess }: Props) {
           className="w-full max-w-[25.5rem] rounded-2xl border bg-card px-6 py-8 shadow-[0_12px_48px_-20px_rgba(26,52,60,0.16)] sm:px-10 sm:py-10"
         >
           <div className="flex items-center justify-center gap-3 text-primary">
-            <img
-              alt=""
-              width="44"
-              height="44"
-              src={import.meta.env.BASE_URL + "favicon.svg"}
-            />
+            <SwallowLabLogo className="size-12" />
             <div className="flex flex-col">
               {locale === "zh" && (
                 <strong className="text-[23px] leading-6 font-semibold tracking-[.08em]">
@@ -323,7 +319,7 @@ export function LoginPage({ notice, onSuccess }: Props) {
         </section>
       </main>
       <footer className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-6 text-xs text-muted-foreground">
-        <span>SwallowLab</span>
+        <SwallowLabLogo className="w-24" wordmark />
         <span aria-hidden="true" className="h-3 w-px bg-border" />
         <SiteRegistration />
       </footer>

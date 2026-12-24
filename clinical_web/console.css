@@ -149,8 +149,7 @@ main[tabindex="-1"]:focus { outline: none; }
   border-radius: 2px;
 }
 
-.brand-mark { display: inline-flex; align-items: center; justify-content: center; padding: 7px; border-radius: 6px; background: var(--teal); color: white; }
-.brand-mark .icon { width: 20px; height: 20px; vertical-align: baseline; }
+.brand-mark { flex: none; }
 main.frame { flex: 1 0 auto; }
 .console-footer { padding-block: 13px 18px; border-block-start: 1px solid var(--rule); background: var(--surface-subtle); color: var(--muted); font-size: 12px; }
 .footer-inner { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 7px 18px; }
@@ -366,8 +365,7 @@ table small { display: block; color: var(--muted); }
 
 @media print {
   body { line-height: 1.35; }
-  .brand-mark { padding: 3px 6px; }
-  .brand-mark .icon { width: 11pt; height: 11pt; }
+  .brand-mark { width: 24pt; height: 24pt; }
   .brand strong { font-size: 12pt; }
   .report-sheet p { margin: 2px 0 4px; }
   .report-sheet h2 { font-size: 11pt; margin-bottom: 3px; }
