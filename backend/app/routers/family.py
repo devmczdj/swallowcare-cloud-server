@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
+from ..checkins import checkin_on, checkin_snapshot
 from ..config import APP_ENV
 from ..database import get_db
 from ..followups import FOLLOWUP_TIMEZONE, followup_for, followup_label
@@ -18,7 +19,6 @@ from ..models import (
     CareBinding,
     CareMessage,
     ClinicalScale,
-    DailyCheckin,
     Device,
     Patient,
     Prescription,
@@ -83,11 +83,7 @@ def get_family_dashboard(
         .order_by(Alert.created_at.desc())
         .first()
     )
-    checkin = (
-        db.query(DailyCheckin)
-        .filter(DailyCheckin.patient_id == patient.id, DailyCheckin.checkin_date == today)
-        .first()
-    )
+    checkin = checkin_on(db, patient.id, today)
 
     smooth_avg = trajectory[-1]["smooth_pct"] if trajectory and trajectory[-1]["day"] == today else None
     total_swallows = sum(s.total_swallows for s in sessions)
@@ -98,6 +94,7 @@ def get_family_dashboard(
             "call_name": patient.call_name,
             "diagnosis": patient.diagnosis,
         },
+        "today_checkin": checkin_snapshot(checkin),
         "device_status": {
             "device_sn": device.device_sn if device else "",
             "online_status": device.online_status if device else "offline",
@@ -108,8 +105,8 @@ def get_family_dashboard(
         "kpi": {
             "smooth_rate_pct": smooth_avg,
             "total_swallows_today": total_swallows,
-            "thickened_cups_today": f"{checkin.thickened_cups}/{checkin.thickened_cups_goal}" if checkin else "0/6",
-            "oral_hygiene_done": checkin.oral_hygiene_done if checkin else False,
+            "thickened_cups_today": f"{checkin.thickened_cups}/{checkin.thickened_cups_goal}",
+            "oral_hygiene_done": checkin.oral_hygiene_done,
         },
         "active_alert": {
             "alert_id": active_alert.id,

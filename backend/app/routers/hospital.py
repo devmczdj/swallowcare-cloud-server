@@ -23,6 +23,7 @@ from sqlalchemy import case, func, update
 from sqlalchemy.orm import Session, load_only
 
 from ..algorithm_plugin import format_data_watermark
+from ..checkins import blank_checkin, checkin_snapshot, recent_checkins
 from ..clinical_queue import SUSPECTED_CATEGORIES, alert_levels, latest_sessions, suspected_counts
 from ..config import (
     HFR_HIGH_RISK_THRESHOLD, HFR_WARN_THRESHOLD,
@@ -35,7 +36,6 @@ from ..models import (
     AuditLog,
     CareMessage,
     ClinicalScale,
-    DailyCheckin,
     Device,
     Patient,
     Prescription,
@@ -849,16 +849,12 @@ def get_patient_clinical_profile(
     prescriptions = (
         db.query(Prescription)
         .filter(Prescription.patient_id == patient.id)
-        .order_by(Prescription.version_id.desc())
+        .order_by(Prescription.version_id.desc(), Prescription.id.desc())
         .all()
     )
-    checkins = (
-        db.query(DailyCheckin)
-        .filter(DailyCheckin.patient_id == patient.id)
-        .order_by(DailyCheckin.checkin_date.desc())
-        .limit(14)
-        .all()
-    )
+    today = cn_date_key(utc_now())
+    checkins = recent_checkins(db, patient.id, today)
+    current = checkins[0] if checkins and checkins[0].checkin_date == today else blank_checkin(patient.id, today)
     session_rows = (
         db.query(SwallowSession)
         .filter(SwallowSession.patient_id == patient.id)
@@ -887,9 +883,12 @@ def get_patient_clinical_profile(
                 "date": cn_date_key(s.created_at),
             })
 
+    # The patient's calendar compares recorded days with the current signed target.
+    active_rx = Prescription.active_for_patient(db, patient.id)
+    target = active_rx.ctar_sets_per_day if active_rx else None
     ctar_adherence_pct = (
-        round((sum(1 for c in checkins if c.ctar_sets_completed >= 3) / len(checkins)) * 100, 1)
-        if checkins else 0.0
+        round(sum(c.ctar_sets_completed >= target for c in checkins) * 100 / len(checkins), 1)
+        if checkins and target else 0.0
     )
 
     return {
@@ -905,8 +904,11 @@ def get_patient_clinical_profile(
             "current_fois": patient.current_fois,
         },
         "five_scales": scales_grouped,
+        "today_checkin": checkin_snapshot(current),
         "home_adherence": {
             "days_tracked": len(checkins),
+            "ctar_sets_target": target,
+            "target_version": active_rx.version_id if active_rx else None,
             "ctar_adherence_pct": ctar_adherence_pct,
             "oral_hygiene_rate_pct": round((sum(1 for c in checkins if c.oral_hygiene_done) / len(checkins)) * 100, 1) if checkins else 0.0,
         },
@@ -917,7 +919,7 @@ def get_patient_clinical_profile(
                 "iddsi_food": IDDSI_FOOD_MAP.get(rx.iddsi_food_level, IDDSI_FOOD_MAP[5])["clinical"],
                 "bolus_limit_ml": rx.bolus_limit_ml,
                 "ctar": f"{rx.ctar_sets_per_day}组×{rx.ctar_reps_per_set}次({rx.ctar_hold_sec}s)",
-                "signed_by": rx.signed_by_doctor,
+                "signed_by": rx.signed_by_doctor or rx.signed_by_slp,
                 "is_active": rx.is_active,
                 "created_at": utc_iso(rx.created_at),
             }

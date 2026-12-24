@@ -12,6 +12,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from ..checkins import EDITABLE, checkin_on, checkin_snapshot, lock_patient, recent_checkins, save_checkin
 from ..database import get_db
 from ..followups import FOLLOWUP_TIMEZONE, followup_for
 from ..models import (
@@ -19,7 +20,6 @@ from ..models import (
     CareBinding,
     CareMessage,
     ClinicalScale,
-    DailyCheckin,
     Device,
     Patient,
     Prescription,
@@ -117,21 +117,6 @@ def _require_matching_patient_id(body_patient_id: int, path_patient_id: int) -> 
         raise HTTPException(status_code=422, detail="请求体 patient_id 与路径患者档案不一致")
 
 
-def _get_or_create_today_checkin(db: Session, patient_id: int) -> DailyCheckin:
-    today = cn_date_key(utc_now())
-    row = (
-        db.query(DailyCheckin)
-        .filter(DailyCheckin.patient_id == patient_id, DailyCheckin.checkin_date == today)
-        .first()
-    )
-    if row is None:
-        row = DailyCheckin(patient_id=patient_id, checkin_date=today)
-        db.add(row)
-        db.commit()
-        db.refresh(row)
-    return row
-
-
 @router.get("/{patient_id}/home")
 def get_patient_home(
     patient_id: int,
@@ -141,11 +126,12 @@ def get_patient_home(
     """03 今日安心关怀首页（思源宋体暖调问候 + 今日四餐进度 + 女儿粤语叮嘱）。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
     device = db.query(Device).filter(Device.patient_id == patient.id).first()
-    checkin = _get_or_create_today_checkin(db, patient.id)
+    now = utc_now()
+    checkin = checkin_on(db, patient.id, cn_date_key(now))
     latest_voice = (
         db.query(CareMessage)
         .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "family_voice")
-        .order_by(CareMessage.created_at.desc())
+        .order_by(CareMessage.created_at.desc(), CareMessage.id.desc())
         .first()
     )
     pending_gentle = (
@@ -159,7 +145,7 @@ def get_patient_home(
         .first()
     )
 
-    hour = cn_datetime(utc_now()).hour
+    hour = cn_datetime(now).hour
     greet_period = "早上好" if hour < 11 else ("中午好" if hour < 14 else ("下午好" if hour < 18 else "晚上好"))
     dialect_label = "粤语语音播报" if patient.preferred_dialect == "cantonese" else "普通话语音播报"
     is_self = current_user.role == "patient" and _has_self_binding(db, current_user, patient.id)
@@ -173,6 +159,8 @@ def get_patient_home(
         "show_gentle_banner": pending_gentle is not None,
         "collar_guard_text": "颈环正安静守护中" if (device and device.online_status == "online") else "颈环正在记录中，放心使用",
         "voice_broadcast_label": dialect_label,
+        "checkin_date": checkin.checkin_date,
+        "has_checkin": checkin.id is not None,
         "meals_today": [
             {"slot": "breakfast", "label": "早餐", "done": checkin.breakfast_done},
             {"slot": "snack", "label": "加餐", "done": checkin.snack_done},
@@ -267,14 +255,9 @@ def get_patient_ctar_plan(
             "version_id": None, "sets_target": None, "reps_per_set": None, "hold_sec": None,
             "calendar_14d": [], "message": "请等待医护签发跟练方案。",
         }
-    checkin = _get_or_create_today_checkin(db, patient.id)
-    recent_days = (
-        db.query(DailyCheckin)
-        .filter(DailyCheckin.patient_id == patient.id)
-        .order_by(DailyCheckin.checkin_date.desc())
-        .limit(14)
-        .all()
-    )
+    today = cn_date_key(utc_now())
+    recent_days = recent_checkins(db, patient.id, today)
+    current = recent_days[0] if recent_days and recent_days[0].checkin_date == today else None
     sets_target = rx.ctar_sets_per_day
 
     calendar_14d = [
@@ -295,7 +278,8 @@ def get_patient_ctar_plan(
         "cue_headline": "下巴轻轻往下收，顶住软球",
         "voice_mode": "粤语慢速节拍" if patient.preferred_dialect == "cantonese" else "普通话慢速节拍",
         "sets_target": sets_target,
-        "sets_completed_today": checkin.ctar_sets_completed,
+        "checkin_date": today,
+        "sets_completed_today": current.ctar_sets_completed if current else 0,
         "reps_per_set": rx.ctar_reps_per_set,
         "hold_sec": rx.ctar_hold_sec,
         "streak_days": streak_days,
@@ -315,18 +299,20 @@ def complete_ctar_set(
     if rx is None:
         raise HTTPException(status_code=409, detail="请等待医护签发跟练方案。")
     target = rx.ctar_sets_per_day
-    checkin = _get_or_create_today_checkin(db, patient.id)
+    lock_patient(db, patient.id)
+    now = utc_now()
+    checkin = checkin_on(db, patient.id, cn_date_key(now), locked=True)
     checkin.ctar_sets_completed = min(10, checkin.ctar_sets_completed + 1)
-    checkin.updated_at = utc_now()
-    db.commit()
-
-    all_done = checkin.ctar_sets_completed >= target
+    checkin.updated_at = now
+    saved = save_checkin(db, checkin)
+    all_done = saved["ctar_sets_completed"] >= target
     return {
-        "sets_completed_today": checkin.ctar_sets_completed,
+        "patient_id": patient_id, "checkin_date": saved["checkin_date"], "revision": saved["revision"],
+        "sets_completed_today": saved["ctar_sets_completed"],
         "sets_target": target,
         "all_sets_completed": all_done,
         "next_screen": "22" if all_done else "14",
-        "praise_message": f"{patient.call_name}真棒！今天 {target} 组吞咽操全部完成了！" if all_done else f"太好了，已经完成第 {checkin.ctar_sets_completed} 组！",
+        "praise_message": f"{patient.call_name}真棒！今天 {target} 组吞咽操全部完成了！" if all_done else f"太好了，已经完成第 {saved['ctar_sets_completed']} 组！",
     }
 
 
@@ -473,20 +459,7 @@ def get_daily_checkin(
 ):
     """23 今日吃喝与餐后口腔清洁打卡本。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
-    c = _get_or_create_today_checkin(db, patient.id)
-    return {
-        "patient_id": patient.id,
-        "checkin_date": c.checkin_date,
-        "breakfast_done": c.breakfast_done,
-        "snack_done": c.snack_done,
-        "lunch_done": c.lunch_done,
-        "dinner_done": c.dinner_done,
-        "thickened_cups": c.thickened_cups,
-        "thickened_cups_goal": c.thickened_cups_goal,
-        "sit_upright_30m": c.sit_upright_30m,
-        "oral_hygiene_done": c.oral_hygiene_done,
-        "ctar_sets_completed": c.ctar_sets_completed,
-    }
+    return checkin_snapshot(checkin_on(db, patient.id, cn_date_key(utc_now())))
 
 
 @router.put("/{patient_id}/checkin")
@@ -497,31 +470,26 @@ def update_daily_checkin(
     db: Session = Depends(get_db),
 ):
     """23 更新今日吃喝、增稠饮水杯数与防吸入性肺炎口腔清洁打卡。"""
+    _require_matching_patient_id(body.patient_id, patient_id)
     _get_patient_or_404(db, patient_id, current_user)
-    c = _get_or_create_today_checkin(db, patient_id)
-    for field_name in (
-        "breakfast_done",
-        "snack_done",
-        "lunch_done",
-        "dinner_done",
-        "thickened_cups",
-        "sit_upright_30m",
-        "oral_hygiene_done",
-        "ctar_sets_completed",
-    ):
-        val = getattr(body, field_name)
-        if val is not None:
-            setattr(c, field_name, val)
-    c.updated_at = utc_now()
-    db.commit()
-    return {
-        "updated": True,
-        "checkin_date": c.checkin_date,
-        "thickened_cups": c.thickened_cups,
-        "sit_upright_30m": c.sit_upright_30m,
-        "oral_hygiene_done": c.oral_hygiene_done,
-        "all_meals_done": c.breakfast_done and c.snack_done and c.lunch_done and c.dinner_done,
-    }
+    changes = body.model_dump(include=set(EDITABLE), exclude_none=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="请至少选择一项打卡内容")
+    lock_patient(db, patient_id)
+    now = utc_now()
+    today = cn_date_key(now)
+    if body.checkin_date is not None and body.checkin_date != today:
+        raise HTTPException(status_code=409, detail="打卡日期已变化，请刷新后再确认")
+    row = checkin_on(db, patient_id, today, locked=True)
+    snapshot = checkin_snapshot(row)
+    if body.expected_revision is not None and body.expected_revision != snapshot["revision"]:
+        raise HTTPException(status_code=409, detail="打卡记录已更新，请刷新后再确认")
+    if row.id is not None and all(getattr(row, name) == value for name, value in changes.items()):
+        return {"updated": True, **snapshot}
+    for name, value in changes.items():
+        setattr(row, name, value)
+    row.updated_at = now
+    return {"updated": True, **save_checkin(db, row)}
 
 
 @router.post("/{patient_id}/eat10")

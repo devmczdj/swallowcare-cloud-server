@@ -130,6 +130,10 @@ class Eat10SubmitRequest(BaseModel):
 
 class DailyCheckinUpdateRequest(BaseModel):
     patient_id: int
+    checkin_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$",
+                                       description="可选，读取打卡时的北京时间日期。跨日时返回 409。")
+    expected_revision: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$",
+                                            description="可选，沿用最近读取的 revision 防止覆盖另一台设备的更新。")
     breakfast_done: Optional[bool] = None
     snack_done: Optional[bool] = None
     lunch_done: Optional[bool] = None

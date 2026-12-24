@@ -3976,3 +3976,138 @@ def test_mobile_portal_distinguishes_empty_records_from_revoked_access(client, p
         assert scope(endpoint, pid, False) == []
     assert client.get(report, headers=family).status_code == 403
     assert client.get(f"/api/v1/family/{pid}/followup-and-chat", headers=family).status_code == 403
+
+
+def test_mobile_checkin_reads_are_side_effect_free_and_shared(client, phase1_scope, monkeypatch):
+    from datetime import datetime
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, Prescription
+    from app.routers import patient as patient_routes
+
+    (org, pid, sn), (_, other, _) = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    doctor = _phase1_user("doctor", org_id=org, badge=True)
+    patient_url = f"/api/v1/patient/{pid}"
+    path = patient_url + "/checkin"
+    with SessionLocal() as db:
+        db.add(Prescription(patient_id=pid, signed_by_doctor="测试医师", ctar_sets_per_day=2))
+        db.commit()
+
+    def snapshot():
+        state = client.get(path, headers=patient).json()
+        dashboard = client.get(f"/api/v1/family/{pid}/dashboard", headers=family).json()
+        profile = client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=doctor).json()
+        assert state == dashboard["today_checkin"] == profile["today_checkin"]
+        home = client.get(patient_url + "/home", headers=patient).json()
+        assert home["has_checkin"] == state["has_record"]
+        assert home["checkin_date"] == state["checkin_date"]
+        assert all(meal["done"] == state[meal["slot"] + "_done"] for meal in home["meals_today"])
+        return state
+
+    empty = snapshot()
+    assert empty["has_record"] is False and empty["updated_at_iso"] is None
+    assert empty["checkin_timezone"] == "Asia/Shanghai"
+    training = client.get(patient_url + "/ctar-plan", headers=patient).json()
+    assert training["sets_completed_today"] == 0 and training["calendar_14d"] == []
+    for body, status in [
+        ({"patient_id": other, "lunch_done": True}, 422),
+        ({"patient_id": pid}, 422),
+        ({"patient_id": pid, "checkin_date": "2000-01-01", "dinner_done": True}, 409),
+        ({"patient_id": pid, "expected_revision": "x", "breakfast_done": True}, 422),
+    ]:
+        assert client.put(path, headers=patient, json=body).status_code == status
+    with SessionLocal() as db:
+        assert db.query(DailyCheckin).filter_by(patient_id=pid).count() == 0
+
+    body = {"patient_id": pid, "checkin_date": empty["checkin_date"],
+            "expected_revision": empty["revision"], "lunch_done": True}
+    updated = client.put(path, headers=patient, json=body)
+    assert updated.status_code == 200, updated.text
+    current = snapshot()
+    assert updated.json() == {"updated": True, **current}
+    assert current["has_record"] and current["updated_at_iso"].endswith("Z")
+    assert current["lunch_done"] and not current["all_meals_done"]
+    # Old clients can patch only the changed fields. Replaying a value is a no-op.
+    legacy = client.put(path, headers=patient, json={"patient_id": pid, "lunch_done": True})
+    assert legacy.json() == updated.json()
+    assert client.put(path, headers=patient, json={**body, "lunch_done": False}).status_code == 409
+    assert current == snapshot()
+    assert client.put(f"/api/v1/patient/{other}/checkin", headers=patient,
+                      json={"patient_id": other, "dinner_done": True}).status_code == 403
+
+    monkeypatch.setattr(patient_routes, "utc_now", lambda: datetime(2028, 2, 29, 15, 59, 59))
+    late = client.get(path, headers=patient).json()
+    assert late["checkin_date"] == "2028-02-29"
+    monkeypatch.setattr(patient_routes, "utc_now", lambda: datetime(2028, 2, 29, 16, 0, 0))
+    assert client.put(path, headers=patient, json={
+        "patient_id": pid, "checkin_date": late["checkin_date"], "dinner_done": True,
+    }).status_code == 409
+    first = client.get(path, headers=patient).json()
+    assert first["checkin_date"] == "2028-03-01" and not first["has_record"]
+
+
+def test_mobile_checkin_concurrent_first_writes_and_cached_versions(client, phase1_scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, Prescription
+
+    (_, pid, sn), _ = phase1_scope
+    user = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    path = f"/api/v1/patient/{pid}/checkin"
+    with SessionLocal() as db:
+        db.add(Prescription(patient_id=pid, signed_by_doctor="测试医生"))
+        db.commit()
+
+    def parallel(requests):
+        barrier = Barrier(len(requests), timeout=8)
+
+        def submit(payload):
+            barrier.wait()
+            if payload is None:
+                return client.post(f"/api/v1/patient/{pid}/ctar-complete", headers=user)
+            return client.put(path, headers=user, json={"patient_id": pid, **payload})
+
+        with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+            return list(pool.map(submit, requests))
+
+    first = parallel([{"breakfast_done": True}, {"lunch_done": True}, None, None])
+    assert [r.status_code for r in first] == [200] * 4
+    assert sorted(r.json()["sets_completed_today"] for r in first[-2:]) == [1, 2]
+    with SessionLocal() as db:
+        assert db.query(DailyCheckin).filter_by(patient_id=pid).count() == 1
+    current = client.get(path, headers=user).json()
+    assert current["breakfast_done"] and current["lunch_done"] and current["ctar_sets_completed"] == 2
+    updates = parallel([{"expected_revision": current["revision"], "thickened_cups": i} for i in (1, 2)])
+    assert sorted(r.status_code for r in updates) == [200, 409]
+    saved = next(r.json() for r in updates if r.status_code == 200)
+    assert saved == {"updated": True, **client.get(path, headers=user).json()}
+
+
+def test_mobile_checkin_legacy_duplicates_show_one_current_day(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, Prescription
+    from app.timeutil import cn_date_key, utc_now
+
+    (org, pid, sn), _ = phase1_scope
+    user = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    staff = _phase1_user("nurse", org_id=org, badge=True)
+    now = utc_now()
+    day = cn_date_key(now)
+    with SessionLocal() as db:
+        db.add(Prescription(patient_id=pid, signed_by_slp="测试治疗师", ctar_sets_per_day=2))
+        db.add_all([DailyCheckin(patient_id=pid, checkin_date=day, updated_at=now, ctar_sets_completed=i)
+                    for i in (0, 2)])
+        db.commit()
+    plan = client.get(f"/api/v1/patient/{pid}/ctar-plan", headers=user).json()
+    assert plan["calendar_14d"] == [{"date": day, "completed": True, "sets_done": 2}]
+    profile = client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=staff).json()
+    assert profile["home_adherence"]["days_tracked"] == 1
+    assert profile["home_adherence"]["ctar_sets_target"] == 2
+    assert profile["home_adherence"]["target_version"] == plan["version_id"]
+    assert profile["home_adherence"]["ctar_adherence_pct"] == 100
+    assert profile["prescription_history"][0]["signed_by"] == "测试治疗师"
+    assert profile["today_checkin"]["ctar_sets_completed"] == 2
+    with SessionLocal() as db:
+        assert db.query(DailyCheckin).filter_by(patient_id=pid).count() == 2
