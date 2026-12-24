@@ -3812,3 +3812,77 @@ def test_prescription_without_date_never_invents_or_restores_a_visit(client, pha
         }
         with SessionLocal() as db:
             assert Prescription.active_for_patient(db, pid).followup_date == extra.get("followup_date", "")
+
+
+def test_mdt_paging_filters_before_limit_and_never_widens_scope(client, phase1_scope):
+    from datetime import datetime
+    from uuid import uuid4
+
+    from app.database import SessionLocal
+    from app.models import Alert, Patient
+
+    (org_id, first, device), (_, foreign, other_device) = phase1_scope
+    auth = _phase1_user("nurse", org_id=org_id, badge=True)
+    path = "/api/v1/hospital/mdt-tickets"
+    timestamp = datetime(2026, 10, 3, 15, 30)
+
+    def alert(pid, code, stage="WAIT_SLP"):
+        return Alert(
+            patient_id=pid, device_sn=other_device if pid == foreign else device,
+            alert_code=f"PAGE-{first}-{code}", created_at=timestamp, workflow_stage=stage,
+            title_family="测试", title_doctor="测试", detail_text="",
+            alert_type="wet_voice_aspiration" if stage == "WAIT_NURSE" else "electrode_detached",
+            severity="high",
+        )
+
+    with SessionLocal() as db:
+        patient = Patient(
+            patient_uuid=str(uuid4()), patient_code=f"PAGE-{first}", full_name="另一人",
+            call_name="测试", diagnosis="测试", organization_id=org_id,
+        )
+        db.add(patient)
+        db.flush()
+        second = patient.id
+        db.add_all([alert(first, "old", "WAIT_NURSE"), alert(first, "done", "CLOSED")])
+        db.add_all([alert(second, i) for i in range(35)])
+        db.add(alert(foreign, "outside", "WAIT_NURSE"))
+        db.commit()
+
+    legacy = client.get(path, headers=auth).json()
+    assert set(legacy) == {"total", "pending_total", "pending_high_risk", "tickets"}
+    assert legacy["total"] == 30 and legacy["pending_total"] == 36 and legacy["pending_high_risk"] == 1
+    initial = client.get(path, headers=auth, params={"include_pagination": True}).json()
+    meta = initial.pop("pagination")
+    assert initial == legacy and meta["matching_total"] == 37 and meta["page_size"] == 30
+    assert meta["by_patient"] == [
+        {"patient_id": first, "pending_total": 1, "pending_high_risk": 1},
+        {"patient_id": second, "pending_total": 35, "pending_high_risk": 0},
+    ]
+    with SessionLocal() as db:
+        db.add(alert(second, "new"))
+        db.commit()
+
+    def read(**params):
+        response = client.post(path + "/query", headers=auth, json=params)
+        assert response.status_code == 200, response.text
+        assert "另一人" not in response.text and "outside" not in response.text
+        return response.json()
+
+    tail = read(page=2, snapshot_id=meta["snapshot_id"])
+    assert tail["total"] == 7 and tail["pagination"]["matching_total"] == 37
+    combined = [row["alert_id"] for row in legacy["tickets"] + tail["tickets"]]
+    assert len(set(combined)) == 37 and combined == sorted(combined, reverse=True)
+    assert read()["pagination"]["matching_total"] == 38
+    scoped = read(patient_ids=[first, first, foreign], page=200, page_size=1)
+    assert scoped["pagination"]["matching_total"] == scoped["pagination"]["page"] == 2
+    assert scoped["tickets"][0]["alert_code"] == f"PAGE-{first}-old"
+    assert scoped["pending_total"] == scoped["pending_high_risk"] == 1
+    stage = read(stage="WAIT_NURSE")
+    assert stage["tickets"] == scoped["tickets"] and stage["pending_total"] == 37
+    for ids in [[], [foreign]]:
+        empty = read(patient_ids=ids)
+        assert empty["tickets"] == [] and empty["pending_total"] == empty["pending_high_risk"] == 0
+    for body in [{"patient_id": first}, {"patient_ids": [2**65]}, {"page": 0}, {"page_size": 101}, {"stage": "bad"}]:
+        assert client.post(path + "/query", headers=auth, json=body).status_code == 422
+    family = _phase1_user("family", patient_id=first, device_sn=device, medical=True)
+    assert client.post(path + "/query", headers=family, json={}).status_code == 403

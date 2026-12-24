@@ -12,7 +12,7 @@ import csv
 import io
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import timedelta, timezone
 from itertools import chain
 from typing import Optional
@@ -46,6 +46,7 @@ from ..models import (
 )
 from ..patient_profile import scale_submitter_meta
 from ..schemas import (
+    MdtTicketQuery,
     NurseTicketReplyRequest,
     PrescriptionIssueRequest,
     SessionFinalSignoffRequest,
@@ -1028,25 +1029,63 @@ def issue_prescription(
 @router.get("/mdt-tickets")
 def list_mdt_tickets(
     stage: Optional[str] = Query(default=None, description="WAIT_SLP | WAIT_DOCTOR | WAIT_NURSE | CLOSED"),
+    include_pagination: bool = False,
     clinician: User = Depends(require_verified_clinician),
     db: Session = Depends(get_db),
 ):
     """32 MDT 多学科异常工单队列与延续护师回访待办。"""
+    return _ticket_window(db, clinician, stage, MdtTicketQuery() if include_pagination else None)
+
+
+@router.post("/mdt-tickets/query")
+def query_mdt_tickets(
+    body: MdtTicketQuery,
+    clinician: User = Depends(require_verified_clinician),
+    db: Session = Depends(get_db),
+):
+    """只读分页查询。诊区患者编号放入请求体，避免写入 URL。每次翻页重新校验授权。"""
+    return _ticket_window(db, clinician, body.stage, body)
+
+
+def _ticket_window(db: Session, clinician: User, stage: str | None, paging: MdtTicketQuery | None):
     q = db.query(Alert)
     allowed = accessible_patient_ids(db, clinician, require_medical=True)
     if allowed is not None:
         q = q.filter(Alert.patient_id.in_(allowed))
+    if paging and paging.patient_ids is not None:
+        q = q.filter(Alert.patient_id.in_(set(paging.patient_ids)))
+
+    # Keep new inserts from shifting the boundaries of a queue already being read.
+    # Updates (including a task being closed) remain live, as do access checks.
+    meta = {}
+    if paging:
+        if paging.snapshot_id is not None:
+            q = q.filter(Alert.id <= paging.snapshot_id)
+        snapshot = q.with_entities(func.max(Alert.id)).scalar() or 0
+        q = q.filter(Alert.id <= snapshot)
+
     open_alerts = q.filter(
         Alert.workflow_stage != "CLOSED", Alert.status.in_(["PENDING", "CLAIMED"]),
     )
-    pending_total = open_alerts.count()
-    # Totals cover every open ticket, including rows outside the 30-item display window.
+    pending_by_patient = dict(
+        open_alerts.with_entities(Alert.patient_id, func.count(Alert.id)).group_by(Alert.patient_id).all()
+    )
+    pending_total = sum(pending_by_patient.values())
+    # Totals cover the entire selected caseload, independently of stage and page.
     open_reviews = open_alerts.filter(Alert.alert_type == "wet_voice_aspiration").with_entities(
         Alert.patient_id, Alert.session_id, Alert.severity,
     ).all()
     if stage:
         q = q.filter(Alert.workflow_stage == stage)
-    rows = q.order_by(Alert.created_at.desc(), Alert.id.desc()).limit(30).all()
+    ordered = q.order_by(Alert.created_at.desc(), Alert.id.desc())
+    if paging:
+        total = q.count()
+        size = paging.page_size
+        page = min(paging.page, max(1, (total + size - 1) // size))
+        rows = ordered.offset((page - 1) * size).limit(size).all()
+        meta = {"page": page, "page_size": size, "matching_total": total, "snapshot_id": snapshot}
+    else:
+        rows = ordered.limit(30).all()
 
     patient_ids = {row.patient_id for row in rows}
     patients = {
@@ -1077,7 +1116,13 @@ def list_mdt_tickets(
             session and session.patient_id == alert.patient_id and levels[session.id] == "red"
         )
 
-    pending_high_risk = sum(high_risk(alert) for alert in open_reviews)
+    high_by_patient = Counter(alert.patient_id for alert in open_reviews if high_risk(alert))
+    pending_high_risk = sum(high_by_patient.values())
+    if paging and paging.patient_ids is None:
+        meta["by_patient"] = [
+            {"patient_id": pid, "pending_total": count, "pending_high_risk": high_by_patient[pid]}
+            for pid, count in sorted(pending_by_patient.items())
+        ]
     items = []
     for a in rows:
         p = patients.get(a.patient_id)
@@ -1109,7 +1154,10 @@ def list_mdt_tickets(
             "resolution_note": a.resolution_note,
             "created_at": utc_iso(a.created_at),
         })
-    return {"total": len(items), "tickets": items, "pending_total": pending_total, "pending_high_risk": pending_high_risk}
+    return {
+        "total": len(items), "tickets": items, "pending_total": pending_total,
+        "pending_high_risk": pending_high_risk, **({"pagination": meta} if paging else {}),
+    }
 
 
 @router.post("/mdt-tickets/{alert_id}/reply")

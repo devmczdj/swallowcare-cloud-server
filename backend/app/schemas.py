@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 from .algorithm_plugin import AlgorithmOutputPayload
@@ -228,6 +228,19 @@ class PrescriptionIssueRequest(BaseModel):
         default="", description="按北京时间填写 YYYY-MM-DD HH:MM 或 YYYY-MM-DD。未提供时留空，日程中标为待核对。",
     )
     doctor_note: str = Field(default="")
+
+
+class MdtTicketQuery(BaseModel):
+    """Optional filters narrow the verified clinician's scope. An empty list selects nobody."""
+
+    model_config = {"extra": "forbid", "strict": True}
+    patient_ids: list[Annotated[int, Field(ge=1, le=9223372036854775807)]] | None = Field(
+        default=None, max_length=10000,
+    )
+    stage: Literal["WAIT_SLP", "WAIT_DOCTOR", "WAIT_NURSE", "CLOSED"] | None = None
+    page: int = Field(default=1, ge=1, le=2147483647)
+    page_size: int = Field(default=30, ge=1, le=100)
+    snapshot_id: int | None = Field(default=None, ge=0, le=9223372036854775807)
 
 
 class NurseTicketReplyRequest(BaseModel):
