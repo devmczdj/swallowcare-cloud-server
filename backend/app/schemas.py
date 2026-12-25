@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field
+from typing import Annotated, Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field, field_validator
 
 from .algorithm_plugin import AlgorithmOutputPayload
 
@@ -130,6 +130,13 @@ class Eat10SubmitRequest(BaseModel):
 
 class DailyCheckinUpdateRequest(BaseModel):
     patient_id: int
+    checkin_date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$",
+                                       description="可选，读取打卡时的北京时间日期。跨日时返回 409。")
+    expected_revision: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$",
+                                            description="可选，沿用最近读取的 revision 防止覆盖另一台设备的更新。")
+    expected_prescription_version: Optional[int] = Field(
+        default=None, gt=0, strict=True, description="提交训练组数时，传入跟练方案的 version_id。",
+    )
     breakfast_done: Optional[bool] = None
     snack_done: Optional[bool] = None
     lunch_done: Optional[bool] = None
@@ -140,28 +147,70 @@ class DailyCheckinUpdateRequest(BaseModel):
     ctar_sets_completed: Optional[int] = Field(default=None, ge=0, le=10)
 
 
+class MealEntryRequest(BaseModel):
+    """A dated observation, independent from a legacy completion checkbox."""
+
+    model_config = {"extra": "forbid", "strict": True}
+    patient_id: int = Field(gt=0)
+    checkin_date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    signs: List[Annotated[int, Field(ge=0, le=2)]] = Field(
+        min_length=1, max_length=2, description="0 清嗓，1 呛到，2 都没有。2 必须单独选择。",
+    )
+
+    @field_validator("signs")
+    @classmethod
+    def distinct_observations(cls, signs: List[int]) -> List[int]:
+        if len(set(signs)) != len(signs) or (2 in signs and len(signs) != 1):
+            raise ValueError("表现选项不能重复，选择「都没有」时不可同时勾选其他项")
+        return sorted(signs)
+
+
+class MealObservationRequest(MealEntryRequest):
+    effort: int = Field(ge=0, le=2, description="本人自述。0 不费劲，1 有点费劲，2 很费劲。")
+    helper: int = Field(ge=0, le=1, description="0 本人填写，1 家人协助。实际登录身份由服务端记录。")
+    request_family_followup: bool = Field(default=False, description="仅在本人明确请求时生成站内家属跟进提醒。")
+
+
+class FamilyMealObservationRequest(MealEntryRequest):
+    """Family members can observe signs but cannot report another person's perceived effort."""
+
+    helper: int = Field(ge=2, le=2, description="固定为 2，表示家属观察。")
+    effort: None = Field(description="明确传 null，家属不能推测患者感受。")
+
+
 class GentleSelfHelpAckRequest(BaseModel):
-    patient_id: int
-    action: str = Field(..., description="feeling_better | call_family")
+    patient_id: int = Field(gt=0)
+    action: Literal["feeling_better", "call_family"]
 
 
 # ---------- Family Guardian (06 / 07 / 08 / 15 / 25 / 26 / 27 / 28) ----------
 
 class AlertClaimOrResolveRequest(BaseModel):
     action: str = Field(..., description="claim | resolve")
-    resolution_note: str = Field(default="已电话确认长辈坐直缓和，安全无碍")
+    patient_id: Optional[int] = Field(default=None, gt=0)
+    resolution_note: str = Field(default="", max_length=500)
 
 
 class FamilyVoicePushRequest(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     patient_id: int
     content_text: str = Field(..., min_length=1, max_length=200)
     audio_duration_sec: int = Field(default=6, ge=1, le=60)
 
 
-class NurseMessageRequest(BaseModel):
-    patient_id: int
+class CareMessageRequest(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+    client_message_id: Optional[str] = Field(
+        default=None, pattern=r"^[a-z0-9][a-z0-9_-]{7,63}$",
+        description="同一发送者的一次提交使用一个随机标识。网络重试须复用，不含个人信息。",
+    )
+
+
+class NurseMessageRequest(CareMessageRequest):
+    patient_id: int = Field(gt=0)
     content_text: str = Field(..., min_length=1, max_length=500)
-    image_tag: str = Field(default="")
+    image_tag: str = Field(default="", max_length=64)
 
 
 class CareCircleMemberRequest(BaseModel):
@@ -224,13 +273,29 @@ class PrescriptionIssueRequest(BaseModel):
     ctar_reps_per_set: int = Field(default=5, ge=3, le=15)
     ctar_hold_sec: int = Field(default=5, ge=3, le=15)
     voice_pack: str = Field(default="cantonese")
-    followup_date: str = Field(default="2026-11-27 09:00")
+    followup_date: str = Field(
+        default="", description="按北京时间填写 YYYY-MM-DD HH:MM 或 YYYY-MM-DD。未提供时留空，日程中标为待核对。",
+    )
     doctor_note: str = Field(default="")
 
 
-class NurseTicketReplyRequest(BaseModel):
+class MdtTicketQuery(BaseModel):
+    """Optional filters narrow the verified clinician's scope. An empty list selects nobody."""
+
+    model_config = {"extra": "forbid", "strict": True}
+    patient_ids: Optional[List[Annotated[int, Field(ge=1, le=9223372036854775807)]]] = Field(
+        default=None, max_length=10000,
+    )
+    stage: Optional[Literal["WAIT_SLP", "WAIT_DOCTOR", "WAIT_NURSE", "CLOSED"]] = None
+    page: int = Field(default=1, ge=1, le=2147483647)
+    page_size: int = Field(default=30, ge=1, le=100)
+    snapshot_id: Optional[int] = Field(default=None, ge=0, le=9223372036854775807)
+
+
+class NurseTicketReplyRequest(CareMessageRequest):
+    patient_id: Optional[int] = Field(default=None, gt=0)
     reply_text: str = Field(..., min_length=1, max_length=500)
-    close_ticket: bool = Field(default=False)
+    close_ticket: bool = Field(default=False, strict=True)
 
 
 # ---------- Future Web Admin Extension ----------

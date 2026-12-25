@@ -1,19 +1,13 @@
 import { useState } from "react"
 import {
-  Check,
   ChevronRight,
-  CircleHelp,
-  ExternalLink,
   Languages,
-  LayoutDashboard,
-  LogIn,
   LogOut,
   MapPin,
   RefreshCw,
-  Stethoscope,
 } from "lucide-react"
 import { LanguageDialog } from "@/components/language-switcher"
-import { ThemeSelector, ThemeToggleButton } from "@/components/theme-toggle"
+import { ThemeSelector } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
 import {
   Sheet,
@@ -31,17 +25,13 @@ import type { AuthSession } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
 
 type AccountMenuProps = {
-  auth: AuthSession | null
+  auth: AuthSession
   activeLocationLabel?: string
-  isClinicalView: boolean
-  syncState: "signed-out" | "syncing" | "live" | "error"
+  syncState: "syncing" | "live" | "error"
   syncCopy: string
   onRefresh: () => void
-  onGuide: () => void
   onLocation: () => void
-  onNavigate: (view: "triage" | "overview") => void
   requestSafeAction: (action: () => void) => void
-  onLogin: () => void
   onLogout: () => void
 }
 
@@ -52,15 +42,11 @@ const heading = "mb-1 px-2 text-xs font-medium text-muted-foreground"
 export function AccountMenu({
   auth,
   activeLocationLabel,
-  isClinicalView,
   syncCopy,
   syncState,
   onRefresh,
   onLocation,
-  onGuide,
-  onNavigate,
   requestSafeAction,
-  onLogin,
   onLogout,
 }: AccountMenuProps) {
   const [open, setOpen] = useState(false)
@@ -71,29 +57,6 @@ export function AccountMenu({
       onOpenChange={setLanguageOpen}
     />
   )
-  if (!auth) {
-    return (
-      <>
-        <ThemeToggleButton />
-        <Button
-          aria-label={translate("更改语言")}
-          onClick={() => setLanguageOpen(true)}
-          size="icon-sm"
-          title={translate("更改语言")}
-          variant="ghost"
-        >
-          <Languages />
-        </Button>
-        <Button onClick={onLogin} size="sm" variant="outline">
-          <LogIn />
-          <span className="hidden sm:inline">{translate("登录工作台")}</span>
-          <span className="sm:hidden">{translate("登录")}</span>
-        </Button>
-        {languageDialog}
-      </>
-    )
-  }
-
   const { user } = auth
   const initial =
     user.displayName.trim().slice(0, 1) || user.username.slice(0, 1)
@@ -177,7 +140,7 @@ export function AccountMenu({
               <Button
                 className={row}
                 variant="ghost"
-                onClick={onRefresh}
+                onClick={() => run(onRefresh)}
                 disabled={syncState === "syncing"}
               >
                 <RefreshCw
@@ -194,46 +157,6 @@ export function AccountMenu({
                     {syncCopy}
                   </span>
                 </span>
-              </Button>
-            </section>
-            <section className="py-3">
-              <h3 className={heading}>{translate("应用与工具")}</h3>
-              <Button
-                className={row}
-                aria-current={isClinicalView ? "true" : undefined}
-                variant="ghost"
-                onClick={() => run(() => onNavigate("triage"))}
-              >
-                <Stethoscope />
-                {translate("临床工作台")}
-                {isClinicalView && <Check className="ms-auto" />}
-              </Button>
-              {user.role === "admin" && (
-                <Button
-                  className={row}
-                  variant="ghost"
-                  aria-current={!isClinicalView ? "true" : undefined}
-                  onClick={() => run(() => onNavigate("overview"))}
-                >
-                  <LayoutDashboard />
-                  {translate("平台数据中心")}
-                  {!isClinicalView && <Check className="ms-auto" />}
-                </Button>
-              )}
-              <a
-                className={cn(row, "flex items-center hover:bg-accent")}
-                href="/console/"
-              >
-                <ExternalLink className="size-4" />
-                {translate("旧版临床控制台 (/console/)")}
-              </a>
-              <Button
-                className={row}
-                variant="ghost"
-                onClick={() => run(onGuide)}
-              >
-                <CircleHelp />
-                {translate("使用引导与权限边界")}
               </Button>
             </section>
             <section className="py-3">

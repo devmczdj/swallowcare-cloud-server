@@ -5,48 +5,57 @@ from __future__ import annotations
 import json
 import uuid
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
+from ..care_messages import exchange_message, recent_window
+from ..checkins import FAMILY_FOLLOWUP, checkin_on, checkin_snapshot, family_reporters
 from ..config import APP_ENV
 from ..database import get_db
+from ..followups import FOLLOWUP_TIMEZONE, followup_for, followup_label
 from ..models import (
     Alert,
     CareBinding,
     CareMessage,
+    CareMessageLink,
     ClinicalScale,
     DailyCheckin,
-    Device,
+    MealObservation,
+    MealObservationLink,
     Patient,
     Prescription,
     SwallowSession,
     User,
 )
 from ..patient_invite import create_patient_self_invite
-from ..patient_profile import scale_submitter_meta
+from ..patient_profile import current_device, device_status_label, scale_submitter_meta
 from ..schemas import (
     AlertClaimOrResolveRequest,
     CareCircleMemberRequest,
     FamilyVoicePushRequest,
     NurseMessageRequest,
 )
-from ..security import get_accessible_patient, require_roles
-from ..timeutil import cn_date_key, cn_datetime, cn_label, utc_iso, utc_now, utc_timestamp
+from ..security import CLINICIAN_ROLES, get_accessible_patient, require_roles, require_verified_clinician
+from ..timeutil import cn_date_key, cn_window_start, cn_label, utc_iso, utc_now
 from ..translation import IDDSI_LIQUID_MAP, compute_thickener_recipe
 
 router = APIRouter(prefix="/api/v1/family", tags=["06-08/15/25-28 照护家人远程看护端"])
 
 
 def _clinical_sessions(db: Session, patient_id: int, days: int, now: datetime) -> list[SwallowSession]:
-    local_now = cn_datetime(now).replace(hour=0, minute=0, second=0, microsecond=0)
-    today = local_now.astimezone(timezone.utc).replace(tzinfo=None)
     return db.query(SwallowSession).filter(
         SwallowSession.patient_id == patient_id,
-        SwallowSession.started_at >= today - timedelta(days=days - 1),
+        SwallowSession.started_at >= cn_window_start(now, days),
         SwallowSession.started_at <= now,
     ).order_by(SwallowSession.started_at.asc(), SwallowSession.id.asc()).all()
+
+
+def _scales_in_window(db: Session, patient_id: int, start: datetime, now: datetime):
+    return db.query(ClinicalScale).filter(
+        ClinicalScale.patient_id == patient_id, ClinicalScale.created_at.between(start, now),
+    )
 
 
 def _smooth_trajectory(sessions: list[SwallowSession]) -> list[dict]:
@@ -59,7 +68,18 @@ def _smooth_trajectory(sessions: list[SwallowSession]) -> list[dict]:
 
 
 def _get_patient_or_404(db: Session, patient_id: int, user: User, *, require_medical: bool = False) -> Patient:
+    if require_medical and user.role in CLINICIAN_ROLES:
+        require_verified_clinician(user)
     return get_accessible_patient(db, user, patient_id, "未找到受监护长辈档案", require_medical=require_medical)
+
+
+def _family_alerts(db: Session, patient_id: int):
+    # Questions sent to the care team belong in the chat, never in the family's call queue.
+    return db.query(Alert).filter(Alert.patient_id == patient_id, Alert.alert_type != "nurse_message")
+
+
+def _open_family_alerts(query):
+    return query.filter(Alert.workflow_stage != "CLOSED", Alert.status.in_(["PENDING", "CLAIMED"]))
 
 
 @router.get("/{patient_id}/dashboard")
@@ -68,25 +88,20 @@ def get_family_dashboard(
     current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
     db: Session = Depends(get_db),
 ):
-    """06 远程在线看护首页。"""
+    """06 家属看护首页，展示已同步的记录。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
-    device = db.query(Device).filter(Device.patient_id == patient.id).first()
+    device = current_device(db, patient.id)
     now = utc_now()
     today = cn_date_key(now)
     week = _clinical_sessions(db, patient.id, 7, now)
     sessions = [s for s in week if cn_date_key(s.started_at) == today]
     trajectory = _smooth_trajectory(week)
     active_alert = (
-        db.query(Alert)
-        .filter(Alert.patient_id == patient.id, Alert.status.in_(["PENDING", "CLAIMED"]))
-        .order_by(Alert.created_at.desc())
+        _open_family_alerts(_family_alerts(db, patient.id))
+        .order_by(Alert.alert_type == FAMILY_FOLLOWUP, Alert.created_at.desc(), Alert.id.desc())
         .first()
     )
-    checkin = (
-        db.query(DailyCheckin)
-        .filter(DailyCheckin.patient_id == patient.id, DailyCheckin.checkin_date == today)
-        .first()
-    )
+    checkin = checkin_on(db, patient.id, today)
 
     smooth_avg = trajectory[-1]["smooth_pct"] if trajectory and trajectory[-1]["day"] == today else None
     total_swallows = sum(s.total_swallows for s in sessions)
@@ -97,21 +112,26 @@ def get_family_dashboard(
             "call_name": patient.call_name,
             "diagnosis": patient.diagnosis,
         },
+        "today_checkin": checkin_snapshot(db, checkin),
         "device_status": {
+            "has_device": device is not None,
+            "connection_mode": device.connection_mode if device else None,
+            "last_heartbeat_at": utc_iso(device.last_heartbeat_at) if device else None,
             "device_sn": device.device_sn if device else "",
             "online_status": device.online_status if device else "offline",
             "battery_pct": device.battery_pct if device else 0,
             "pdt_pressure_kpa": device.pdt_pressure_kpa if device else 0.0,
-            "network_badge": "4G 实时在线（免蓝牙）" if (device and device.online_status == "online") else "弱网缓存中",
+            "network_badge": device_status_label(device),
         },
         "kpi": {
             "smooth_rate_pct": smooth_avg,
             "total_swallows_today": total_swallows,
-            "thickened_cups_today": f"{checkin.thickened_cups}/{checkin.thickened_cups_goal}" if checkin else "0/6",
-            "oral_hygiene_done": checkin.oral_hygiene_done if checkin else False,
+            "thickened_cups_today": f"{checkin.thickened_cups}/{checkin.thickened_cups_goal}",
+            "oral_hygiene_done": checkin.oral_hygiene_done,
         },
         "active_alert": {
             "alert_id": active_alert.id,
+            "alert_type": active_alert.alert_type,
             "alert_code": active_alert.alert_code,
             "severity": active_alert.severity,
             "title": active_alert.title_family,
@@ -166,30 +186,46 @@ def get_family_session_detail(
 @router.get("/{patient_id}/alerts")
 def list_family_alerts(
     patient_id: int,
+    page_size: int = Query(default=10, ge=1, le=50),
+    before_alert_id: int | None = Query(default=None, gt=0),
+    open_only: bool = False,
     current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
     db: Session = Depends(get_db),
 ):
-    """07 呛水黄金三步急救 SOP 与多家属防重拨协同回执。"""
+    """07 家属提醒与跟进。患者主动请求和设备告警按类型区分。"""
     _get_patient_or_404(db, patient_id, current_user, require_medical=True)
-    alerts = (
-        db.query(Alert)
-        .filter(Alert.patient_id == patient_id)
-        .order_by(Alert.created_at.desc())
-        .limit(10)
-        .all()
-    )
+    query = _family_alerts(db, patient_id)
+    pending = _open_family_alerts(query)
+    alerts, cursor = recent_window(pending if open_only else query, Alert, page_size, before_alert_id, anchors=query)
+    family_ids = [a.id for a in alerts if a.alert_type == FAMILY_FOLLOWUP]
+    meals = {}
+    if family_ids:
+        linked = db.query(MealObservationLink.alert_id, DailyCheckin.checkin_date, MealObservation.meal_slot).join(
+            MealObservation, MealObservation.id == MealObservationLink.entry_id,
+        ).join(DailyCheckin, DailyCheckin.id == MealObservation.checkin_id).filter(
+            MealObservationLink.alert_id.in_(family_ids), MealObservationLink.source == "patient",
+            DailyCheckin.patient_id == patient_id,
+        ).distinct()
+        meals = {key: {"checkin_date": date, "meal_slot": slot} for key, date, slot in linked}
+    # Legacy page-level copy must never be presented as instructions for an ordinary family request.
+    clinical_only = bool(alerts) and all(a.alert_type == "wet_voice_aspiration" for a in alerts)
     return {
+        "patient_id": patient_id,
+        "pending_total": pending.count(),
+        "next_before_alert_id": cursor,
         "golden_three_steps": [
             {"step": 1, "title": "立即停水 · 扶正微低头", "desc": "停止进食饮水，协助长辈坐直并下巴微收，严禁仰头"},
             {"step": 2, "title": "深吸气轻咳 · 发“啊”音自查", "desc": "引导轻咳两声清嗓，听发声是否清亮无湿漉漉水泡音"},
             {"step": 3, "title": "汤水补半勺增稠粉 · 休息再饮", "desc": "确认气息平稳后，后续饮水务必调至浓米汤状并改用小勺"},
-        ],
-        "prohibition_badge": "严禁仰头或用力拍背（防异物深坠气道）",
+        ] if clinical_only else [],
+        "prohibition_badge": "严禁仰头或用力拍背（防异物深坠气道）" if clinical_only else "",
         "alerts": [
             {
                 "alert_id": a.id,
+                "patient_id": a.patient_id,
                 "alert_code": a.alert_code,
                 "alert_type": a.alert_type,
+                **meals.get(a.id, {}),
                 "severity": a.severity,
                 "title": a.title_family,
                 "detail_text": a.detail_text,
@@ -213,16 +249,25 @@ def family_alert_action(
     current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
     db: Session = Depends(get_db),
 ):
-    """07 分布式协同抢单锁：主照护人认领后锁单防重复惊扰老人；确认安全后回写 25 餐次轴与 32 MDT 工单。"""
+    """07 先认领再跟进。仅认领人可以记录处理结果。"""
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if alert is None:
         raise HTTPException(status_code=404, detail="告警不存在")
     _get_patient_or_404(db, alert.patient_id, current_user, require_medical=True)
+    if body.patient_id is not None and body.patient_id != alert.patient_id:
+        raise HTTPException(status_code=422, detail="提醒与当前患者不一致")
+    if alert.alert_type == "nurse_message":
+        raise HTTPException(status_code=409, detail="家属留言由医护在回访工单中回复")
+    if alert.alert_type == FAMILY_FOLLOWUP:
+        if not family_reporters(db, alert.patient_id).filter(User.id == current_user.id).first():
+            raise HTTPException(status_code=403, detail="本人请求的餐次跟进仅由授权家属处理")
 
     now = utc_now()
+    identity = {"patient_id": alert.patient_id, "alert_id": alert.id}
     open_alert = (
         update(Alert)
-        .where(Alert.id == alert_id, Alert.status.in_(["PENDING", "CLAIMED"]), Alert.workflow_stage != "CLOSED")
+        .where(Alert.id == alert_id, Alert.patient_id == alert.patient_id, Alert.alert_type != "nurse_message",
+               Alert.status.in_(["PENDING", "CLAIMED"]), Alert.workflow_stage != "CLOSED")
         .execution_options(synchronize_session=False)
     )
     if body.action == "claim":
@@ -239,49 +284,55 @@ def family_alert_action(
             raise HTTPException(status_code=409, detail="告警已结单，不能重新认领")
         if alert.status == "CLAIMED" and alert.claimed_by_user_id != current_user.id:
             return {
+                **identity,
                 "locked_by_other": True,
                 "status": alert.status,
                 "claimed_by_name": alert.claimed_by_name,
-                "message": f"{alert.claimed_by_name} 已正在联系长辈处理，系统已自动静默锁单，避免多人重复致电惊扰老人。",
+                "message": f"{alert.claimed_by_name} 已认领本次跟进。",
             }
         return {
+            **identity,
             "locked_by_other": False,
             "status": alert.status,
             "claimed_by_name": alert.claimed_by_name,
-            "message": "您已认领本次跟进，其余家属端已自动静默锁定。",
+            "message": "您已认领本次跟进。",
         }
 
     if body.action == "resolve":
-        changed = db.execute(open_alert.values(
-            status="RESOLVED",
-            claimed_by_user_id=func.coalesce(Alert.claimed_by_user_id, current_user.id),
-            claimed_by_name=func.coalesce(func.nullif(Alert.claimed_by_name, ""), current_user.display_name),
-            claimed_at=func.coalesce(Alert.claimed_at, now),
-            resolved_at=now, resolution_note=body.resolution_note,
+        note = body.resolution_note.strip()
+        changed = db.execute(open_alert.where(
+            Alert.status == "CLAIMED", Alert.claimed_by_user_id == current_user.id,
+        ).values(
+            status="RESOLVED", resolved_at=now, resolution_note=note,
         )).rowcount
         if not changed:
             db.rollback()
-            raise HTTPException(status_code=409, detail="告警已结单")
+            raise HTTPException(status_code=409, detail="请刷新提醒，仅当前认领人可提交未完成的跟进")
 
         # 同步回写至单餐事件时间轴（25 屏）
+        synced = False
         if alert.session_id:
-            sess = db.query(SwallowSession).filter(SwallowSession.id == alert.session_id).first()
+            sess = db.query(SwallowSession).filter(
+                SwallowSession.id == alert.session_id, SwallowSession.patient_id == alert.patient_id,
+            ).with_for_update().first()
             if sess:
                 events = json.loads(sess.timeline_events_json or "[]")
                 events.append({
                     "time": cn_label(now, "%H:%M"),
                     "type": "care",
-                    "title": f"{current_user.display_name} 已确认安全：{body.resolution_note}",
+                    "title": f"{current_user.display_name} 已记录跟进结果" + (f" · {note}" if note else ""),
                     "status": "ok",
                 })
                 sess.timeline_events_json = json.dumps(events, ensure_ascii=False)
+                synced = True
 
         db.commit()
         return {
+            **identity,
             "resolved": True,
-            "status": alert.status,
-            "resolution_note": alert.resolution_note,
-            "synced_to_session": alert.session_id is not None,
+            "status": "RESOLVED",
+            "resolution_note": note,
+            "synced_to_session": synced,
         }
 
     raise HTTPException(status_code=400, detail="action 仅支持 claim 或 resolve")
@@ -297,19 +348,15 @@ def get_family_trends(
     """08 14 日康复轨迹、舒适度均值、EAT-10 同步与随访医嘱笺。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     rx = Prescription.active_for_patient(db, patient.id)
+    plan = followup_for(patient, rx)
     now = utc_now()
     trajectory = _smooth_trajectory(_clinical_sessions(db, patient.id, range_days, now))
-    comfort_rows = (
-        db.query(ClinicalScale)
-        .filter(ClinicalScale.patient_id == patient.id, ClinicalScale.scale_type == "COMFORT_7PT")
-        .order_by(ClinicalScale.created_at.desc())
-        .limit(14)
-        .all()
-    )
+    start = cn_window_start(now, range_days)
+    scales = _scales_in_window(db, patient.id, start, now)
+    comfort_avg = scales.filter_by(scale_type="COMFORT_7PT").with_entities(func.avg(ClinicalScale.score_value)).scalar()
     eat10_rows = (
-        db.query(ClinicalScale)
-        .filter(ClinicalScale.patient_id == patient.id, ClinicalScale.scale_type == "EAT_10")
-        .order_by(ClinicalScale.created_at.asc())
+        scales.filter_by(scale_type="EAT_10")
+        .order_by(ClinicalScale.created_at.asc(), ClinicalScale.id.asc())
         .all()
     )
     care_count = (
@@ -321,11 +368,11 @@ def get_family_trends(
         .count()
     )
 
-    comfort_avg = round(sum(r.score_value for r in comfort_rows) / len(comfort_rows), 1) if comfort_rows else None
     liq_info = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
 
     return {
         "range_days": range_days,
+        "window_timezone": "Asia/Shanghai", "start_date": cn_date_key(start), "end_date": cn_date_key(now),
         "trajectory_14d": trajectory,
         "has_active_prescription": rx is not None,
         "diet_progress": {
@@ -334,7 +381,7 @@ def get_family_trends(
             "bolus_limit_ml": rx.bolus_limit_ml,
             "prescription_version": rx.version_id,
         } if rx else None,
-        "comfort_14d_avg": comfort_avg,
+        "comfort_14d_avg": round(comfort_avg, 1) if comfort_avg is not None else None,
         "eat10_history": [
             {
                 "date": cn_label(r.created_at, "%m-%d"),
@@ -347,9 +394,12 @@ def get_family_trends(
             }
             for r in eat10_rows
         ],
+        "patient_id": patient.id,
+        "followup_timezone": FOLLOWUP_TIMEZONE,
+        "followup": plan,
         "followup_order": {
             "doctor": rx.signed_by_doctor or rx.signed_by_slp,
-            "followup_date": rx.followup_date,
+            "followup_date": followup_label(plan),
             "hospital": patient.hospital_name,
             "note": rx.doctor_note,
         } if rx else None,
@@ -369,7 +419,7 @@ def get_voice_and_spoon(
     voices = (
         db.query(CareMessage)
         .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "family_voice")
-        .order_by(CareMessage.created_at.desc())
+        .order_by(CareMessage.created_at.desc(), CareMessage.id.desc())
         .limit(10)
         .all()
     )
@@ -380,7 +430,7 @@ def get_voice_and_spoon(
             CareMessage.channel == "nurse_chat",
             CareMessage.sender_role == "nurse",
         )
-        .order_by(CareMessage.created_at.desc())
+        .order_by(CareMessage.created_at.desc(), CareMessage.id.desc())
         .first()
     )
     liq = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
@@ -402,7 +452,7 @@ def get_voice_and_spoon(
                 "created_at_iso": utc_iso(v.created_at),
                 "played_at": cn_label(v.played_at, "%H:%M"),
                 "played_at_iso": utc_iso(v.played_at),
-                "receipt_label": f"{cn_label(v.played_at, '%H:%M')} 爸爸已收听" if v.played_at else "已推送至长辈首页，待收听",
+                "receipt_label": f"{cn_label(v.played_at, '%H:%M')} 本人端已播放" if v.played_at else "暂无播放回执",
             }
             for v in voices
         ],
@@ -427,10 +477,10 @@ def get_voice_and_spoon(
 @router.post("/voice-push")
 def push_family_voice(
     body: FamilyVoicePushRequest,
-    current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
+    current_user: User = Depends(require_roles("family")),
     db: Session = Depends(get_db),
 ):
-    """闭环 2：家属 15 录制粤语/普通话叮嘱，实时推送至长辈端 03 首页。"""
+    """保存家属叮嘱的文字和时长，患者端刷新首页后可读取。"""
     _get_patient_or_404(db, body.patient_id, current_user)
     msg = CareMessage(
         patient_id=body.patient_id,
@@ -444,9 +494,10 @@ def push_family_voice(
     db.commit()
     db.refresh(msg)
     return {
-        "pushed": True,
+        "pushed": True,  # Legacy flag for publishing to the in-app home card.
+        "external_notification_sent": False,
         "message_id": msg.id,
-        "receipt_label": "已实时推送至长辈首页语音卡，待收听",
+        "receipt_label": "已保存，患者端刷新首页后可查看。",
     }
 
 
@@ -494,29 +545,31 @@ def get_care_circle(
     """26 照护协同圈、亲情邀请与告警值班分工。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
     bindings = (
-        db.query(CareBinding)
+        db.query(CareBinding, User.display_name)
+        .outerjoin(User, User.id == CareBinding.user_id)
         .filter(
             CareBinding.patient_id == patient.id,
             CareBinding.relation_role.in_(["primary_family", "collab_family", "caregiver"]),
         )
-        .order_by(CareBinding.alert_priority.asc())
+        .order_by(CareBinding.alert_priority.asc(), CareBinding.id.asc())
         .all()
     )
     members = []
-    for b in bindings:
-        u = db.query(User).filter(User.id == b.user_id).first()
+    for b, display_name in bindings:
         members.append({
             "binding_id": b.id,
-            "name": u.display_name if u else b.relation_label,
+            "name": display_name or b.relation_label,
             "relation_role": b.relation_role,
             "relation_label": b.relation_label,
             "alert_priority": b.alert_priority,
             "can_view_medical": b.can_view_medical,
         })
     return {
+        "patient_id": patient.id,
         "patient_call_name": patient.call_name,
-        "escalation_policy": "主照护人首响，3 分钟未认领自动升级呼叫协同家属；任一人认领后其余成员自动静默锁单防重复致电。",
-        "invite_share_code": f"SC-INV-{patient.patient_code.replace('#', '')}",
+        "escalation_policy": "家属可在提醒列表中认领。已认领的提醒由认领人处理，不会自动拨打电话。",
+        "automatic_call_enabled": False,
+        "invite_share_code": "",
         "members": members,
     }
 
@@ -594,7 +647,7 @@ def invite_care_member(
             raise HTTPException(status_code=403, detail="邀请人不能授予高于自身的医疗查看权限")
         if body.alert_priority < inviter.alert_priority:
             raise HTTPException(status_code=403, detail="邀请人不能授予高于自身的告警优先级别")
-    device = db.query(Device).filter(Device.patient_id == patient.id).first()
+    device = current_device(db, patient.id)
     new_user = User(
         openid=f"wx_invited_{uuid.uuid4().hex}",
         role="family",
@@ -606,7 +659,7 @@ def invite_care_member(
     binding = CareBinding(
         user_id=new_user.id,
         patient_id=patient.id,
-        device_sn=device.device_sn if device else "NS-0108",
+        device_sn=device.device_sn if device else "",
         relation_role=body.relation_role,
         relation_label=body.relation_label,
         alert_priority=body.alert_priority,
@@ -630,43 +683,55 @@ def invite_care_member(
 @router.get("/{patient_id}/followup-and-chat")
 def get_followup_and_chat(
     patient_id: int,
+    message_limit: int | None = Query(default=None, ge=1, le=100),
+    before_message_id: int | None = Query(default=None, gt=0),
+    alert_id: int | None = Query(default=None, gt=0),
     current_user: User = Depends(require_roles("family", "doctor", "slp", "nurse", "admin")),
     db: Session = Depends(get_db),
 ):
     """28 门诊复诊预约摘要单 + 延续护师异步留言板。"""
     patient = _get_patient_or_404(db, patient_id, current_user, require_medical=True)
     rx = Prescription.active_for_patient(db, patient.id)
+    plan = followup_for(patient, rx)
     now = utc_now()
     trajectory = _smooth_trajectory(_clinical_sessions(db, patient.id, 14, now))
-    latest_eat10 = (
-        db.query(ClinicalScale)
-        .filter(ClinicalScale.patient_id == patient.id, ClinicalScale.scale_type == "EAT_10")
-        .order_by(ClinicalScale.created_at.desc())
-        .first()
-    )
-    latest_comfort = (
-        db.query(ClinicalScale)
-        .filter(ClinicalScale.patient_id == patient.id, ClinicalScale.scale_type == "COMFORT_7PT")
-        .order_by(ClinicalScale.created_at.desc())
-        .first()
-    )
-    alert_cnt = db.query(Alert).filter(Alert.patient_id == patient.id).count()
-    msgs = (
-        db.query(CareMessage)
+    start = cn_window_start(now, 14)
+    scales = _scales_in_window(db, patient.id, start, now).order_by(ClinicalScale.created_at.desc(), ClinicalScale.id.desc())
+    latest_eat10 = scales.filter_by(scale_type="EAT_10").first()
+    latest_comfort = scales.filter_by(scale_type="COMFORT_7PT").first()
+    alert_cnt = _family_alerts(db, patient.id).filter(
+        Alert.alert_type != FAMILY_FOLLOWUP, Alert.created_at.between(start, now),
+    ).count()
+    messages = (
+        db.query(CareMessage, Alert.id, Alert.status, Alert.workflow_stage)
+        .outerjoin(CareMessageLink, CareMessageLink.message_id == CareMessage.id)
+        .outerjoin(Alert, (Alert.id == CareMessageLink.alert_id) & (Alert.patient_id == CareMessage.patient_id))
         .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "nurse_chat")
-        .order_by(CareMessage.created_at.asc())
-        .all()
     )
+    if alert_id is not None:
+        messages = messages.filter(Alert.id == alert_id)
+    cursor = None
+    if message_limit is None and before_message_id is None:
+        msgs = messages.order_by(CareMessage.created_at.asc(), CareMessage.id.asc()).all()
+    else:
+        window, cursor = recent_window(
+            messages, CareMessage, message_limit or 50, before_message_id, row_id=lambda row: row[0].id,
+        )
+        msgs = list(reversed(window))
 
     liq = IDDSI_LIQUID_MAP[rx.iddsi_liquid_level] if rx else None
     return {
+        "patient_id": patient.id,
+        "followup_timezone": FOLLOWUP_TIMEZONE,
+        "followup": plan,
         "followup_card": {
             "hospital": patient.hospital_name,
             "department": "吞咽障碍康复随访门诊",
             "doctor": (rx.signed_by_doctor or rx.signed_by_slp) if rx else None,
-            "followup_date": rx.followup_date if rx else None,
+            "followup_date": followup_label(plan),
         },
         "portable_summary_14d": {
+            "window_timezone": "Asia/Shanghai", "start_date": cn_date_key(start), "end_date": cn_date_key(now),
             "smooth_rate_change": (
                 f"{trajectory[0]['smooth_pct']}% → {trajectory[-1]['smooth_pct']}%" if len(trajectory) >= 2 else None
             ),
@@ -675,9 +740,14 @@ def get_followup_and_chat(
             "latest_comfort": latest_comfort.grade_label if latest_comfort else None,
             "active_iddsi": liq["clinical_code"] if liq else None,
         },
+        "next_before_message_id": cursor,
         "nurse_messages": [
             {
                 "id": m.id,
+                "patient_id": patient.id,
+                "alert_id": ticket_id,
+                "ticket_status": ticket_status,
+                "workflow_stage": stage,
                 "sender_role": m.sender_role,
                 "sender_name": m.sender_name,
                 "content_text": m.content_text,
@@ -685,7 +755,7 @@ def get_followup_and_chat(
                 "created_at": cn_label(m.created_at, "%m-%d %H:%M"),
                 "created_at_iso": utc_iso(m.created_at),
             }
-            for m in msgs
+            for m, ticket_id, ticket_status, stage in msgs
         ],
     }
 
@@ -697,30 +767,7 @@ def send_nurse_message(
     db: Session = Depends(get_db),
 ):
     """28 -> 32 家属向延续护师异步提问/传挂勺照，自动在医护端 32 生成护师回访工单。"""
-    patient = _get_patient_or_404(db, body.patient_id, current_user)
-    device = db.query(Device).filter(Device.patient_id == patient.id).first()
-    msg = CareMessage(
-        patient_id=patient.id,
-        channel="nurse_chat",
-        sender_role="family",
-        sender_name=current_user.display_name,
-        content_text=body.content_text,
-        image_tag=body.image_tag,
+    patient = _get_patient_or_404(db, body.patient_id, current_user, require_medical=True)
+    return exchange_message(
+        db, patient, current_user, body.content_text, body.client_message_id, image_tag=body.image_tag,
     )
-    db.add(msg)
-
-    ticket = Alert(
-        alert_code=f"ALT-MSG-{utc_timestamp()}-{uuid.uuid4().hex[:4].upper()}",
-        patient_id=patient.id,
-        device_sn=device.device_sn if device else "NS-0108",
-        alert_type="nurse_message",
-        severity="info",
-        title_family="已向林清婉延续护师发起留言，待回复",
-        title_doctor=f"家属留言待回访（{patient.patient_code} · {body.image_tag or '居家照护咨询'}）",
-        detail_text=body.content_text,
-        status="PENDING",
-        workflow_stage="WAIT_NURSE",
-    )
-    db.add(ticket)
-    db.commit()
-    return {"sent": True, "message_id": msg.id, "mdt_ticket_code": ticket.alert_code}

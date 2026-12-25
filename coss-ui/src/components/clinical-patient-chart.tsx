@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import {
   AlertTriangle,
   ArrowLeft,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -19,6 +20,7 @@ import {
   Users,
 } from "lucide-react"
 
+import { ClinicalHomeCheckin } from "@/components/clinical-home-checkin"
 import { ClinicalSessionHistoryCard } from "@/components/clinical-session-history-card"
 import { ClinicalWaveformCanvas } from "@/components/clinical-waveform-canvas"
 import {
@@ -30,6 +32,10 @@ import {
   type PrescriptionPrefill,
   type WorkspaceMode,
 } from "@/components/clinical-workspace-drawer"
+import {
+  LimitedTicketHistory,
+  useTicketPage,
+} from "@/components/clinical-ticket-page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardPanel } from "@/components/ui/card"
@@ -43,16 +49,17 @@ import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   canReviewWaveform,
-  fetchMdtTickets,
   fetchPatientAssessment,
   fetchPatientProfile,
   fetchReviewAudit,
   fetchSessionWaveforms,
   formatLocalizedCtarSummary,
-  formatMdtStage,
+  canReplyToTicket,
+  ticketStage,
   isProfessionalReviewer,
   paginateItems,
   type MdtTicketItem,
+  type TicketPagination,
   type PatientAssessment,
   type PatientProfile,
   type ReviewAuditItem,
@@ -83,6 +90,9 @@ type ClinicalPatientChartProps = {
   patientId: number
   printedBy: string
   locationPatients: TriagePatient[]
+  patientTickets: MdtTicketItem[] | null
+  ticketPagination: TicketPagination | null
+  limitedTicketHistory: boolean
   activeLocationLabel: string
   isOutOfLocation: boolean
   initialView?: ClinicalPatientInitialView | null
@@ -93,6 +103,8 @@ type ClinicalPatientChartProps = {
   ) => void
   onWaveformCountChange?: (count: number | null) => void
   onBannerCompactChange?: (compact: CompactPatientBar | null) => void
+  patientSummary: TriagePatient | null
+  backLabel: string
   onBack: () => void
   onSwitchPatient: (patientId: number) => void
   onReturnToLocationQueue: () => void
@@ -121,6 +133,9 @@ export function ClinicalPatientChart({
   patientId,
   printedBy,
   locationPatients,
+  patientTickets,
+  ticketPagination,
+  limitedTicketHistory,
   activeLocationLabel,
   isOutOfLocation,
   initialView,
@@ -128,6 +143,8 @@ export function ClinicalPatientChart({
   onSectionChange,
   onWaveformCountChange,
   onBannerCompactChange,
+  patientSummary,
+  backLabel,
   onBack,
   onSwitchPatient,
   onReturnToLocationQueue,
@@ -143,10 +160,12 @@ export function ClinicalPatientChart({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [profile, setProfile] = useState<PatientProfile | null>(null)
+  const [assessmentStatus, setAssessmentStatus] = useState<
+    "loading" | "error" | "ready"
+  >("loading")
   const [assessment, setAssessment] = useState<PatientAssessment | null>(null)
   const [waveforms, setWaveforms] = useState<WaveformPayload | null>(null)
   const [reviewAudit, setReviewAudit] = useState<ReviewAuditItem[]>([])
-  const [tickets, setTickets] = useState<MdtTicketItem[]>([])
   const [copiedField, setCopiedField] = useState<"code" | "device" | null>(null)
   const copyTimerRef = useRef<number | null>(null)
   const bannerRef = useRef<HTMLElement | null>(null)
@@ -156,6 +175,19 @@ export function ClinicalPatientChart({
   const [scalePages, setScalePages] = useState<Record<string, number>>({})
   const [rxPage, setRxPage] = useState(1)
   const [ticketPage, setTicketPage] = useState(1)
+  const {
+    slice: pagedTickets,
+    items: tickets,
+    feedback: ticketFeedback,
+  } = useTicketPage({
+    token,
+    source: ticketPagination,
+    items: patientTickets ?? [],
+    patientIds: [patientId],
+    page: ticketPage,
+    pageSize: ORDER_PAGE_SIZE,
+    onAuthExpired,
+  })
   const [printTime, setPrintTime] = useState("")
 
   const [drawerOpen, setDrawerOpen] = useState(Boolean(initialView?.drawerMode))
@@ -227,24 +259,47 @@ export function ClinicalPatientChart({
     return () => onBannerCompactChange?.(null)
   }, [onBannerCompactChange])
 
+  // Refresh the home record when the queue syncs, independently of large waveform requests.
+  useEffect(() => {
+    let cancelled = false
+    void fetchPatientProfile(token, patientId)
+      .then((next) => {
+        if (cancelled) return
+        setProfile(next)
+        setError(null)
+      })
+      .catch((reason) => {
+        if (cancelled) return
+        if (reason instanceof AuthExpiredError) {
+          onAuthExpired(reason.message)
+          return
+        }
+        setProfile(null)
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : translate("患者病历加载失败。")
+        )
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [onAuthExpired, patientId, patientSummary, reloadSeq, token])
+
   useEffect(() => {
     let cancelled = false
     const professional = isProfessionalReviewer(role)
     void (async () => {
       try {
-        const [nextProfile, nextAssessment, allTickets] = await Promise.all([
-          fetchPatientProfile(token, patientId),
-          fetchPatientAssessment(
-            token,
-            patientId,
-            professional ? selectedSessionId : null
-          ),
-          fetchMdtTickets(token),
-        ])
-        if (cancelled) return
-        const patientTickets = allTickets.tickets.filter(
-          (item) => item.patientId === patientId
+        const nextAssessment = await fetchPatientAssessment(
+          token,
+          patientId,
+          professional ? selectedSessionId : null
         )
+        if (cancelled) return
         const targetSessionId =
           selectedSessionId ?? nextAssessment?.sessionId ?? null
         let nextWaveforms: WaveformPayload | null = null
@@ -253,32 +308,30 @@ export function ClinicalPatientChart({
           const [wf, auditList] = await Promise.all([
             fetchSessionWaveforms(token, targetSessionId, professional),
             fetchReviewAudit(token, targetSessionId, professional).catch(
-              () => [] as ReviewAuditItem[]
+              (reason) => {
+                if (reason instanceof AuthExpiredError) throw reason
+                return [] as ReviewAuditItem[]
+              }
             ),
           ])
           if (cancelled) return
           nextWaveforms = wf
           nextAudit = auditList
         }
-        setProfile(nextProfile)
         setAssessment(nextAssessment)
         setWaveforms(nextWaveforms)
         setReviewAudit(nextAudit)
-        setTickets(patientTickets)
-        setError(null)
+        setAssessmentStatus("ready")
       } catch (reason) {
         if (cancelled) return
-        const message =
-          reason instanceof Error
-            ? reason.message
-            : translate("患者病历加载失败。")
         if (reason instanceof AuthExpiredError) {
-          onAuthExpired(message)
+          onAuthExpired(reason.message)
           return
         }
-        setError(message)
-      } finally {
-        if (!cancelled) setLoading(false)
+        setAssessment(null)
+        setReviewAudit([])
+        setWaveforms(null)
+        setAssessmentStatus("error")
       }
     })()
     return () => {
@@ -294,10 +347,7 @@ export function ClinicalPatientChart({
     copyTimerRef.current = window.setTimeout(() => setCopiedField(null), 1500)
   }
 
-  const openTicket =
-    tickets.find(
-      (item) => item.workflowStage !== "CLOSED" && item.status !== "RESOLVED"
-    ) ?? null
+  const openTicket = tickets.find(canReplyToTicket) ?? null
 
   function toggleWorkspace(
     targetMode: WorkspaceMode,
@@ -352,6 +402,7 @@ export function ClinicalPatientChart({
       onDirtyChange(false)
       setDrawerDirty(false)
       setDrawerOpen(false)
+      setActiveTicket(null)
       setDrawerInstance((value) => value + 1)
     })
   }
@@ -360,6 +411,11 @@ export function ClinicalPatientChart({
     onDirtyChange(false)
     setDrawerDirty(false)
     onNotice(message)
+    if (drawerMode === "ticket") {
+      setDrawerOpen(false)
+      setActiveTicket(null)
+      setDrawerInstance((value) => value + 1)
+    }
     setReloadSeq((seq) => seq + 1)
   }
 
@@ -397,7 +453,7 @@ export function ClinicalPatientChart({
           <div className="flex gap-2">
             <Button onClick={() => requestSafeAction(onBack)} variant="outline">
               <ArrowLeft />
-              {translate("返回分诊队列")}
+              {backLabel}
             </Button>
             <Button
               onClick={() => {
@@ -417,8 +473,14 @@ export function ClinicalPatientChart({
   if (!profile) return null
 
   const p = profile.patient
+  const followup = patientSummary?.followup
+  const adherence = profile.homeAdherence
   const activeRx =
-    profile.prescriptionHistory.find((item) => item.isActive) ?? null
+    profile.prescriptionHistory.find(
+      (item) =>
+        item.isActive &&
+        (adherence.legacy || adherence.targetVersion === item.versionId)
+    ) ?? null
   const qualityAlerts: string[] = []
   if (assessment?.qualityGate.electrodeDetached) {
     qualityAlerts.push(
@@ -441,7 +503,6 @@ export function ClinicalPatientChart({
     rxPage,
     ORDER_PAGE_SIZE
   )
-  const pagedTickets = paginateItems(tickets, ticketPage, ORDER_PAGE_SIZE)
 
   const siderailItems: Array<{
     mode: WorkspaceMode
@@ -459,11 +520,15 @@ export function ClinicalPatientChart({
     { mode: "prescription", label: translate("签发 IDDSI 处方"), icon: Pill },
     {
       mode: "ticket",
-      label: openTicket
-        ? translate("回访 MDT 工单")
-        : translate("暂无待办工单"),
+      label: !patientTickets
+        ? translate("工单暂不可用")
+        : openTicket
+          ? translate("回访 MDT 工单")
+          : translate("工单记录"),
       icon: Ticket,
-      badge: tickets.filter((t) => t.workflowStage !== "CLOSED").length,
+      badge:
+        ticketPagination?.byPatient.find((row) => row.patientId === patientId)
+          ?.pendingTotal ?? tickets.filter(canReplyToTicket).length,
       disabled: tickets.length === 0,
     },
     { mode: "queue", label: translate("查房患者列表"), icon: Users },
@@ -510,15 +575,15 @@ export function ClinicalPatientChart({
           className="rounded-xl border bg-card px-4 py-3 shadow-xs print:hidden"
         >
           <div className="flex flex-wrap items-start justify-between gap-3 md:flex-nowrap">
-            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 lg:flex">
               <Button
-                className="lg:hidden"
+                className="col-span-2 -ms-2 justify-self-start lg:hidden"
                 onClick={() => requestSafeAction(onBack)}
                 size="sm"
                 variant="ghost"
               >
                 <ArrowLeft />
-                {translate("分诊队列")}
+                {backLabel}
               </Button>
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">
                 {p.maskedName.slice(0, 1) || translate("患")}
@@ -570,7 +635,11 @@ export function ClinicalPatientChart({
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   {activeRx ? (
-                    <Badge size="sm" variant="info">
+                    <Badge
+                      className="h-auto max-w-full whitespace-normal sm:h-auto"
+                      size="sm"
+                      variant="info"
+                    >
                       {translate("{{iddsiLiquid}}· 单口 ≤{{bolusLimitMl}}mL", {
                         iddsiLiquid: translate(activeRx.iddsiLiquid),
                         bolusLimitMl: activeRx.bolusLimitMl,
@@ -593,12 +662,29 @@ export function ClinicalPatientChart({
                     })}
                     {p.deviceSn || translate("未绑定")}
                   </span>
+                  {followup && (
+                    <span className="inline-flex flex-wrap items-center gap-1 text-primary tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <CalendarDays className="size-3.5 shrink-0" />
+                        {translate("复诊计划")} ·
+                      </span>
+                      {followup.date ? (
+                        <span>
+                          {followup.date}{" "}
+                          {followup.time || translate("时间未定")} (
+                          {translate("北京时间")})
+                        </span>
+                      ) : (
+                        translate("待核对")
+                      )}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5 md:ms-auto">
-              <div className="flex flex-wrap items-center gap-1.5 md:hidden">
+            <div className="grid w-full min-w-0 grid-cols-2 gap-1.5 md:ms-auto md:flex md:w-auto md:flex-wrap md:items-center max-md:[&_button]:h-auto max-md:[&_button]:min-h-9 max-md:[&_button]:min-w-0 max-md:[&_button]:py-1 max-md:[&_button]:text-xs max-md:[&_button]:whitespace-normal">
+              <div className="contents md:hidden">
                 <Button
                   onClick={() => toggleWorkspace("wst")}
                   size="sm"
@@ -676,16 +762,20 @@ export function ClinicalPatientChart({
                   )}
                 </button>
               )}
-              <span>
-                {translate("近 14 日记录：{{daysTracked}}天", {
-                  daysTracked: profile.homeAdherence.daysTracked,
-                })}
-              </span>
-              <span>
-                {translate("CTAR 依从率：{{ctarAdherencePct}}%", {
-                  ctarAdherencePct: profile.homeAdherence.ctarAdherencePct,
-                })}
-              </span>
+              {adherence.daysTracked !== null && (
+                <span>
+                  {translate("最近 {{daysTracked}} 个打卡日", {
+                    daysTracked: adherence.daysTracked,
+                  })}
+                </span>
+              )}
+              {adherence.ctarAdherencePct !== null && (
+                <span>
+                  {translate("CTAR 依从率：{{ctarAdherencePct}}%", {
+                    ctarAdherencePct: adherence.ctarAdherencePct,
+                  })}
+                </span>
+              )}
               {assessment && (
                 <>
                   <span>
@@ -769,6 +859,7 @@ export function ClinicalPatientChart({
 
         <div className="lg:hidden">
           <Tabs
+            className="max-w-full min-w-0 overflow-x-auto pb-1"
             onValueChange={(value) => {
               if (
                 value === "summary" ||
@@ -781,7 +872,7 @@ export function ClinicalPatientChart({
             }}
             value={section}
           >
-            <TabsList className="w-full" variant="underline">
+            <TabsList className="w-full min-w-max" variant="underline">
               {PATIENT_CHART_SECTIONS.map((item) => (
                 <TabsTab key={item.id} value={item.id}>
                   {item.label}
@@ -794,7 +885,42 @@ export function ClinicalPatientChart({
         <div className="@container min-w-0 flex-1 space-y-4">
           {section === "summary" && (
             <>
-              {!assessment ? (
+              {profile.todayCheckin && (
+                <ClinicalHomeCheckin
+                  key={profile.todayCheckin.day}
+                  today={profile.todayCheckin}
+                  patientId={patientId}
+                  token={token}
+                  onAuthExpired={onAuthExpired}
+                />
+              )}
+              {assessmentStatus === "loading" ? (
+                <p
+                  className="flex items-center gap-2 text-sm text-muted-foreground"
+                  role="status"
+                >
+                  <Spinner />
+                  {translate("正在读取监测会话…")}
+                </p>
+              ) : assessmentStatus === "error" ? (
+                <div
+                  className="flex flex-wrap items-center gap-2 text-sm"
+                  role="status"
+                >
+                  {translate("监测会话暂不可用。")}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setAssessmentStatus("loading")
+                      setReloadSeq((seq) => seq + 1)
+                    }}
+                  >
+                    <RefreshCw />
+                    {translate("重试")}
+                  </Button>
+                </div>
+              ) : !assessment ? (
                 <Card>
                   <CardPanel className="space-y-3 py-8 text-center">
                     <p className="text-sm font-medium">
@@ -980,16 +1106,18 @@ export function ClinicalPatientChart({
 
                     <Card>
                       <CardPanel className="space-y-3">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <h3 className="text-sm font-semibold">
                             {translate("居家打卡与处方预览")}
                           </h3>
                           <div className="flex items-center gap-1.5">
-                            <Badge variant="outline">
-                              {translate("{{daysTracked}}天追踪", {
-                                daysTracked: profile.homeAdherence.daysTracked,
-                              })}
-                            </Badge>
+                            {adherence.daysTracked !== null && (
+                              <Badge variant="outline">
+                                {translate("最近 {{daysTracked}} 个打卡日", {
+                                  daysTracked: adherence.daysTracked,
+                                })}
+                              </Badge>
+                            )}
                             <Button
                               onClick={() => toggleWorkspace("prescription")}
                               size="xs"
@@ -1009,16 +1137,33 @@ export function ClinicalPatientChart({
                                 {translate("CTAR 训练依从率")}
                               </span>
                               <span className="font-mono font-medium">
-                                {profile.homeAdherence.ctarAdherencePct}%
+                                {adherence.ctarAdherencePct === null
+                                  ? "—"
+                                  : adherence.ctarAdherencePct + "%"}
                               </span>
                             </div>
-                            <Progress
-                              value={profile.homeAdherence.ctarAdherencePct}
-                            >
-                              <ProgressTrack>
-                                <ProgressIndicator />
-                              </ProgressTrack>
-                            </Progress>
+                            {adherence.ctarAdherencePct !== null && (
+                              <Progress
+                                aria-label={translate("CTAR 训练依从率")}
+                                value={adherence.ctarAdherencePct}
+                              >
+                                <ProgressTrack>
+                                  <ProgressIndicator />
+                                </ProgressTrack>
+                              </Progress>
+                            )}
+                            {adherence.setsTarget !== null &&
+                              adherence.targetVersion !== null && (
+                                <p className="mt-1 text-[11px] text-muted-foreground">
+                                  {translate(
+                                    "按当前处方 v{{version}} 的每日 {{sets}} 组目标统计",
+                                    {
+                                      version: adherence.targetVersion,
+                                      sets: adherence.setsTarget,
+                                    }
+                                  )}
+                                </p>
+                              )}
                           </div>
                           <div>
                             <div className="mb-1 flex justify-between text-xs">
@@ -1026,33 +1171,32 @@ export function ClinicalPatientChart({
                                 {translate("口腔清洁完成率")}
                               </span>
                               <span className="font-mono font-medium">
-                                {profile.homeAdherence.oralHygieneRatePct}%
+                                {adherence.oralHygieneRatePct === null
+                                  ? "—"
+                                  : adherence.oralHygieneRatePct + "%"}
                               </span>
                             </div>
-                            <Progress
-                              value={profile.homeAdherence.oralHygieneRatePct}
-                            >
-                              <ProgressTrack>
-                                <ProgressIndicator />
-                              </ProgressTrack>
-                            </Progress>
+                            {adherence.oralHygieneRatePct !== null && (
+                              <Progress
+                                aria-label={translate("口腔清洁完成率")}
+                                value={adherence.oralHygieneRatePct}
+                              >
+                                <ProgressTrack>
+                                  <ProgressIndicator />
+                                </ProgressTrack>
+                              </Progress>
+                            )}
                           </div>
                         </div>
-                        {assessment.recommendedPrescriptionPreview ? (
+                        {activeRx ? (
                           <p className="rounded-lg border bg-muted/25 px-3 py-2 text-xs">
                             {translate(
                               "当前医嘱：{{iddsiLiquid}}，单口 ≤{{bolusLimitMl}}mL · {{ctarSummary}}",
                               {
-                                iddsiLiquid: translate(
-                                  assessment.recommendedPrescriptionPreview
-                                    .iddsiLiquid
-                                ),
-                                bolusLimitMl:
-                                  assessment.recommendedPrescriptionPreview
-                                    .bolusLimitMl,
+                                iddsiLiquid: translate(activeRx.iddsiLiquid),
+                                bolusLimitMl: activeRx.bolusLimitMl,
                                 ctarSummary: formatLocalizedCtarSummary(
-                                  assessment.recommendedPrescriptionPreview
-                                    .ctarSummary
+                                  activeRx.ctar
                                 ),
                               }
                             )}
@@ -1105,7 +1249,10 @@ export function ClinicalPatientChart({
                   )}
                   onAuthExpired={onAuthExpired}
                   onError={(msg) => onNotice(msg, "error")}
-                  onReviewed={handleSaved}
+                  onReviewed={(message) => {
+                    onNotice(message)
+                    setReloadSeq((seq) => seq + 1)
+                  }}
                   token={token}
                   waveforms={waveforms}
                 />
@@ -1372,11 +1519,16 @@ export function ClinicalPatientChart({
                   <h3 className="text-sm font-semibold">
                     {translate("关联 MDT 预警工单")}
                   </h3>
-                  {tickets.length === 0 ? (
+                  {limitedTicketHistory && <LimitedTicketHistory />}
+                  {ticketFeedback}
+                  {!ticketFeedback && tickets.length === 0 && (
                     <p className="py-4 text-center text-xs text-muted-foreground">
-                      {translate("当前患者名下暂无异常预警工单。")}
+                      {patientTickets
+                        ? translate("当前患者名下暂无异常预警工单。")
+                        : translate("工单暂不可用")}
                     </p>
-                  ) : (
+                  )}
+                  {!ticketFeedback && tickets.length > 0 && (
                     <>
                       <div className="space-y-2">
                         {pagedTickets.pageItems.map((ticket) => (
@@ -1384,7 +1536,7 @@ export function ClinicalPatientChart({
                             key={ticket.alertId}
                             className="flex flex-col gap-2 rounded-lg border p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
                           >
-                            <div className="min-w-0 space-y-1">
+                            <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-mono font-semibold">
                                   {ticket.alertCode}
@@ -1396,7 +1548,7 @@ export function ClinicalPatientChart({
                                       : "warning"
                                   }
                                 >
-                                  {formatMdtStage(ticket.workflowStage).label}
+                                  {ticketStage(ticket).label}
                                 </Badge>
                                 {ticket.watermarkLabel && (
                                   <Badge variant="outline">
@@ -1426,7 +1578,11 @@ export function ClinicalPatientChart({
                               size="sm"
                               variant="outline"
                             >
-                              {translate("回访回复")}
+                              {translate(
+                                canReplyToTicket(ticket)
+                                  ? "回访回复"
+                                  : "查看回访"
+                              )}
                             </Button>
                           </div>
                         ))}
@@ -1448,7 +1604,7 @@ export function ClinicalPatientChart({
                             <Button
                               disabled={pagedTickets.page <= 1}
                               onClick={() =>
-                                setTicketPage((p) => Math.max(1, p - 1))
+                                setTicketPage(pagedTickets.page - 1)
                               }
                               size="xs"
                               variant="outline"
@@ -1460,9 +1616,7 @@ export function ClinicalPatientChart({
                                 pagedTickets.page >= pagedTickets.totalPages
                               }
                               onClick={() =>
-                                setTicketPage((p) =>
-                                  Math.min(pagedTickets.totalPages, p + 1)
-                                )
+                                setTicketPage(pagedTickets.page + 1)
                               }
                               size="xs"
                               variant="outline"
@@ -1510,8 +1664,12 @@ export function ClinicalPatientChart({
         patientLabel={`${p.maskedName} (${p.patientCode})`}
         prescriptionPrefill={rxPrefill}
         ticket={
-          activeTicket ??
-          (drawerMode === "ticket" ? (openTicket ?? tickets[0] ?? null) : null)
+          activeTicket
+            ? (tickets.find((item) => item.alertId === activeTicket.alertId) ??
+              activeTicket)
+            : drawerMode === "ticket" && drawerOpen
+              ? (openTicket ?? tickets[0] ?? null)
+              : null
         }
         token={token}
       />

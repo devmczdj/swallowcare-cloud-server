@@ -1,66 +1,67 @@
-# 咽安护 · coss UI 新版数据中心
+# 咽安护 · 临床工作台与数据中心
 
-这个目录是隔离的 React + Vite + Tailwind CSS v4 + coss UI 前端工程。它已经接入真实管理员登录和 `/api/v1/cloud-hub/live` 实时账本，用于验证新版数据中心交互；现有 `cloud_web/` 与 `clinical_web/` 仍可原样运行，便于对照和回退。
+`/preview/` 是 React、Vite、Tailwind CSS v4 和 coss UI 构建的独立预览入口。`/web/` 与 `/console/` 仍由 FastAPI 提供。功能边界和验收路线见 [OpenMRS 3 对照](../docs/03_OpenMRS3对照与验收.md)。
 
 ## 本地运行
 
-```bash
-cd coss-ui
-npm install
-npm run dev
-```
-
-也可以在仓库根目录一键启动：
+从仓库根目录启动。后端使用带 `hashlib.scrypt` 的 Python，前端测试已在 Node.js 22.23 验证。首次运行使用独立的本地开发环境，勿连接生产数据库。
 
 ```bash
-./start_coss_ui.sh
-```
-
-开发服务器默认运行在 Vite 端口，并将 `/api` 代理到 `http://127.0.0.1:8000`。先启动后端，再运行前端：
-
-```bash
-cd ..
+# 终端一
 ./start_server.sh
+
+# 终端二，仍从仓库根目录开始
+cd coss-ui
+npm ci
+npm run dev -- --host 127.0.0.1
 ```
 
-如果后端跑在其他端口：
+也可以在根目录运行 `./start_coss_ui.sh` 启动前端。开发服务器把 `/api` 代理到 `http://127.0.0.1:8000`。后端端口变化时，在 `coss-ui/` 中用 `VITE_API_PROXY_TARGET=http://127.0.0.1:8765 npm run dev` 启动。
+
+## 工作台
+
+- 先输入账号，下一步再输入密码并阅读、确认隐私规范。完成登录后加载工作台。切换账号会清空密码和勾选状态，退出时清理已选患者和本次最近查看。
+- 医师、言语治疗师和护师使用各自授权的临床队列。管理员还可查看总览、设备、报告、原始文件、成员与记录，台账来自 `/api/v1/cloud-hub/live`。
+- 顶栏保留诊区、患者速搜与独立应用切换器。点击头像打开个人工作台，可查看同步状态、手动刷新、调整偏好或退出。
+- 选择执业诊区后，用 `/` 或 `Ctrl/⌘ + K` 打开患者速搜。支持脱敏资料、编号和诊断检索，可展开筛选分级、待办与分页。扩大到全部诊区仍限当前账号有权查看的患者。
+- 复诊日程按北京时间汇总已签处方或档案计划，支持七日视图、指定日期、已过日期、待核对和暂无计划。进入病历再返回可保留原筛选。
+- MDT 工单可按阶段、诊区和患者查询。旧接口能力不足时，界面隐藏复诊入口或标明工单数量限制。部分数据加载失败时可单独看到错误并重新同步。
+- 侧栏在窄屏变为抽屉，报告详情可跳转到对应原始文件。地址栏保留视图与语言。刷新病历仍需通过当前账号的权限检查。
+
+## 验证和发布构建
 
 ```bash
-VITE_API_PROXY_TARGET=http://127.0.0.1:8765 npm run dev
-```
-
-生产构建：
-
-```bash
-npm run build
+# 从仓库根目录开始
+./start_server.sh --setup
+cd coss-ui
+npm ci
+npm test
 npm run lint
+npm run typecheck
+npm run build:preview
+
+# 首次使用 Playwright 时安装 Chromium
+npx playwright install chromium
+npm run test:e2e
 ```
 
-## 当前样板包含
+若本机已有相容的 Chrome 或 Chromium，可跳过下载，直接运行 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="/path/to/chrome" npm run test:e2e`。测试会重新构建 `/preview/` 并通过 `../backend/.venv/bin/python` 启动 `127.0.0.1:18768`。它使用临时 SQLite、临时文件目录、模拟病例和一次性口令，端口被占用时会停止。无需额外启动开发服务器。
 
-- 可收起的左侧目录，状态写入 `localStorage`；窄屏使用左侧抽屉。
-- 登录后点击右上角头像打开个人工作台，切换诊区、刷新数据、访问应用与帮助、调整偏好或退出。头像上的圆点表示同步状态。
-- 数据总览、设备、报告、原始文件、成员与记录五个页面的 coss UI 版本。
-- 评估报告详情使用右侧 Sheet，不再长期挤压表格；从报告可直接跳到对应原始文件并高亮。
-- 管理员登录、隐私同意校验、错误提示和登录态恢复。
-- 登录后读取 `/api/v1/cloud-hub/live`；未登录时只显示管理员登录引导，不展示示例 KPI、医院名或缓存账本。
-- 实时成员名单、角色边界、操作记录和备注折叠。
-- 栏目、科室范围和报告选中项写入地址栏，刷新或分享链接可恢复。
-- 右下角操作提示、成功自动消失、错误常驻；不插入页面顶部挤动布局。
+正式路径使用 `npm run build:preview` 的整个 `dist/` 目录。发布与回退步骤见 [腾讯云部署手册](../backend/DEPLOY_TENCENT_CLOUD.md)。
 
 ## 多语言（与 OpenMRS 3 对齐）
 
-- 右上角个人工作台内的语言行（未登录时右上角语言图标按钮）打开「更改语言」弹窗，交互对齐 OpenMRS 3 `ChangeLanguageModal`。
+- 右上角个人工作台抽屉内的语言行（未登录时右上角语言图标按钮）打开「更改语言」弹窗，交互对齐 OpenMRS 3 `ChangeLanguageModal`。
 - 支持 `en`（English）与 `zh`（中文）。语言代码与 OpenMRS 3 的 `allowedLocales` 保持一致；O3 上游 `zh_TW.json` 当前为空，故不伪造繁体翻译。
 - 语言检测优先级：`?lang=` 查询参数（如 `?lang=en`、`?lang=zh`）→ 本次会话语言 → `localStorage` 已保存默认语言 → 浏览器语言 → 默认中文。不支持的 `?lang=` 值（如 `fr`）会被跳过并继续检查后续有效偏好。
 - 勾选「更新您的默认语言环境」写入 `localStorage` 并作为默认语言；取消勾选仅写入本次会话存储。若存储被浏览器策略禁用，会自动回退到 URL `?lang=` 参数。保存后页面刷新（对齐 O3 行为）。
 - 地址栏同步视图参数时会保留合法的 `lang` 参数，分享链接刷新后不会丢失语言。
-- 英文覆盖登录与隐私同意、分诊队列、患者病历、波形与工作区抽屉、管理员数据页、角色/状态格式化与常见后端报错；O3 官方语言包已有原词的条目原样使用官方英文，其余采用一致的临床英文。
-- 当前多语言仅覆盖 `coss-ui/`；旧版 `cloud_web/`（`/web/`）与 `clinical_web/`（`/console/`）保持原样。
+- 英文覆盖登录与隐私同意、分诊队列、复诊日程、工单筛选、患者病历、波形与工作区抽屉、管理员数据页、角色/状态格式化与常见后端报错；O3 官方语言包已有原词的条目原样使用官方英文，其余采用一致的临床英文。
+- 当前多语言仅覆盖 `coss-ui/`。旧版 `/web/` 和 `/console/` 保留原有操作，并补充了备案链接。
 
 ## 深色模式
 
-- 默认跟随系统（`prefers-color-scheme`），登录后在个人工作台选择浅色、深色或跟随系统，未登录时使用右上角主题按钮；选择写入 `localStorage` 的 `swallowcare.theme`，存储受限时保留当前会话内主题。
+- 默认跟随系统（`prefers-color-scheme`），登录页右上角可循环切换主题，登录后点击头像在个人工作台选择浅色、深色或跟随系统；选择写入 `localStorage` 的 `swallowcare.theme`，存储受限时保留当前会话内主题。
 - 使用 Tailwind v4 `.dark` 变体与青黛轻染色中性灰语义变量（`--background`、`--card`、`--popover` 逐级抬亮，不用纯黑；正文用米白而非纯白）。正文与状态文字对比度均高于 WCAG AA 4.5:1。
 - 四通道 Canvas 与趋势 SVG 使用语义变量绘制，切换主题时自动重绘；打印时强制切回白底深色字。
 

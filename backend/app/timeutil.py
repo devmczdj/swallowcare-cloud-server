@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 UTC = timezone.utc
@@ -40,6 +40,12 @@ def cn_label(value: datetime | None, fmt: str = "%Y-%m-%d %H:%M") -> str | None:
 
 def cn_date_key(value: datetime) -> str:
     return cn_datetime(value).date().isoformat()
+
+
+def cn_window_start(now: datetime, days: int) -> datetime:
+    """Naive UTC lower bound for a Beijing calendar range including today."""
+    midnight = cn_datetime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+    return (midnight - timedelta(days=days - 1)).astimezone(UTC).replace(tzinfo=None)
 
 
 def age_from_birth_year(birth_year: int | None, now: datetime | None = None) -> int | None:

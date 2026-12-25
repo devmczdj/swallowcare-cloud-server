@@ -1,6 +1,7 @@
 import {
   Activity,
   ArrowLeft,
+  CalendarDays,
   ClipboardCheck,
   FileText,
   FolderOpen,
@@ -22,7 +23,14 @@ import { cn } from "@/lib/utils"
 import { translate } from "@/i18n"
 
 export type ViewId =
-  "triage" | "tickets" | "overview" | "devices" | "reports" | "raw" | "members"
+  | "triage"
+  | "followups"
+  | "tickets"
+  | "overview"
+  | "devices"
+  | "reports"
+  | "raw"
+  | "members"
 
 export type ChartSection = "summary" | "waveforms" | "scales" | "orders"
 
@@ -43,6 +51,7 @@ type NavigationListProps = {
   role: string | null
   data: DashboardData
   triageCount?: number
+  followupCount?: number
   ticketPendingCount?: number
   showCounts: boolean
   onSelect: (view: ViewId) => void
@@ -61,6 +70,7 @@ export function NavigationList({
   role,
   data,
   triageCount,
+  followupCount,
   ticketPendingCount,
   showCounts,
   onSelect,
@@ -82,31 +92,39 @@ export function NavigationList({
       count: ticketPendingCount,
     },
   ]
+  if (followupCount !== undefined) {
+    clinicalItems.push({
+      id: "followups",
+      label: translate("复诊日程"),
+      icon: CalendarDays,
+      count: followupCount,
+    })
+  }
   const adminItems: NavigationItem[] = [
     { id: "overview", label: translate("数据总览"), icon: LayoutDashboard },
     {
       id: "devices",
       label: translate("设备管理"),
       icon: Monitor,
-      count: activeDevices,
+      count: data.isLive ? activeDevices : undefined,
     },
     {
       id: "reports",
       label: translate("评估报告"),
       icon: FileText,
-      count: data.reports.length,
+      count: data.isLive ? data.reports.length : undefined,
     },
     {
       id: "raw",
       label: translate("原始文件"),
       icon: FolderOpen,
-      count: data.rawFiles.length,
+      count: data.isLive ? data.rawFiles.length : undefined,
     },
     {
       id: "members",
       label: translate("成员与记录"),
       icon: Users,
-      count: data.members.length,
+      count: data.isLive ? data.members.length : undefined,
     },
   ]
 
@@ -200,6 +218,7 @@ type PatientChartNavProps = {
   activeSection: ChartSection
   waveformCount?: number | null
   openTicketCount?: number
+  backLabel: string
   onBack: () => void
   onSelectSection: (section: ChartSection) => void
 }
@@ -210,12 +229,13 @@ export function PatientChartNav({
   activeSection,
   waveformCount,
   openTicketCount = 0,
+  backLabel,
   onBack,
   onSelectSection,
 }: PatientChartNavProps) {
   const backButton = (
     <Button
-      aria-label={translate("返回分诊队列")}
+      aria-label={backLabel}
       className={cn(
         "h-10 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
         collapsed && "justify-center px-0"
@@ -225,7 +245,7 @@ export function PatientChartNav({
     >
       <ArrowLeft className="size-4.5 shrink-0" />
       <span className={cn("truncate", collapsed && "sr-only")}>
-        {translate("返回分诊队列")}
+        {backLabel}
       </span>
     </Button>
   )
@@ -235,7 +255,7 @@ export function PatientChartNav({
       {collapsed ? (
         <Tooltip>
           <TooltipTrigger render={backButton} />
-          <TooltipPopup side="right">{translate("返回分诊队列")}</TooltipPopup>
+          <TooltipPopup side="right">{backLabel}</TooltipPopup>
         </Tooltip>
       ) : (
         backButton

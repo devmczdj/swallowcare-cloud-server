@@ -172,7 +172,7 @@ def test_loop2_family_voice_push_and_played_receipt(client: TestClient):
 
     spoon_view = client.get(f"/api/v1/family/{pid}/voice-and-spoon", headers=_headers(fam["access_token"])).json()
     matched = [m for m in spoon_view["voice_messages"] if m["id"] == msg_id][0]
-    assert "爸爸已收听" in matched["receipt_label"]
+    assert "本人端已播放" in matched["receipt_label"] and "爸爸" not in matched["receipt_label"]
 
 
 def test_loop3_4g_ingest_choking_alert_lock_and_mdt_waveform_review(client: TestClient, monkeypatch):
@@ -2016,6 +2016,8 @@ def test_phase2_stale_device_bindings_and_patient_organization(client, phase1_sc
         "gender": "男", "birth_year": 1960, "diagnosis": "测试",
     })
     assert bound.status_code == 200, bound.text
+    assert "已自动激活" not in bound.json()["esim_status"]
+    assert client.get(self_check, headers=new_family).json()["online_status"] == "offline"
     assert "birth_year" not in bound.json()["patient"]
     patient_id = bound.json()["patient"]["id"]
     assert patient_id != original_patient
@@ -3610,3 +3612,1428 @@ def test_clinical_seed_staging_rejects_nonempty_auxiliary_table_before_ddl(tmp_p
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='users'"
         ).fetchone() is None
+
+
+def test_scoped_triage_batching_and_tied_session_order(client, phase1_scope):
+    """The chart and queue must agree even when two recordings start simultaneously."""
+    from uuid import uuid4
+
+    from sqlalchemy import event
+
+    from app.database import SessionLocal, engine
+    from app.models import Alert, Patient, WaveformClip
+    from app.timeutil import utc_now
+
+    (org_id, pid, sn), (_, foreign_pid, foreign_sn) = phase1_scope
+    auth = _phase1_user("doctor", org_id=org_id, badge=True)
+    path = "/api/v1/hospital/triage"
+    now = utc_now()
+    with SessionLocal() as db:
+        _phase1_session(db, pid, sn, "old", started_at=now, abnormal_event_count=5)
+        latest = _phase1_session(db, pid, sn, "new", started_at=now)
+        latest_id = latest.id
+        db.add(WaveformClip(
+            clip_code=f"Q-{pid}", session_id=latest.id, patient_id=pid, clip_index=1,
+            trigger_time_label="test", ai_category="delay", ai_summary="test", channels_json="[]",
+        ))
+        for who, device in ((pid, sn), (foreign_pid, foreign_sn)):
+            db.add(Alert(
+                alert_code=f"T-{who}", patient_id=who, device_sn=device, title_family="test",
+                title_doctor="test", detail_text="", alert_type="wet_voice_aspiration", severity="high",
+            ))
+        db.commit()
+
+    def measured():
+        statements = []
+
+        def track(conn, cursor, statement, params, context, many):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", track)
+        try:
+            response = client.get(path, headers=auth, params={"daily_monitoring": True, "include_followups": True})
+            assert response.status_code == 200, response.text
+        finally:
+            event.remove(engine, "before_cursor_execute", track)
+        assert not any("channels_json" in sql for sql in statements)
+        return response.json(), len(statements)
+
+    small, initial_count = measured()
+    assert len(small["patients"]) == 1
+    card = small["patients"][0]
+    assert (card["patient_id"], card["latest_session_id"]) == (pid, latest_id)
+    assert card["latest_suspected_count"] == 1 and card["alert_level"] == "yellow"
+    assert card["daily_training"][0]["suspected_count"] == 6
+    assert card["pending_tickets"] == small["kpi"]["high_risk_pending"] == 1
+    assert client.get(path, headers=auth, params={"keyword": "测试受试者"}).json()["patients"] == []
+    assert client.get(path, headers=auth, params={"keyword": sn.lower()}).json()["patients"][0]["patient_id"] == pid
+
+    with SessionLocal() as db:
+        for i in range(20):
+            person = Patient(
+                patient_uuid=str(uuid4()), patient_code=f"B-{pid}-{i}", full_name="样本名",
+                call_name="样本", diagnosis="样本", organization_id=org_id,
+            )
+            db.add(person)
+            db.flush()
+            _phase1_session(db, person.id, f"B-{i}", str(i), started_at=now)
+        db.commit()
+    large, final_count = measured()
+    assert len(large["patients"]) == 21
+    assert initial_count == final_count and final_count <= 14
+    assert all(p["patient_id"] != foreign_pid for p in large["patients"])
+    assert large["kpi"] == small["kpi"]
+    assert client.get(path, headers=auth, params={"risk_filter": "IV"}).json()["kpi"] == small["kpi"]
+
+
+def test_legacy_streaks_and_ticket_watermarks_are_scoped_per_patient(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import Alert, Patient, RecordingStream, WaveformClip
+
+    (org_id, pid, sn), (_, foreign_pid, foreign_sn) = phase1_scope
+    auth = _phase1_user("nurse", org_id=org_id, badge=True)
+    with SessionLocal() as db:
+        other = db.get(Patient, foreign_pid)
+        other.organization_id = org_id
+        for who, device, indices in ((pid, sn, (1, 2)), (foreign_pid, foreign_sn, (3, 5))):
+            session = _phase1_session(db, who, device, "legacy", is_simulated=who == pid)
+            stream = RecordingStream(stream_code=f"ST-{who}", patient_id=who, session_id=session.id, device_sn=device)
+            db.add(stream)
+            db.flush()
+            for index in indices:
+                db.add(WaveformClip(
+                    clip_code=f"CL-{who}-{index}", patient_id=who, session_id=session.id, stream_id=stream.id,
+                    clip_index=index, trigger_time_label="test", ai_category="wet_voice", ai_summary="",
+                    channels_json="[]",
+                ))
+            db.add(Alert(
+                alert_code=f"AL-{who}", patient_id=who, device_sn=device, title_family="test",
+                title_doctor="test", detail_text="", alert_type="wet_voice_aspiration", severity="medium",
+                session_id=session.id,
+            ))
+        db.commit()
+    cards = client.get("/api/v1/hospital/triage", headers=auth).json()["patients"]
+    assert {p["patient_id"]: p["alert_level"] for p in cards} == {pid: "red", foreign_pid: "yellow"}
+    data = client.get("/api/v1/hospital/mdt-tickets", headers=auth).json()
+    assert data["pending_high_risk"] == 1
+    reviews = {row["patient_id"]: row for row in data["tickets"]}
+    assert reviews[pid]["review_alert_level"] == "red"
+    assert reviews[foreign_pid]["review_alert_level"] == "yellow"
+    assert reviews[pid]["watermark_label"] != reviews[foreign_pid]["watermark_label"]
+
+
+def test_followups_opt_in_scope_and_time_sources(client, phase1_scope):
+    from datetime import datetime
+
+    from app.database import SessionLocal
+    from app.models import Patient, Prescription
+
+    (org_id, pid, _), (_, other_id, _) = phase1_scope
+    auth = _phase1_user("doctor", org_id=org_id, badge=True)
+    path = "/api/v1/hospital/triage"
+    params = {"daily_monitoring": True, "include_followups": True}
+
+    def plan():
+        response = client.get(path, params=params, headers=auth)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["followup_timezone"] == data["monitoring_timezone"] == "Asia/Shanghai"
+        assert [p["patient_id"] for p in data["patients"]] == [pid]
+        assert "私密备注" not in response.text and "隐藏内容" not in response.text
+        return data["patients"][0]["followup"]
+
+    assert plan() is None
+    with SessionLocal() as db:
+        db.get(Patient, pid).next_followup_at = datetime(2027, 1, 31, 16, 5)
+        db.add_all([
+            Prescription(patient_id=pid, version_id=8, signed_by_doctor=" ", followup_date="2027-04-12 11:00"),
+            Prescription(patient_id=pid, version_id=9, signed_by_doctor="医生", is_active=False),
+            Prescription(patient_id=other_id, signed_by_doctor="外院医生", followup_date="2027-12-24 14:00"),
+        ])
+        db.commit()
+
+    assert plan() == {"date": "2027-02-01", "time": "00:05", "source": "profile", "version": None}
+    legacy = client.get(path, headers=auth).json()
+    assert "followup" not in legacy["patients"][0] and "followup_timezone" not in legacy
+    with SessionLocal() as db:
+        db.add_all([
+            Prescription(patient_id=pid, version_id=2, signed_by_slp="治疗师", followup_date="2028-02-29T12:35"),
+            Prescription(patient_id=pid, version_id=1, signed_by_doctor="医生", followup_date="2027-01-01 09:30"),
+        ])
+        db.commit()
+    assert plan() == {"date": "2028-02-29", "time": "12:35", "source": "prescription", "version": 2}
+
+    for version, value, day in [(3, "2027-05-07", "2027-05-07"), (4, "2027-02-29", None), (5, "隐藏内容", None)]:
+        with SessionLocal() as db:
+            db.add(Prescription(
+                patient_id=pid, version_id=version, signed_by_doctor="医生",
+                followup_date=value, doctor_note="私密备注",
+            ))
+            db.commit()
+        assert plan() == {"date": day, "time": None, "source": "prescription", "version": version}
+
+    new_plan = client.post("/api/v1/hospital/prescriptions", headers=auth, json={
+        "patient_id": pid, "iddsi_liquid_level": 2, "iddsi_food_level": 5, "followup_date": "2027-08-07 10:05",
+    })
+    assert new_plan.status_code == 200
+    assert plan() == {
+        "date": "2027-08-07", "time": "10:05", "source": "prescription", "version": new_plan.json()["version_id"],
+    }
+    assert client.get(path, headers=_headers(_login(client, "patient")["access_token"]), params=params).status_code == 403
+
+
+def test_prescription_without_date_never_invents_or_restores_a_visit(client, phase1_scope):
+    from datetime import datetime
+
+    from app.database import SessionLocal
+    from app.models import Patient, Prescription
+
+    (org_id, pid, _), _ = phase1_scope
+    auth = _phase1_user("doctor", org_id=org_id, badge=True)
+    with SessionLocal() as db:
+        db.get(Patient, pid).next_followup_at = datetime(2027, 5, 4, 5)
+        original = Prescription(patient_id=pid, version_id=1, signed_by_doctor="医生")
+        db.add(original)
+        db.commit()
+        assert original.followup_date == ""
+
+    base = {"patient_id": pid, "iddsi_liquid_level": 2, "iddsi_food_level": 5}
+    # Preserve an actual date even if it happens to equal the old development default.
+    for extra, day, time in [
+        ({"followup_date": "2026-11-27 09:00"}, "2026-11-27", "09:00"),
+        ({}, None, None),
+        ({"followup_date": ""}, None, None),
+    ]:
+        issued = client.post("/api/v1/hospital/prescriptions", headers=auth, json={**base, **extra})
+        assert issued.status_code == 200
+        response = client.get("/api/v1/hospital/triage", params={"include_followups": True}, headers=auth)
+        assert response.status_code == 200
+        assert response.json()["patients"][0]["followup"] == {
+            "date": day, "time": time, "version": issued.json()["version_id"], "source": "prescription",
+        }
+        with SessionLocal() as db:
+            assert Prescription.active_for_patient(db, pid).followup_date == extra.get("followup_date", "")
+
+
+def test_mdt_paging_filters_before_limit_and_never_widens_scope(client, phase1_scope):
+    from datetime import datetime
+    from uuid import uuid4
+
+    from app.database import SessionLocal
+    from app.models import Alert, Patient
+
+    (org_id, first, device), (_, foreign, other_device) = phase1_scope
+    auth = _phase1_user("nurse", org_id=org_id, badge=True)
+    path = "/api/v1/hospital/mdt-tickets"
+    timestamp = datetime(2026, 10, 3, 15, 30)
+
+    def alert(pid, code, stage="WAIT_SLP"):
+        return Alert(
+            patient_id=pid, device_sn=other_device if pid == foreign else device,
+            alert_code=f"PAGE-{first}-{code}", created_at=timestamp, workflow_stage=stage,
+            title_family="测试", title_doctor="测试", detail_text="",
+            alert_type="wet_voice_aspiration" if stage == "WAIT_NURSE" else "electrode_detached",
+            severity="high",
+        )
+
+    with SessionLocal() as db:
+        patient = Patient(
+            patient_uuid=str(uuid4()), patient_code=f"PAGE-{first}", full_name="另一人",
+            call_name="测试", diagnosis="测试", organization_id=org_id,
+        )
+        db.add(patient)
+        db.flush()
+        second = patient.id
+        db.add_all([alert(first, "old", "WAIT_NURSE"), alert(first, "done", "CLOSED")])
+        db.add_all([alert(second, i) for i in range(35)])
+        db.add(alert(foreign, "outside", "WAIT_NURSE"))
+        db.commit()
+
+    legacy = client.get(path, headers=auth).json()
+    assert set(legacy) == {"total", "pending_total", "pending_high_risk", "tickets"}
+    assert legacy["total"] == 30 and legacy["pending_total"] == 36 and legacy["pending_high_risk"] == 1
+    initial = client.get(path, headers=auth, params={"include_pagination": True}).json()
+    meta = initial.pop("pagination")
+    assert initial == legacy and meta["matching_total"] == 37 and meta["page_size"] == 30
+    assert meta["by_patient"] == [
+        {"patient_id": first, "pending_total": 1, "pending_high_risk": 1},
+        {"patient_id": second, "pending_total": 35, "pending_high_risk": 0},
+    ]
+    with SessionLocal() as db:
+        db.add(alert(second, "new"))
+        db.commit()
+
+    def read(**params):
+        response = client.post(path + "/query", headers=auth, json=params)
+        assert response.status_code == 200, response.text
+        assert "另一人" not in response.text and "outside" not in response.text
+        return response.json()
+
+    tail = read(page=2, snapshot_id=meta["snapshot_id"])
+    assert tail["total"] == 7 and tail["pagination"]["matching_total"] == 37
+    combined = [row["alert_id"] for row in legacy["tickets"] + tail["tickets"]]
+    assert len(set(combined)) == 37 and combined == sorted(combined, reverse=True)
+    assert read()["pagination"]["matching_total"] == 38
+    scoped = read(patient_ids=[first, first, foreign], page=200, page_size=1)
+    assert scoped["pagination"]["matching_total"] == scoped["pagination"]["page"] == 2
+    assert scoped["tickets"][0]["alert_code"] == f"PAGE-{first}-old"
+    assert scoped["pending_total"] == scoped["pending_high_risk"] == 1
+    stage = read(stage="WAIT_NURSE")
+    assert stage["tickets"] == scoped["tickets"] and stage["pending_total"] == 37
+    for ids in [[], [foreign]]:
+        empty = read(patient_ids=ids)
+        assert empty["tickets"] == [] and empty["pending_total"] == empty["pending_high_risk"] == 0
+    for body in [{"patient_id": first}, {"patient_ids": [2**65]}, {"page": 0}, {"page_size": 101}, {"stage": "bad"}]:
+        assert client.post(path + "/query", headers=auth, json=body).status_code == 422
+    family = _phase1_user("family", patient_id=first, device_sn=device, medical=True)
+    assert client.post(path + "/query", headers=family, json={}).status_code == 403
+
+
+def test_mobile_followup_plan_agrees_across_roles_and_preserves_missing_dates(client, phase1_scope):
+    from datetime import datetime
+    from app.database import SessionLocal
+    from app.models import Patient
+
+    (org, pid, sn), (_, foreign, _) = phase1_scope
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn, medical=True)
+    doctor = _phase1_user("doctor", org_id=org, badge=True)
+
+    def read(path, headers):
+        response = client.get("/api/v1/" + path, headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def verify(plan, label):
+        queue = read("hospital/triage?include_followups=true", doctor)
+        assert [row["patient_id"] for row in queue["patients"]] == [pid]
+        assert queue["patients"][0]["followup"] == plan
+        card = read(f"family/{pid}/followup-and-chat", family)
+        assert card["followup_card"]["followup_date"] == label
+        for payload in (card, read(f"patient/{pid}/diet-guide", patient), read(f"family/{pid}/trends", family)):
+            assert payload["patient_id"] == pid
+            assert payload["followup_timezone"] == queue["followup_timezone"] == "Asia/Shanghai"
+            assert payload["followup"] == plan
+            assert "内部备注" not in str(payload)
+
+    verify(None, None)
+    with SessionLocal() as db:
+        db.get(Patient, pid).next_followup_at = datetime(2026, 12, 31, 16, 15)
+        db.commit()
+    verify({"source": "profile", "version": None, "date": "2027-01-01", "time": "00:15"}, "2027-01-01 00:15")
+    for raw, date, clock, label in (
+        ("2027-05-10T08:30:00", "2027-05-10", "08:30", "2027-05-10 08:30"),
+        ("2027-05-15", "2027-05-15", None, "2027-05-15"),
+        ("内部备注，电话核对", None, None, None),
+        ("", None, None, None),
+    ):
+        issued = client.post("/api/v1/hospital/prescriptions", headers=doctor, json={
+            "patient_id": pid, "iddsi_liquid_level": 2, "iddsi_food_level": 5, "followup_date": raw,
+        })
+        assert issued.status_code == 200, issued.text
+        verify({"source": "prescription", "version": issued.json()["version_id"],
+                "date": date, "time": clock}, label)
+    for endpoint in ("alerts", "care-circle", "followup-and-chat"):
+        assert read(f"family/{pid}/{endpoint}", family)["patient_id"] == pid
+        assert client.get(f"/api/v1/family/{foreign}/{endpoint}", headers=family).status_code == 403
+
+
+def test_mobile_portal_distinguishes_empty_records_from_revoked_access(client, phase1_scope):
+    from datetime import timedelta
+    from app.database import SessionLocal
+    from app.models import CareBinding
+    from app.timeutil import utc_now
+
+    (_, pid, sn), (_, other, _) = phase1_scope
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+
+    def scope(endpoint, patient_id, visible):
+        r = client.get(f"/api/v1/portal/{endpoint}", params={"patient_id": patient_id}, headers=family)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["patient_id"] == patient_id and data["can_view_medical"] is visible
+        return data["records" if endpoint == "records" else "series"]
+
+    me = client.get("/api/v1/auth/me", headers=family).json()
+    assert me["linked_patients"][0]["can_view_medical"] is True
+    for endpoint in ("records", "trends"):
+        assert scope(endpoint, pid, True) == []
+        assert scope(endpoint, other, False) == []
+        assert scope(endpoint, 2147483600, False) == []
+        assert client.get(f"/api/v1/portal/{endpoint}?patient_id=0", headers=family).status_code == 422
+    with SessionLocal() as db:
+        # MySQL DATETIME(0) can round a just-created sample into the next second.
+        sid = _phase1_session(db, pid, sn, "scope", started_at=utc_now() - timedelta(minutes=1)).id
+        db.commit()
+    for endpoint in ("records", "trends"):
+        assert [(row["patient_id"], row["session_id"]) for row in scope(endpoint, pid, True)] == [(pid, sid)]
+    report = f"/api/v1/portal/records/{sid}/report"
+    assert client.get(report, headers=family).json()["patient_id"] == pid
+    with SessionLocal() as db:
+        db.query(CareBinding).filter_by(user_id=me["user"]["id"], patient_id=pid).one().can_view_medical = False
+        db.commit()
+    assert client.get("/api/v1/auth/me", headers=family).json()["linked_patients"][0]["can_view_medical"] is False
+    for endpoint in ("records", "trends"):
+        assert scope(endpoint, pid, False) == []
+    assert client.get(report, headers=family).status_code == 403
+    assert client.get(f"/api/v1/family/{pid}/followup-and-chat", headers=family).status_code == 403
+
+
+def test_mobile_checkin_reads_are_side_effect_free_and_shared(client, phase1_scope, monkeypatch):
+    from datetime import datetime
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, Prescription
+    from app.routers import patient as patient_routes
+
+    (org, pid, sn), (_, other, _) = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    doctor = _phase1_user("doctor", org_id=org, badge=True)
+    patient_url = f"/api/v1/patient/{pid}"
+    path = patient_url + "/checkin"
+    with SessionLocal() as db:
+        db.add(Prescription(patient_id=pid, signed_by_doctor="测试医师", ctar_sets_per_day=2))
+        db.commit()
+
+    def snapshot():
+        state = client.get(path, headers=patient).json()
+        dashboard = client.get(f"/api/v1/family/{pid}/dashboard", headers=family).json()
+        profile = client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=doctor).json()
+        assert state == dashboard["today_checkin"] == profile["today_checkin"]
+        home = client.get(patient_url + "/home", headers=patient).json()
+        assert home["has_checkin"] == state["has_record"]
+        assert home["checkin_date"] == state["checkin_date"]
+        assert all(meal["done"] == state[meal["slot"] + "_done"] for meal in home["meals_today"])
+        return state
+
+    empty = snapshot()
+    assert empty["has_record"] is False and empty["updated_at_iso"] is None
+    assert empty["checkin_timezone"] == "Asia/Shanghai"
+    training = client.get(patient_url + "/ctar-plan", headers=patient).json()
+    assert training["sets_completed_today"] == 0 and training["calendar_14d"] == []
+    for body, status in [
+        ({"patient_id": other, "lunch_done": True}, 422),
+        ({"patient_id": pid}, 422),
+        ({"patient_id": pid, "checkin_date": "2000-01-01", "dinner_done": True}, 409),
+        ({"patient_id": pid, "expected_revision": "x", "breakfast_done": True}, 422),
+    ]:
+        assert client.put(path, headers=patient, json=body).status_code == status
+    with SessionLocal() as db:
+        assert db.query(DailyCheckin).filter_by(patient_id=pid).count() == 0
+
+    body = {"patient_id": pid, "checkin_date": empty["checkin_date"],
+            "expected_revision": empty["revision"], "lunch_done": True}
+    updated = client.put(path, headers=patient, json=body)
+    assert updated.status_code == 200, updated.text
+    current = snapshot()
+    assert updated.json() == {"updated": True, **current}
+    assert current["has_record"] and current["updated_at_iso"].endswith("Z")
+    assert current["lunch_done"] and not current["all_meals_done"]
+    # Old clients can patch only the changed fields. Replaying a value is a no-op.
+    legacy = client.put(path, headers=patient, json={"patient_id": pid, "lunch_done": True})
+    assert legacy.json() == updated.json()
+    assert client.put(path, headers=patient, json={**body, "lunch_done": False}).status_code == 409
+    assert current == snapshot()
+    assert client.put(f"/api/v1/patient/{other}/checkin", headers=patient,
+                      json={"patient_id": other, "dinner_done": True}).status_code == 403
+
+    monkeypatch.setattr(patient_routes, "utc_now", lambda: datetime(2028, 2, 29, 15, 59, 59))
+    late = client.get(path, headers=patient).json()
+    assert late["checkin_date"] == "2028-02-29"
+    monkeypatch.setattr(patient_routes, "utc_now", lambda: datetime(2028, 2, 29, 16, 0, 0))
+    assert client.put(path, headers=patient, json={
+        "patient_id": pid, "checkin_date": late["checkin_date"], "dinner_done": True,
+    }).status_code == 409
+    first = client.get(path, headers=patient).json()
+    assert first["checkin_date"] == "2028-03-01" and not first["has_record"]
+
+
+def test_mobile_checkin_concurrent_first_writes_and_cached_versions(client, phase1_scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, Prescription
+
+    (_, pid, sn), _ = phase1_scope
+    user = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    path = f"/api/v1/patient/{pid}/checkin"
+    with SessionLocal() as db:
+        db.add(Prescription(patient_id=pid, signed_by_doctor="测试医生"))
+        db.commit()
+
+    def parallel(requests):
+        barrier = Barrier(len(requests), timeout=8)
+
+        def submit(payload):
+            barrier.wait()
+            if payload is None:
+                return client.post(f"/api/v1/patient/{pid}/ctar-complete", headers=user)
+            return client.put(path, headers=user, json={"patient_id": pid, **payload})
+
+        with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+            return list(pool.map(submit, requests))
+
+    first = parallel([{"breakfast_done": True}, {"lunch_done": True}, None, None])
+    assert [r.status_code for r in first] == [200] * 4
+    assert sorted(r.json()["sets_completed_today"] for r in first[-2:]) == [1, 2]
+    with SessionLocal() as db:
+        assert db.query(DailyCheckin).filter_by(patient_id=pid).count() == 1
+    current = client.get(path, headers=user).json()
+    assert current["breakfast_done"] and current["lunch_done"] and current["ctar_sets_completed"] == 2
+    updates = parallel([{"expected_revision": current["revision"], "thickened_cups": i} for i in (1, 2)])
+    assert sorted(r.status_code for r in updates) == [200, 409]
+    saved = next(r.json() for r in updates if r.status_code == 200)
+    assert saved == {"updated": True, **client.get(path, headers=user).json()}
+
+
+def test_mobile_checkin_legacy_duplicates_show_one_current_day(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, Prescription
+    from app.timeutil import cn_date_key, utc_now
+
+    (org, pid, sn), _ = phase1_scope
+    user = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    staff = _phase1_user("nurse", org_id=org, badge=True)
+    now = utc_now()
+    day = cn_date_key(now)
+    with SessionLocal() as db:
+        db.add(Prescription(patient_id=pid, signed_by_slp="测试治疗师", ctar_sets_per_day=2))
+        db.add_all([DailyCheckin(patient_id=pid, checkin_date=day, updated_at=now, ctar_sets_completed=i)
+                    for i in (0, 2)])
+        db.commit()
+    plan = client.get(f"/api/v1/patient/{pid}/ctar-plan", headers=user).json()
+    assert plan["calendar_14d"] == [{"date": day, "completed": True, "sets_done": 2}]
+    profile = client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=staff).json()
+    assert profile["home_adherence"]["days_tracked"] == 1
+    assert profile["home_adherence"]["ctar_sets_target"] == 2
+    assert profile["home_adherence"]["target_version"] == plan["version_id"]
+    assert profile["home_adherence"]["ctar_adherence_pct"] == 100
+    assert profile["prescription_history"][0]["signed_by"] == "测试治疗师"
+    assert profile["today_checkin"]["ctar_sets_completed"] == 2
+    with SessionLocal() as db:
+        assert db.query(DailyCheckin).filter_by(patient_id=pid).count() == 2
+
+
+def test_mobile_meal_observations_are_explicit_and_shared_only_with_authorized_readers(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, MealObservation
+
+    (org, pid, sn), (other_org, other, _) = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    limited = _phase1_user("family", patient_id=pid, device_sn=sn, medical=False)
+    doctor = _phase1_user("doctor", org_id=org, badge=True)
+    nurse = _phase1_user("nurse", org_id=org, badge=True)
+    outside = _phase1_user("doctor", org_id=other_org, badge=True)
+    unverified = _phase1_user("nurse", org_id=org, patient_id=pid, device_sn=sn, medical=True)
+    path = f"/api/v1/patient/{pid}/checkin"
+    url = path + "/meals/lunch"
+    initial = client.get(path, headers=patient).json()
+    assert initial["meal_entries"] == {}
+    body = {"patient_id": pid, "checkin_date": initial["checkin_date"], "expected_revision": initial["revision"],
+            "effort": 1, "signs": [1, 0], "helper": 1}
+
+    for account in (family, doctor, nurse, limited, outside, unverified):
+        assert client.put(url, headers=account, json=body).status_code == 403
+    for account in (doctor, nurse, unverified):
+        assert client.put(path, headers=account, json={"patient_id": pid, "lunch_done": True}).status_code == 403
+    for change in (
+        {"effort": -1}, {"effort": True}, {"helper": "0"}, {"helper": 2}, {"signs": []},
+        {"signs": [2, 1]}, {"signs": [1, 1]}, {"signs": [3]}, {"signs": [False]},
+        {"patient_id": other}, {"recorded_by_user_id": 999}, {"checkin_date": None},
+    ):
+        assert client.put(url, headers=patient, json={**body, **change}).status_code == 422
+    assert client.put(path + "/meals/late", headers=patient, json=body).status_code == 422
+    assert client.put(url, headers=patient, json={**body, "checkin_date": "2000-01-01"}).status_code == 409
+    assert client.get(path, headers=patient).json() == initial
+
+    ack = client.put(url, headers=patient, json=body)
+    assert ack.status_code == 200, ack.text
+    fresh = client.get(path, headers=patient).json()
+    assert ack.json() == {"updated": True, **fresh}
+    assert fresh["lunch_done"] and not fresh["breakfast_done"]
+    entry = fresh["meal_entries"]["lunch"]
+    assert entry["signs"] == [0, 1] and entry["effort"] == 1 and entry["helper"] == 1
+    assert entry["recorded_at_iso"].endswith("Z") and "recorded_by_user_id" not in entry
+    assert client.put(url, headers=patient, json=body).status_code == 409
+    same = client.put(url, headers=patient, json={**body, "expected_revision": fresh["revision"]})
+    assert same.json() == ack.json()
+    for account in (limited, outside, unverified):
+        assert client.get(path + "/history", headers=account).status_code == 403
+        assert client.get(f"/api/v1/family/{pid}/dashboard", headers=account).status_code == 403
+    assert "meal_entries" not in client.get(path, headers=limited).json()
+    assert client.get(path + "/history?days=31", headers=patient).status_code == 422
+    for account in (patient, family, doctor, nurse):
+        history = client.get(path + "/history?days=7", headers=account).json()
+        assert history["records"] == [fresh] and history["patient_id"] == pid
+    assert client.get(f"/api/v1/family/{pid}/dashboard", headers=family).json()["today_checkin"] == fresh
+    assert client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=nurse).json()["today_checkin"] == fresh
+    with SessionLocal() as db:
+        row = db.query(DailyCheckin).filter_by(patient_id=pid).one()
+        item = db.query(MealObservation).filter_by(checkin_id=row.id).one()
+        assert item.family_assisted and item.recorded_by_user_id == client.get(
+            "/api/v1/auth/me", headers=patient,
+        ).json()["user"]["id"]
+
+
+def test_mobile_meal_correction_withdrawal_and_legacy_completion_do_not_resurrect_details(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, MealObservation
+
+    (_, pid, sn), _ = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    path = f"/api/v1/patient/{pid}/checkin"
+
+    def current():
+        state = client.get(path, headers=patient).json()
+        return {"patient_id": pid, "checkin_date": state["checkin_date"], "expected_revision": state["revision"]}
+
+    def meal(effort, signs):
+        response = client.put(path + "/meals/snack", headers=patient,
+                              json={**current(), "effort": effort, "signs": signs, "helper": 0})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    legacy = client.put(path, headers=patient, json={"patient_id": pid, "breakfast_done": True})
+    assert legacy.json()["meal_entries"] == {}
+    first = meal(2, [0])
+    correction = meal(0, [2])
+    assert first["revision"] != correction["revision"]
+    assert correction["meal_entries"]["snack"]["effort"] == 0
+    assert correction["meal_entries"]["snack"]["signs"] == [2]
+    assert set(correction["meal_entries"]) == {"snack"}
+    assert client.put(path, headers=patient, json={"patient_id": pid, "snack_done": False}).status_code == 409
+    assert client.put(path, headers=family, json={**current(), "snack_done": False}).status_code == 403
+    removed = client.put(path, headers=patient, json={**current(), "snack_done": False})
+    assert removed.status_code == 200 and not removed.json()["snack_done"] and removed.json()["meal_entries"] == {}
+    retried = client.put(path, headers=patient, json={"patient_id": pid, "snack_done": True})
+    assert retried.json()["snack_done"] and retried.json()["meal_entries"] == {}
+    history = client.get(path + "/history", headers=family).json()["records"]
+    assert len(history) == 1 and history[0]["meal_entries"] == {}
+    with SessionLocal() as db:
+        row = db.query(DailyCheckin).filter_by(patient_id=pid).one()
+        changes = db.query(MealObservation).filter_by(checkin_id=row.id).order_by(MealObservation.id).all()
+        assert [(c.effort, c.withdrawn) for c in changes] == [(2, False), (0, False), (None, True)]
+
+
+def test_mobile_meal_parallel_edits_have_one_winner(client, phase1_scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    (_, pid, sn), _ = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    path = f"/api/v1/patient/{pid}/checkin"
+    before = client.get(path, headers=patient).json()
+    gate = Barrier(2, timeout=8)
+
+    def edit(effort):
+        gate.wait()
+        return client.put(path + "/meals/dinner", headers=patient, json={
+            "patient_id": pid, "checkin_date": before["checkin_date"], "expected_revision": before["revision"],
+            "effort": effort, "signs": [2], "helper": 0,
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(edit, (0, 1)))
+    assert sorted(response.status_code for response in results) == [200, 409]
+    winner = next(r.json() for r in results if r.status_code == 200)
+    assert {"updated": True, **client.get(path, headers=patient).json()} == winner
+
+
+def test_sqlite_reference_matches_application_table_and_column_names():
+    from contextlib import closing
+    from pathlib import Path
+    import sqlite3
+
+    from app.database import Base
+
+    script = (Path(__file__).resolve().parents[1] / "sql" / "schema.sql").read_text(encoding="utf-8")
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(script)
+        db.executescript(script)
+        names = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+        assert {row[0] for row in names} == set(Base.metadata.tables)
+        for name, table in Base.metadata.tables.items():
+            assert {c[1] for c in db.execute(f'PRAGMA table_info("{name}")')} == set(table.columns.keys()), name
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_storage_upgrade_preserves_legacy_checkins_and_messages_without_backfill():
+    from sqlalchemy import create_engine, inspect
+    from sqlalchemy.orm import Session
+
+    from app.checkins import checkin_snapshot
+    from app.database import Base
+    from app.models import CareMessage, CareMessageLink, DailyCheckin, MealObservation, Patient
+    from app.phase2_migration import upgrade
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine, tables=[
+        table for table in Base.metadata.sorted_tables
+        if table.name not in {"meal_observations", "meal_observation_links", "care_message_links"}
+    ])
+    with Session(engine) as db:
+        patient = Patient(patient_uuid="migration", patient_code="MIG", full_name="测试", call_name="测试", diagnosis="")
+        db.add(patient)
+        db.flush()
+        db.add(DailyCheckin(patient_id=patient.id, checkin_date="2026-02-01", lunch_done=True, thickened_cups=2))
+        db.add(CareMessage(patient_id=patient.id, channel="nurse_chat", sender_role="family",
+                           sender_name="测试", content_text="历史留言"))
+        db.commit()
+    assert not inspect(engine).has_table("meal_observations")
+    upgrade(engine)
+    upgrade(engine)
+    with Session(engine) as db:
+        assert inspect(engine).has_table("meal_observation_links")
+        saved = checkin_snapshot(db, db.query(DailyCheckin).one())
+        assert saved["lunch_done"] and saved["checkin_date"] == "2026-02-01" and saved["thickened_cups"] == 2
+        assert saved["meal_entries"] == {} and db.query(MealObservation).count() == 0
+        assert db.query(CareMessage).one().content_text == "历史留言" and db.query(CareMessageLink).count() == 0
+    engine.dispose()
+
+
+def test_mobile_alert_owner_scope_and_paging(client, phase1_scope):
+    from datetime import datetime
+    from app.database import SessionLocal
+    from app.models import Alert, SwallowSession
+
+    (_, pid, sn), (_, other, other_sn) = phase1_scope
+    owner = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    second = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    foreign = _phase1_user("family", patient_id=other, device_sn=other_sn, medical=True)
+    with SessionLocal() as db:
+        own_session = _phase1_session(db, pid, sn, "mine")
+        foreign_session = _phase1_session(db, other, other_sn, "other")
+        def alert(i, **fields):
+            return Alert(alert_code=f"MA-{pid}-{i}", patient_id=pid, device_sn=sn, title_family="提醒",
+                         title_doctor="提醒", detail_text="", created_at=datetime(2026, 1, 1),
+                         alert_type=fields.pop("alert_type", "electrode_detach"), **fields)
+        actual = [alert(i, session_id=own_session.id) for i in range(12)]
+        broken = alert(12, session_id=foreign_session.id)
+        question = alert(13, alert_type="nurse_message")
+        closed = alert(14, workflow_stage="CLOSED", status="RESOLVED")
+        db.add_all([*actual, broken, question, closed])
+        db.commit()
+        active = [broken.id] + [a.id for a in reversed(actual)]
+        own_id, foreign_id, question_id = own_session.id, foreign_session.id, question.id
+
+    path = f"/api/v1/family/{pid}/alerts"
+    def action(aid, account, verb, **fields):
+        return client.post(f"/api/v1/family/alerts/{aid}/action", headers=account, json={"action": verb, **fields})
+
+    first = client.get(path, headers=owner).json()
+    assert first["pending_total"] == 13 and len(first["alerts"]) == 10
+    assert first["next_before_alert_id"] == first["alerts"][-1]["alert_id"]
+    assert all(item["patient_id"] == pid and item["alert_id"] != question_id for item in first["alerts"])
+    assert action(question_id, owner, "claim").status_code == 409
+    assert client.get(f"/api/v1/family/{pid}/dashboard", headers=owner).json()["active_alert"]["alert_id"] == active[0]
+    assert client.get(path + "?page_size=51", headers=owner).status_code == 422
+    assert client.get(f"/api/v1/family/{other}/alerts?before_alert_id={active[1]}", headers=foreign).status_code == 404
+    page = client.get(path + "?open_only=true&page_size=2", headers=owner).json()
+    assert [a["alert_id"] for a in page["alerts"]] == active[:2]
+    target = page["next_before_alert_id"]
+    assert action(target, owner, "resolve").status_code == 409
+    assert action(target, foreign, "claim").status_code == 403
+    assert action(target, owner, "claim", patient_id=other).status_code == 422
+    claimed = action(target, owner, "claim", patient_id=pid).json()
+    assert not claimed["locked_by_other"] and claimed["patient_id"] == pid and claimed["alert_id"] == target
+    assert action(target, second, "claim").json()["locked_by_other"]
+    assert action(target, second, "resolve", resolution_note="误操作").status_code == 409
+    done = action(target, owner, "resolve").json()
+    assert done["resolution_note"] == "" and done["synced_to_session"] and done["status"] == "RESOLVED"
+    assert action(target, owner, "resolve").status_code == 409
+    # A cursor still works when its alert is no longer in the open queue.
+    rest = client.get(path + f"?open_only=true&page_size=20&before_alert_id={target}", headers=owner).json()
+    assert [a["alert_id"] for a in rest["alerts"]] == active[2:]
+    assert rest["pending_total"] == 12 and rest["next_before_alert_id"] is None
+    assert action(active[0], owner, "claim").status_code == 200
+    assert not action(active[0], owner, "resolve", resolution_note="已记录").json()["synced_to_session"]
+    with SessionLocal() as db:
+        events = json.loads(db.get(SwallowSession, own_id).timeline_events_json)
+        assert len(events) == 1 and events[0]["title"].endswith("已记录跟进结果")
+        assert json.loads(db.get(SwallowSession, foreign_id).timeline_events_json) == []
+
+
+def test_mobile_chat_threads_retries_and_authorization(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import Alert, CareMessage, CareMessageLink, Device
+
+    (org, pid, sn), (other_org, other, other_sn) = phase1_scope
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    limited = _phase1_user("family", patient_id=pid, device_sn=sn)
+    foreign = _phase1_user("family", patient_id=other, device_sn=other_sn, medical=True)
+    nurse = _phase1_user("nurse", org_id=org, badge=True)
+    unverified = _phase1_user("nurse", org_id=org)
+    outside = _phase1_user("doctor", org_id=other_org, badge=True)
+    send = "/api/v1/family/nurse-message"
+    chat = f"/api/v1/family/{pid}/followup-and-chat"
+    request = {"patient_id": pid, "content_text": "  问题一  ", "client_message_id": "case_a_1"}
+    with SessionLocal() as db:
+        db.add(CareMessage(patient_id=pid, channel="nurse_chat", sender_role="nurse",
+                           sender_name="测试", content_text="历史留言"))
+        db.query(Device).filter_by(patient_id=pid).update({"lifecycle_status": "retired"})
+        db.commit()
+
+    for guest in (limited, foreign, nurse):
+        assert client.post(send, json=request, headers=guest).status_code == 403
+    for invalid in ({"content_text": "   "}, {"image_tag": "a" * 65}, {"client_message_id": "?"}):
+        assert client.post(send, json={**request, **invalid}, headers=family).status_code == 422
+    sent = client.post(send, json=request, headers=family)
+    assert sent.status_code == 200, sent.text
+    first = sent.json()
+    assert first["sent"] and not first["replayed"] and first["patient_id"] == pid
+    aid = first["alert_id"]
+    replay = client.post(send, json=request, headers=family)
+    assert replay.json() == {**first, "replayed": True}
+    conflict = client.post(send, json={**request, "content_text": "不同的内容"}, headers=family)
+    assert conflict.status_code == 409
+    second = client.post(send, json={"patient_id": pid, "content_text": "问题二"}, headers=family).json()
+    assert second["alert_id"] != aid
+    # An independent account can safely use the same local request ID.
+    another = client.post(send, json={**request, "patient_id": other}, headers=foreign).json()
+    assert another["patient_id"] == other and another["alert_id"] != aid
+    queue = client.get("/api/v1/hospital/mdt-tickets", headers=nurse).json()
+    assert queue["pending_total"] == 2
+    ticket = next(row for row in queue["tickets"] if row["alert_id"] == aid)
+    assert ticket["detail_text"] == "问题一" and ticket["device_sn"] == ""
+    assert not client.get(f"/api/v1/family/{pid}/alerts", headers=family).json()["alerts"]
+    assert client.get(f"/api/v1/family/{pid}/dashboard", headers=family).json()["active_alert"] is None
+    reply = f"/api/v1/hospital/mdt-tickets/{aid}/reply"
+    text = {"patient_id": pid, "client_message_id": "reply_a_1", "reply_text": " 针对问题一的回复 "}
+    for guest in (outside, unverified, family):
+        assert client.post(reply, json=text, headers=guest).status_code == 403
+    for invalid in ({"patient_id": other}, {"reply_text": "  "}, {"close_ticket": "true"}):
+        assert client.post(reply, json={**text, **invalid}, headers=nurse).status_code == 422
+    receipt = client.post(reply, json=text, headers=nurse).json()
+    assert receipt["replied"] and receipt["synced_to_family_28"] and receipt["patient_id"] == pid
+    assert receipt["ticket_status"] == "PENDING" and receipt["alert_id"] == aid
+    assert client.post(reply, json=text, headers=nurse).json() == {**receipt, "replayed": True}
+    assert client.post(reply, json={**text, "close_ticket": True}, headers=nurse).status_code == 409
+    assert client.post(f"/api/v1/hospital/mdt-tickets/{second['alert_id']}/reply",
+                       json=text, headers=nurse).status_code == 409
+    closed = client.post(reply, headers=nurse, json={"reply_text": "处理完毕", "close_ticket": True}).json()
+    assert closed["workflow_stage"] == "CLOSED" and closed["ticket_status"] == "RESOLVED"
+    assert client.post(reply, headers=nurse, json={"reply_text": "重复回复"}).status_code == 409
+
+    def messages(**params):
+        result = client.get(chat, params=params, headers=family)
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    all_rows = messages()["nurse_messages"]
+    assert [row["content_text"] for row in all_rows] == ["历史留言", "问题一", "问题二", "针对问题一的回复", "处理完毕"]
+    assert all_rows[0]["alert_id"] is None
+    assert all(item["patient_id"] == pid and "sender_user_id" not in item for item in all_rows)
+    assert messages(alert_id=another["alert_id"])["nurse_messages"] == []
+    thread = messages(alert_id=aid)["nurse_messages"]
+    assert [row["id"] for row in thread] == [first["message_id"], receipt["message_id"], closed["message_id"]]
+    assert all(row["workflow_stage"] == "CLOSED" and row["alert_id"] == aid for row in thread)
+    assert messages(alert_id=second["alert_id"])["nurse_messages"] == [all_rows[2]]
+    history = f"/api/v1/hospital/mdt-tickets/{aid}/messages"
+    for guest in (family, unverified, outside):
+        assert client.get(history, headers=guest).status_code == 403
+    current = client.get(history, headers=nurse, params={"message_limit": 2}).json()
+    assert current["patient_id"] == pid and current["alert_id"] == aid and current["workflow_stage"] == "CLOSED"
+    assert current["next_before_message_id"] == receipt["message_id"]
+    assert [m["content_text"] for m in current["messages"]] == ["针对问题一的回复", "处理完毕"]
+    assert all(m["is_reply"] and m["sender_role"] == "nurse" for m in current["messages"])
+    earlier = client.get(history, headers=nurse, params={"before_message_id": current["next_before_message_id"]}).json()
+    assert [m["message_id"] for m in earlier["messages"]] == [first["message_id"]]
+    question = earlier["messages"][0]
+    assert not question["is_reply"] and question["sender_role"] == "family"
+    assert set(question) == {"message_id", "is_reply", "sender_role", "content_text", "created_at_iso"}
+    assert client.get(history, headers=nurse, params={"before_message_id": second["message_id"]}).status_code == 404
+    assert client.get(chat, headers=limited).status_code == 403
+    assert client.get(chat, headers=foreign).status_code == 403
+    assert client.get(chat, headers=family, params={"before_message_id": another["message_id"]}).status_code == 404
+    assert client.get(chat, headers=family, params={"message_limit": 101}).status_code == 422
+    page = messages(message_limit=2)
+    assert page["nurse_messages"] == all_rows[-2:] and page["next_before_message_id"] == receipt["message_id"]
+    older = messages(before_message_id=page["next_before_message_id"])
+    assert older["nurse_messages"] == all_rows[:-2] and older["next_before_message_id"] is None
+    with SessionLocal() as db:
+        assert db.query(Alert).filter_by(patient_id=pid).count() == 2
+        assert db.query(CareMessageLink).filter_by(alert_id=aid).count() == 3
+        assert db.get(Alert, aid).resolution_note == "处理完毕"
+
+
+def test_mobile_retry_during_send_and_competing_closures_are_atomic(client, phase1_scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.database import SessionLocal
+    from app.models import Alert, CareMessage
+
+    (org, pid, sn), _ = phase1_scope
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    nurse = _phase1_user("nurse", org_id=org, badge=True)
+    doctor = _phase1_user("doctor", org_id=org, badge=True)
+
+    def race(path, requests):
+        gate = Barrier(2, timeout=8)
+        def send(req):
+            headers, body = req
+            gate.wait()
+            return client.post(path, headers=headers, json=body)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            return list(executor.map(send, requests))
+
+    request = (family, {"patient_id": pid, "content_text": "同一次发送", "client_message_id": "simulated_send"})
+    results = race("/api/v1/family/nurse-message", [request, request])
+    assert [r.status_code for r in results] == [200, 200]
+    assert sorted(r.json()["replayed"] for r in results) == [False, True]
+    first, second = [r.json() for r in results]
+    assert (first["alert_id"], first["message_id"]) == (second["alert_id"], second["message_id"])
+    reply = f"/api/v1/hospital/mdt-tickets/{first['alert_id']}/reply"
+    close = {"patient_id": pid, "close_ticket": True, "client_message_id": "simulated_close"}
+    replies = [(nurse, {**close, "reply_text": "第一位回复"}), (doctor, {**close, "reply_text": "第二位回复"})]
+    results = race(reply, replies)
+    assert sorted(r.status_code for r in results) == [200, 409]
+    index = next(i for i, r in enumerate(results) if r.status_code == 200)
+    sender, body = replies[index]
+    retry = client.post(reply, headers=sender, json=body)
+    assert retry.json() == {**results[index].json(), "replayed": True}
+    with SessionLocal() as db:
+        ticket = db.query(Alert).filter_by(patient_id=pid).one()
+        assert ticket.resolution_note == body["reply_text"] and ticket.workflow_stage == "CLOSED"
+        assert db.query(CareMessage).filter_by(patient_id=pid, channel="nurse_chat").count() == 2
+
+
+def test_mobile_portal_batches_lists_scopes_transfers_and_paginates_ties(client, phase1_scope):
+    from datetime import timedelta
+    from sqlalchemy import event
+
+    from app.database import SessionLocal, engine
+    from app.models import Device, RawDataFile
+    from app.timeutil import utc_now
+
+    (org, pid, sn), (_, other, _) = phase1_scope
+    doctor = _phase1_user("doctor", org_id=org, badge=True)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    now = (utc_now() - timedelta(minutes=1)).replace(microsecond=0)
+
+    def file(db, sid, subject, code, serial=sn):
+        db.add(RawDataFile(file_code=code, organization_id=org, patient_id=subject,
+                           device_sn=serial, session_id=sid, file_name="test.bin", storage_uri="local://test.bin",
+                           sha256_checksum="0" * 64, is_simulated=True))
+
+    def measured(endpoint, **params):
+        statements = []
+        def track(conn, cursor, statement, *args):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", track)
+        try:
+            response = client.get("/api/v1/portal/" + endpoint, headers=doctor, params={"patient_id": pid, **params})
+            assert response.status_code == 200, response.text
+        finally:
+            event.remove(engine, "before_cursor_execute", track)
+        assert not any("timeline_events_json" in q or "report_summary_json" in q or "storage_uri" in q
+                       for q in statements)
+        return response.json(), len(statements)
+
+    with SessionLocal() as db:
+        first = _phase1_session(db, pid, sn, "first", started_at=now).id
+        foreign = _phase1_session(db, other, sn, "prior", started_at=now).id
+        file(db, foreign, other, f"PAST-{pid}")
+        file(db, first, other, f"WRONG-{pid}")
+        file(db, first, pid, f"DISPLACED-{pid}", serial="OTHER-DEVICE")
+        file(db, first, pid, f"RIGHT-{pid}")
+        db.commit()
+    small, base_count = measured("records", limit=200)
+    assert small["records"][0]["raw_file"]["file_code"] == f"RIGHT-{pid}"
+    assert not small["has_more"] and small["next_before_session_id"] is None
+    devices, base_devices = measured("devices")
+    assert devices["total"] == 1 and devices["devices"][0]["raw_file_count"] == 1
+    assert devices["devices"][0]["record_count"] == 1
+    with SessionLocal() as db:
+        for n in range(16):
+            db.add(Device(device_sn=f"DEVICE-{pid}-{n}", patient_id=pid, organization_id=org))
+        ids = [first] + [_phase1_session(db, pid, sn, f"test{i}", started_at=now).id for i in range(40)]
+        db.commit()
+    large, large_count = measured("records", limit=200)
+    more_devices, large_devices = measured("devices")
+    assert len(large["records"]) == 41 and large_count == base_count
+    assert more_devices["total"] == 17 and large_devices == base_devices
+    assert sum(item["record_count"] for item in more_devices["devices"]) == 41
+    assert measured("trends", days=7)[0]["has_more"]
+    records = "/api/v1/portal/records"
+    first_page = measured("records", limit=3)[0]
+    assert first_page["has_more"] and first_page["next_before_session_id"] == ids[-3]
+    with SessionLocal() as db:
+        _phase1_session(db, pid, sn, "inserted", started_at=now)
+        db.commit()
+    rest = measured("records", limit=38, before_session_id=ids[-3])[0]
+    assert not rest["has_more"] and rest["next_before_session_id"] is None
+    assert [s["session_id"] for s in first_page["records"] + rest["records"]] == list(reversed(ids))
+    assert client.get(records, params={"before_session_id": foreign}, headers=doctor).status_code == 404
+    assert client.get("/api/v1/portal/devices", params={"patient_id": other}, headers=doctor).json()["total"] == 0
+    assert client.get(f"{records}/{first}/report", headers=doctor).json()["raw_file"]["file_code"] == f"RIGHT-{pid}"
+    assert client.get(f"{records}/{first}/report", headers=family).json()["raw_file"] is None
+    assert all(r["raw_file"] is None for r in client.get(records, headers=family).json()["records"])
+
+
+def test_mobile_private_api_responses_do_not_enter_shared_caches(client, phase1_scope):
+    (org, pid, sn), (_, foreign_id, _) = phase1_scope
+    login = client.post("/api/v1/auth/wx-login", json={"demo_role": "patient", "accept_consent": True})
+    assert login.status_code == 200
+    assert login.headers.get("cache-control") == "private, no-store"
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    nurse = _phase1_user("nurse", org_id=org, badge=True)
+    for endpoint, headers, status in [
+        ("auth/me", {}, 401),
+        ("auth/me", patient, 200),
+        ("portal/records", family, 200),
+        (f"patient/{pid}/checkin", patient, 200),
+        (f"family/{pid}/followup-and-chat", family, 200),
+        (f"hospital/patients/{pid}/profile", nurse, 200),
+        (f"hospital/patients/{foreign_id}/profile", nurse, 403),
+    ]:
+        response = client.get(f"/api/v1/{endpoint}", headers=headers)
+        assert response.status_code == status, endpoint
+        assert response.headers.get("cache-control") == "private, no-store", endpoint
+    for public in ("/health", "/web/"):
+        assert "no-store" not in client.get(public).headers.get("cache-control", "")
+
+
+def test_mobile_capabilities_describe_the_protocol_without_granting_access(client, phase1_scope):
+    (_, pid, sn), _ = phase1_scope
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=False)
+    me = client.get("/api/v1/auth/me", headers=family).json()
+    assert me["interaction_capabilities"] == {
+        "checkin_revision": True, "meal_observations": True, "message_replay": True, "training_version": True,
+        "ticket_messages": True, "claim_before_resolve": True, "record_cursor": True,
+        "family_meal_observation": True, "meal_followup": True, "meal_history_30d": True,
+    }
+    assert me["linked_patients"][0]["can_view_medical"] is False
+    assert client.get(f"/api/v1/patient/{pid}/checkin/history", headers=family).status_code == 403
+    assert client.post("/api/v1/family/nurse-message", headers=family, json={
+        "patient_id": pid, "client_message_id": "test_1234", "content_text": "联调",
+    }).status_code == 403
+
+
+def test_mobile_family_summary_and_portal_use_the_same_beijing_calendar(client, phase1_scope, monkeypatch):
+    from datetime import datetime, timedelta
+    from uuid import uuid4
+    from app.database import SessionLocal
+    from app.models import Alert, ClinicalScale, CareMessage
+    from app.routers import family, v1_portal
+
+    (_, pid, sn), (_, other, _) = phase1_scope
+    actor = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    # Beijing 2027-01-01 00:03. The 14-day window starts on Dec 19 at 00:00.
+    now = datetime(2026, 12, 31, 16, 3)
+    start = datetime(2026, 12, 18, 16)
+    monkeypatch.setattr(family, "utc_now", lambda: now)
+    monkeypatch.setattr(v1_portal, "utc_now", lambda: now)
+    with SessionLocal() as db:
+        for when, label, score in [
+            (start - timedelta(seconds=1), "刚过期", 1), (start, "边界", 6),
+            (now, "当天", 4), (now + timedelta(seconds=1), "未来", 1),
+        ]:
+            _phase1_session(db, pid, sn, label, started_at=when, smooth_rate_pct=score)
+            for kind in ["EAT_10", "COMFORT_7PT"]:
+                db.add(ClinicalScale(patient_id=pid, scale_type=kind, score_value=score, grade_label=label,
+                                     recorded_by_role="patient", created_at=when))
+            for owner, kind in [(pid, "followup"), (pid, "nurse_message"), (other, "followup")]:
+                db.add(Alert(patient_id=owner, alert_code=uuid4().hex, device_sn="", alert_type=kind,
+                             title_family=label, title_doctor=label, detail_text=label, created_at=when))
+        db.add(CareMessage(patient_id=pid, channel="nurse_chat", sender_name="测试", sender_role="family",
+                           content_text="更早的留言仍保留", created_at=start - timedelta(days=1)))
+        db.commit()
+
+    def read(url):
+        result = client.get("/api/v1/" + url, headers=actor)
+        assert result.status_code == 200
+        return result.json()
+
+    portal = read(f"portal/trends?patient_id={pid}&days=14")
+    trend = read(f"family/{pid}/trends")
+    chat = read(f"family/{pid}/followup-and-chat")
+    summary = chat["portable_summary_14d"]
+    for view in (portal, trend, summary):
+        assert view["start_date"] == "2026-12-19" and view["end_date"] == "2027-01-01"
+        assert view["window_timezone"] == "Asia/Shanghai"
+    assert [s["smooth_rate_pct"] for s in portal["series"]] == [6, 4]
+    assert [s["smooth_pct"] for s in trend["trajectory_14d"]] == [6, 4]
+    assert trend["comfort_14d_avg"] == 5
+    assert [row["label"] for row in trend["eat10_history"]] == ["边界", "当天"]
+    assert summary["latest_eat10"] == summary["latest_comfort"] == "当天"
+    assert summary["total_alerts"] == 2 and len(chat["nurse_messages"]) == 1
+    assert read(f"family/{pid}/trends?range_days=7")["comfort_14d_avg"] == 4
+    assert read(f"portal/trends?patient_id={pid}&days=1")["point_count"] == 1
+
+
+def test_mobile_device_cards_use_saved_state_and_never_invent_a_patient_device(client, phase1_scope):
+    from datetime import datetime
+    from uuid import uuid4
+    from app.database import SessionLocal
+    from app.models import Device, Alert
+
+    (_, pid, sn), _ = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    restricted = _phase1_user("family", patient_id=pid, device_sn=sn)
+    assert "4G" not in _login(client, "patient")["network_declaration"]
+    with SessionLocal() as db:
+        device = db.query(Device).filter_by(device_sn=sn).one()
+        device.last_heartbeat_at = datetime(2026, 1, 1, 1, 2, 3)
+        device.online_status = "offline"
+        db.add(Device(device_sn=uuid4().hex, patient_id=pid, lifecycle_status="retired",
+                      last_heartbeat_at=datetime(2026, 1, 2)))
+        alert = Alert(patient_id=pid, alert_code=uuid4().hex, device_sn=sn, alert_type="wet_voice_aspiration",
+                      title_family="测试", title_doctor="测试", detail_text="测试")
+        db.add(alert)
+        db.commit()
+        alert_id = alert.id
+    url = f"/api/v1/patient/{pid}"
+    dashboard = f"/api/v1/family/{pid}/dashboard"
+    home = client.get(url + "/home", headers=patient).json()
+    status = client.get(dashboard, headers=family).json()["device_status"]
+    assert status["has_device"] and status["device_sn"] == sn and status["connection_mode"] == "usb_sd_gateway"
+    assert status["last_heartbeat_at"] == home["last_heartbeat_at"] == "2026-01-01T01:02:03Z"
+    assert home["collar_guard_text"] == status["network_badge"] == "设备上次记录为离线"
+    assert home["show_gentle_banner"] is True
+    assert client.get(url + "/home", headers=restricted).json()["show_gentle_banner"] is False
+    check = client.get(f"/api/v1/devices/{sn}/self-check", headers=patient).json()
+    assert check["check_source"] == "stored_device_state" and check["online_status"] == "offline"
+    notice = client.get(f"/api/v1/devices/{sn}/protection", headers=patient).json()["service_notice_preview"]
+    assert notice["preview_only"] and sn in notice["patient_label"]
+    with SessionLocal() as db:
+        db.query(Device).filter_by(device_sn=sn).one().lifecycle_status = "retired"
+        db.get(Alert, alert_id).workflow_stage = "CLOSED"
+        db.commit()
+    home = client.get(url + "/home", headers=patient).json()
+    status = client.get(dashboard, headers=family).json()["device_status"]
+    assert not home["show_gentle_banner"] and "平稳" not in home["calm_status_headline"]
+    assert not status["has_device"] and status["device_sn"] == "" and status["last_heartbeat_at"] is None
+    assert status["network_badge"] == home["collar_guard_text"] == "暂无已绑定的可用设备"
+    receipt = client.post(url + "/comfort-7pt", headers=patient, json={
+        "patient_id": pid, "region_scores": {"前颈正中": 2}, "overall_feeling": "有点勒紧",
+    })
+    assert receipt.status_code == 200
+    with SessionLocal() as db:
+        generated = db.query(Alert).filter_by(patient_id=pid, alert_type="over_pressure_65kpa").one()
+        assert generated.device_sn == ""
+
+
+def test_mobile_contact_and_playback_receipts_require_actual_actions(client, phase1_scope, monkeypatch):
+    from datetime import datetime
+    from app.routers import patient as routes
+
+    (org, pid, sn), (_, other, _) = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    clinician = _phase1_user("doctor", org_id=org, badge=True)
+    proxy = _phase1_user("patient", patient_id=pid, device_sn=sn, relation_role="collab_family")
+    base = f"/api/v1/patient/{pid}"
+    help_url = base + "/gentle-self-help"
+    info = client.get(help_url, headers=patient).json()
+    assert info["can_call_family"] is False and info["steps"] == [] and "晓芸" not in str(info)
+    circle = client.get(f"/api/v1/family/{pid}/care-circle", headers=family).json()
+    assert not circle["automatic_call_enabled"] and not circle["invite_share_code"]
+
+    def ack(actor, action, subject=pid):
+        return client.post(help_url + "/ack", headers=actor, json={"patient_id": subject, "action": action})
+
+    for action in ("call_family", "feeling_better"):
+        result = ack(patient, action)
+        assert result.status_code == 200
+        receipt = result.json()
+        assert receipt["recorded"] is receipt["delivered"] is receipt["can_call_family"] is False
+        assert "未" in receipt["calm_receipt"] and "晓芸" not in receipt["calm_receipt"]
+    assert ack(patient, "call_family", other).status_code == 422
+    assert ack(patient, "invalid").status_code == 422
+    assert ack(family, "call_family").status_code == 403
+    assert ack(proxy, "call_family").status_code == 403
+
+    endpoint = "/api/v1/family/voice-push"
+    body = {"patient_id": pid, "content_text": "测试卡片", "audio_duration_sec": 3}
+    assert client.post(endpoint, headers=clinician, json=body).status_code == 403
+    assert client.post(endpoint, headers=family, json={**body, "content_text": "  "}).status_code == 422
+    card = client.post(endpoint, headers=family, json=body).json()
+    assert card["pushed"] and not card["external_notification_sent"]
+    url = base + f"/voice/{card['message_id']}/played"
+    for actor in (family, clinician, proxy):
+        assert client.post(url, headers=actor).status_code == 403
+    assert not client.get(base + "/home", headers=patient).json()["family_voice_card"]["is_played"]
+    monkeypatch.setattr(routes, "utc_now", lambda: datetime(2026, 12, 24, 12, 0, 0))
+    first = client.post(url, headers=patient).json()
+    assert first["played_at"] == "2026-12-24T12:00:00Z"
+    monkeypatch.setattr(routes, "utc_now", lambda: datetime(2026, 12, 24, 12, 0, 5))
+    assert client.post(url, headers=patient).json() == first
+    assert client.get(base + "/home", headers=patient).json()["family_voice_card"]["is_played"]
+
+
+def test_mobile_training_counts_only_calendar_days_and_rejects_obsolete_plans(client, phase1_scope, monkeypatch):
+    from datetime import datetime
+    from app.database import SessionLocal
+    from app.models import DailyCheckin, Prescription
+    from app.routers import hospital, patient
+
+    (org, pid, sn), _ = phase1_scope
+    actor = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    helper = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    restricted = _phase1_user("family", patient_id=pid, device_sn=sn)
+    staff = _phase1_user("nurse", org_id=org, badge=True)
+    for module in (hospital, patient):
+        monkeypatch.setattr(module, "utc_now", lambda: datetime(2027, 1, 13, 16, 3))
+    url = f"/api/v1/patient/{pid}"
+    diary = url + "/checkin"
+    before = client.get(diary, headers=actor).json()
+    body = {"patient_id": pid, "checkin_date": before["checkin_date"], "ctar_sets_completed": 2,
+            "expected_revision": before["revision"], "expected_prescription_version": 1}
+    assert client.put(diary, headers=actor, json=body).status_code == 409
+    assert client.get(diary, headers=actor).json() == before
+    with SessionLocal() as db:
+        db.add(Prescription(patient_id=pid, version_id=1, signed_by_doctor="测试", ctar_sets_per_day=2))
+        for day in ("2026-12-31", "2027-01-01", "2027-01-10", "2027-01-13"):
+            db.add(DailyCheckin(patient_id=pid, checkin_date=day, ctar_sets_completed=2))
+        db.commit()
+    assert client.post(url + "/ctar-complete", headers=staff).status_code == 403
+    assert client.put(diary, headers=restricted, json=body).status_code == 403
+    assert client.put(diary, headers=actor, json=body).status_code == 200
+    assert client.put(diary, headers=actor, json=body).status_code == 409
+    plan = client.get(url + "/ctar-plan", headers=actor).json()
+    profile = client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=staff).json()["home_adherence"]
+    history = client.get(diary + "/history?days=14", headers=helper).json()
+    for view in (plan, profile, history):
+        assert (view["start_date"], view["end_date"]) == ("2027-01-01", "2027-01-14")
+        assert view["checkin_timezone"] == "Asia/Shanghai"
+    assert [row["date"] for row in plan["calendar_14d"]] == [
+        record["checkin_date"] for record in reversed(history["records"])
+    ]
+    assert plan["streak_days"] == 2 and plan["completed_days"] == profile["days_tracked"] == 4
+    assert profile["ctar_adherence_pct"] == 100
+    old = client.get(diary, headers=helper).json()
+    with SessionLocal() as db:
+        db.add(Prescription(patient_id=pid, version_id=2, signed_by_doctor="测试", ctar_sets_per_day=3))
+        db.commit()
+    edit = {**body, "expected_revision": old["revision"], "ctar_sets_completed": 3, "lunch_done": True}
+    assert client.put(diary, headers=helper, json=edit).status_code == 409
+    assert client.get(diary, headers=actor).json() == old
+    edit["expected_prescription_version"] = 2
+    assert client.put(diary, headers=helper, json=edit).status_code == 200
+    updated = client.get(url + "/ctar-plan", headers=actor).json()
+    assert updated["version_id"] == 2 and updated["sets_completed_today"] == 3
+    assert updated["streak_days"] == updated["completed_days"] == 1
+
+
+def test_mobile_family_can_only_observe_unrecorded_main_meals(client, phase1_scope):
+    from datetime import timedelta
+    from app.database import SessionLocal
+    from app.models import Alert, DailyCheckin, MealObservation, MealObservationLink
+    from app.timeutil import cn_datetime, utc_now
+
+    (org, pid, sn), (_, foreign, other_sn) = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    limited = _phase1_user("family", patient_id=pid, device_sn=sn)
+    other = _phase1_user("family", patient_id=foreign, device_sn=other_sn, medical=True)
+    nurse = _phase1_user("nurse", org_id=org, badge=True)
+    path = f"/api/v1/patient/{pid}/checkin"
+    url = path + "/family-observations/"
+    initial = client.get(path, headers=family).json()
+    body = {"patient_id": pid, "checkin_date": initial["checkin_date"], "expected_revision": initial["revision"],
+            "effort": None, "signs": [1, 0], "helper": 2}
+    for actor in (patient, limited, other, nurse):
+        assert client.put(url + "lunch", headers=actor, json=body).status_code == 403
+    for change in ({"effort": 0}, {"helper": 1}, {"helper": "2"}, {"signs": [1, 2]}, {"signs": [1, 1]},
+                   {"patient_id": foreign}, {"request_family_followup": True}):
+        assert client.put(url + "lunch", headers=family, json={**body, **change}).status_code == 422
+    assert client.put(url + "snack", headers=family, json=body).status_code == 422
+    assert client.get(path, headers=patient).json() == initial
+
+    response = client.put(url + "lunch", headers=family, json=body)
+    assert response.status_code == 200, response.text
+    saved = client.get(path, headers=patient).json()
+    assert response.json() == {"updated": True, **saved}
+    entry = saved["meal_entries"]["lunch"]
+    assert entry["helper"] == 2 and entry["effort"] is None and entry["signs"] == [0, 1]
+    assert "family_followup" not in entry and "recorded_by_user_id" not in entry
+    assert "meal_entries" not in client.get(path, headers=limited).json()
+    assert client.get(f"/api/v1/hospital/patients/{pid}/profile", headers=nurse).json()["today_checkin"] == saved
+    assert client.put(url + "dinner", headers=family, json=body).status_code == 409
+    body["expected_revision"] = saved["revision"]
+    assert client.put(url + "lunch", headers=family, json=body).status_code == 409
+    with SessionLocal() as db:
+        assert db.query(Alert).filter_by(patient_id=pid).count() == 0
+        item = db.get(MealObservation, entry["entry_id"])
+        assert db.get(MealObservationLink, item.id).source == "family"
+        assert item.recorded_by_user_id == client.get("/api/v1/auth/me", headers=family).json()["user"]["id"]
+        today = cn_datetime(utc_now()).date()
+        for age in (29, 30):
+            db.add(DailyCheckin(patient_id=pid, checkin_date=(today - timedelta(days=age)).isoformat(), lunch_done=True))
+        db.commit()
+    history = client.get(path + "/history?days=30", headers=family).json()
+    assert len(history["records"]) == 2 and history["records"][-1]["checkin_date"] == history["start_date"]
+    assert len(client.get(path + "/history?days=14", headers=patient).json()["records"]) == 1
+
+    confirmed = client.put(path + "/meals/lunch", headers=patient, json={**body, "effort": 1, "helper": 0})
+    assert confirmed.json()["meal_entries"]["lunch"]["helper"] == 0
+    body["expected_revision"] = confirmed.json()["revision"]
+    assert client.put(url + "lunch", headers=family, json=body).status_code == 409
+    legacy = client.put(path, headers=patient, json={"patient_id": pid, "dinner_done": True}).json()
+    body["expected_revision"] = legacy["revision"]
+    assert client.put(url + "dinner", headers=family, json=body).status_code == 409
+    assert set(client.get(path, headers=family).json()["meal_entries"]) == {"lunch"}
+
+
+def test_mobile_meal_followup_is_opt_in_and_does_not_generate_a_clinical_ticket(client, phase1_scope):
+    from app.database import SessionLocal
+    from app.models import Alert
+    (org, pid, sn), (_, other, other_sn) = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    restricted = _phase1_user("family", patient_id=pid, device_sn=sn)
+    nurse = _phase1_user("nurse", org_id=org, badge=True)
+    foreign = _phase1_user("family", patient_id=other, device_sn=other_sn, medical=True)
+    path = f"/api/v1/patient/{pid}/checkin"
+
+    def read():
+        return client.get(path, headers=patient).json()
+
+    def write(signs, request=False):
+        current = read()
+        return client.put(path + "/meals/lunch", headers=patient, json={
+            "patient_id": pid, "checkin_date": current["checkin_date"], "expected_revision": current["revision"],
+            "helper": 0, "effort": 1, "signs": signs, "request_family_followup": request,
+        })
+
+    assert write([1], True).status_code == 409
+    assert not read()["has_record"]
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True, display_name="测试家属甲")
+    second = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    assert write([1], "true").status_code == 422
+    assert "family_followup" not in write([1]).json()["meal_entries"]["lunch"]
+    family_url = f"/api/v1/family/{pid}"
+    assert not client.get(family_url + "/alerts", headers=family).json()["alerts"]
+    ack = write([1], True).json()
+    request = ack["meal_entries"]["lunch"]["family_followup"]
+    aid = request["alert_id"]
+    assert request == {"alert_id": aid, "status": "PENDING", "claimed_at_iso": None, "resolved_at_iso": None}
+    assert write([1], True).json() == ack
+    changed = write([2], True).json()
+    assert changed["meal_entries"]["lunch"]["family_followup"] == request
+    with SessionLocal() as db:
+        assert db.query(Alert).filter_by(patient_id=pid).count() == 1
+    data = client.get(family_url + "/alerts?open_only=true", headers=family).json()
+    assert data["pending_total"] == len(data["alerts"]) == 1 and not data["golden_three_steps"]
+    row = data["alerts"][0]
+    assert (row["checkin_date"], row["meal_slot"], row["alert_type"]) == (ack["checkin_date"], "lunch", "meal_followup")
+    assert row["severity"] == "info"
+    assert client.get(family_url + "/followup-and-chat", headers=family).json()["portable_summary_14d"]["total_alerts"] == 0
+    hospital = "/api/v1/hospital"
+    assert client.get(hospital + "/triage", headers=nurse).json()["kpi"]["pending_review_total"] == 0
+    tickets = hospital + "/mdt-tickets"
+    assert client.get(tickets, headers=nurse).json()["tickets"] == []
+    assert client.get(f"{tickets}/{aid}/messages", headers=nurse).status_code == 404
+    assert client.post(f"{tickets}/{aid}/reply", headers=nurse, json={"reply_text": "测试"}).status_code == 404
+    action = f"/api/v1/family/alerts/{aid}/action"
+    claim = {"patient_id": pid, "action": "claim"}
+    for actor in (patient, restricted, foreign, nurse):
+        assert client.post(action, headers=actor, json=claim).status_code == 403
+    assert not client.post(action, headers=family, json=claim).json()["locked_by_other"]
+    assert client.post(action, headers=second, json=claim).json()["locked_by_other"]
+    in_progress = read()["meal_entries"]["lunch"]["family_followup"]
+    assert in_progress["status"] == "CLAIMED" and in_progress["claimed_at_iso"].endswith("Z")
+    resolve = {"patient_id": pid, "action": "resolve", "resolution_note": "仅家属侧提供的跟进说明"}
+    assert client.post(action, headers=second, json=resolve).status_code == 409
+    assert client.post(action, headers=family, json=resolve).json()["resolved"]
+    done = read()
+    receipt = done["meal_entries"]["lunch"]["family_followup"]
+    assert receipt["status"] == "RESOLVED" and receipt["resolved_at_iso"].endswith("Z")
+    assert "测试家属甲" not in str(done) and resolve["resolution_note"] not in str(done)
+    assert client.get(path + "/history", headers=family).json()["records"][0] == done
+    assert client.get(f"{hospital}/patients/{pid}/profile", headers=nurse).json()["today_checkin"] == done
+    assert write([0], True).json()["meal_entries"]["lunch"]["family_followup"] == receipt
+    assert not client.get(family_url + "/alerts?open_only=true", headers=family).json()["alerts"]
+
+
+def test_mobile_meal_followup_withdrawal_and_concurrent_request(client, phase1_scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.database import SessionLocal
+    from app.models import Alert, MealObservationLink
+
+    (_, pid, sn), _ = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    viewer = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True, relation_role="viewer")
+    path = f"/api/v1/patient/{pid}/checkin"
+    reminders = f"/api/v1/family/{pid}/alerts"
+    admin = _phase1_user("admin")
+    before = client.get("/api/v1/admin/overview", headers=admin).json()["open_alerts"]
+    initial = client.get(path, headers=patient).json()
+    gate = Barrier(2, timeout=8)
+
+    def submit(_):
+        gate.wait()
+        return client.put(path + "/meals/lunch", headers=patient, json={
+            "patient_id": pid, "checkin_date": initial["checkin_date"], "expected_revision": initial["revision"],
+            "helper": 0, "effort": 0, "signs": [2], "request_family_followup": True,
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(submit, range(2)))
+    assert sorted(r.status_code for r in results) == [200, 409]
+    winner = next(r.json() for r in results if r.status_code == 200)
+    assert {"updated": True, **client.get(path, headers=patient).json()} == winner
+    assert client.get("/api/v1/admin/overview", headers=admin).json()["open_alerts"] == before
+    assert client.get(reminders, headers=family).json()["pending_total"] == 1
+    aid = winner["meal_entries"]["lunch"]["family_followup"]["alert_id"]
+    action = f"/api/v1/family/alerts/{aid}/action"
+    claim = {"patient_id": pid, "action": "claim"}
+    assert client.post(action, headers=viewer, json=claim).status_code == 403
+    assert client.post(action, headers=family, json=claim).json()["status"] == "CLAIMED"
+    cancel = {"patient_id": pid, "checkin_date": initial["checkin_date"],
+              "expected_revision": winner["revision"], "lunch_done": False}
+    assert client.put(path, headers=patient, json=cancel).status_code == 409
+    cancel["expected_revision"] = client.get(path, headers=patient).json()["revision"]
+    result = client.put(path, headers=patient, json=cancel)
+    assert result.status_code == 200 and result.json()["meal_entries"] == {}
+    assert not client.get(reminders + "?open_only=true", headers=family).json()["alerts"]
+    assert client.get(reminders, headers=family).json()["alerts"][0]["status"] == "CLOSED"
+    for operation in ("claim", "resolve"):
+        assert client.post(action, headers=family, json={**claim, "action": operation}).status_code == 409
+    legacy = client.put(path, headers=patient, json={"patient_id": pid, "lunch_done": True})
+    assert legacy.json()["meal_entries"] == {}
+    with SessionLocal() as db:
+        assert db.query(Alert).filter_by(patient_id=pid).one().workflow_stage == "CLOSED"
+        assert db.query(MealObservationLink).filter_by(alert_id=aid).count() == 1
+
+
+def test_mobile_meal_receipt_stays_on_the_same_day_and_preserves_existing_alerts(client, phase1_scope, monkeypatch):
+    from datetime import datetime, timedelta
+    from uuid import uuid4
+    from app.database import SessionLocal
+    from app.models import Alert
+    from app.routers import patient as routes
+
+    (_, pid, sn), _ = phase1_scope
+    patient = _phase1_user("patient", patient_id=pid, device_sn=sn)
+    family = _phase1_user("family", patient_id=pid, device_sn=sn, medical=True)
+    path = f"/api/v1/patient/{pid}/checkin"
+    now = datetime(2026, 12, 24, 15, 59, 59, 990000)
+    monkeypatch.setattr(routes, "utc_now", lambda: now)
+    with SessionLocal() as db:
+        db.add(Alert(patient_id=pid, alert_code=uuid4().hex, device_sn=sn, alert_type="wet_voice_aspiration",
+                     title_family="设备提醒", title_doctor="测试", detail_text="测试", created_at=now - timedelta(hours=1)))
+        db.commit()
+    today = client.get(path, headers=patient).json()
+    body = {"patient_id": pid, "checkin_date": today["checkin_date"], "expected_revision": today["revision"],
+            "effort": 1, "signs": [0], "helper": 1, "request_family_followup": True}
+    saved = client.put(path + "/meals/dinner", headers=patient, json=body).json()
+    assert saved == {"updated": True, **client.get(path, headers=patient).json()}
+    assert saved["meal_entries"]["dinner"]["recorded_at_iso"] == "2026-12-24T15:59:59Z"
+    assert saved["checkin_date"] == "2026-12-24"
+    dashboard = client.get(f"/api/v1/family/{pid}/dashboard", headers=family).json()
+    assert dashboard["active_alert"]["alert_type"] == "wet_voice_aspiration"
+    mixed = client.get(f"/api/v1/family/{pid}/alerts", headers=family).json()
+    assert mixed["pending_total"] == 2 and not mixed["golden_three_steps"] and not mixed["prohibition_badge"]
+    now += timedelta(milliseconds=20)
+    assert client.put(path + "/meals/dinner", headers=patient, json={**body, "expected_revision": saved["revision"]}).status_code == 409
+    assert not client.get(path, headers=patient).json()["has_record"]
+    assert client.get(path + "/history", headers=patient).json()["records"][0]["revision"] == saved["revision"]

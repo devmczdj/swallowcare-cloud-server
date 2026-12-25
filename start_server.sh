@@ -9,6 +9,7 @@
 #   ./start_server.sh --test           # 运行后端全量端到端自动化测试 (pytest)
 #   ./start_server.sh --simulate       # 模拟 PC 上位机向已启动的本地服务推送一次完整吞咽数据包
 #   PORT=8080 ./start_server.sh        # 指定端口启动
+#   SWALLOWCARE_PYTHON=python3.12 ./start_server.sh --setup  # 首次创建环境时指定解释器
 # ==============================================================================
 
 set -euo pipefail
@@ -23,14 +24,33 @@ VENV_UVICORN="${VENV_DIR}/bin/uvicorn"
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
 
+supports_backend() {
+  "$1" -I -c 'import sys; from hashlib import scrypt; sys.exit(sys.version_info < (3, 9))' 2>/dev/null
+}
+
 ensure_venv() {
-  if [[ ! -x "${VENV_PYTHON}" ]]; then
-    echo "[初始化] 未检测到虚拟环境 ${VENV_DIR}，正在使用 python3 创建并安装依赖..."
-    python3 -m venv "${VENV_DIR}"
-    "${VENV_PYTHON}" -m pip install --upgrade pip
-    "${VENV_PYTHON}" -m pip install -r "${BACKEND_DIR}/requirements.txt"
-    echo "[完成] 后端虚拟环境初始化成功。"
+  if [[ -e "${VENV_DIR}" || -L "${VENV_DIR}" ]]; then
+    if ! supports_backend "${VENV_PYTHON}"; then
+      echo "现有 backend/.venv 缺少可用的 Python 3.9+ 或 hashlib.scrypt。已保留原环境。请备份并移走它，再运行 ./start_server.sh --setup。" >&2
+      return 1
+    fi
+    return 0
   fi
+
+  local interpreter="${SWALLOWCARE_PYTHON:-python3}"
+  # Some macOS system Pythons lack scrypt. Only look for locally installed alternatives.
+  if [[ -z "${SWALLOWCARE_PYTHON:-}" ]] && ! supports_backend "${interpreter}" && command -v uv >/dev/null; then
+    interpreter="$(uv python find --system --no-python-downloads '>=3.11' 2>/dev/null || true)"
+  fi
+  if ! supports_backend "${interpreter}"; then
+    echo "需要带 hashlib.scrypt 的 Python 3.9+。可用 SWALLOWCARE_PYTHON=python3.12 ./start_server.sh --setup 指定已安装的解释器。" >&2
+    return 1
+  fi
+  echo "[初始化] 使用 ${interpreter} 创建 ${VENV_DIR} 并安装依赖..."
+  "${interpreter}" -m venv "${VENV_DIR}"
+  "${VENV_PYTHON}" -m pip install --upgrade pip
+  "${VENV_PYTHON}" -m pip install -r "${BACKEND_DIR}/requirements.txt"
+  echo "[完成] 后端虚拟环境初始化成功。"
 }
 
 clinical_seed_allowed() {

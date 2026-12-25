@@ -1,3 +1,9 @@
+import { normalizeFollowup, validDay, type FollowupPlan } from "./followups.ts"
+import {
+  readHomeAdherence,
+  readHomeCheckin,
+  type HomeCheckin,
+} from "./home-checkin.ts"
 import { formatBeijingDateTime } from "./dashboard-data.ts"
 import {
   AuthExpiredError,
@@ -18,6 +24,7 @@ export type MdtStageFilter =
   "ALL" | "WAIT_SLP" | "WAIT_DOCTOR" | "WAIT_NURSE" | "CLOSED"
 
 export type TriagePatient = {
+  followup: FollowupPlan | null
   patientId: number
   patientCode: string
   maskedName: string
@@ -64,6 +71,7 @@ export type TriageClinician = {
 }
 
 export type TriagePayload = {
+  hasFollowups: boolean
   clinician: TriageClinician
   piiDesensitizationEnabled: boolean
   kpi: TriageKpi
@@ -270,11 +278,8 @@ export type PatientProfile = {
     EAT_10: ClinicalScaleItem[]
     COMFORT_7PT: ClinicalScaleItem[]
   }
-  homeAdherence: {
-    daysTracked: number
-    ctarAdherencePct: number
-    oralHygieneRatePct: number
-  }
+  todayCheckin: HomeCheckin | null
+  homeAdherence: ReturnType<typeof readHomeAdherence>
   prescriptionHistory: PrescriptionHistoryItem[]
   sessionHistory: SessionHistoryItem[]
 }
@@ -301,7 +306,20 @@ export type MdtTicketItem = {
   createdAt: string
 }
 
+export type TicketPagination = {
+  page: number
+  pageSize: number
+  matchingTotal: number
+  snapshotId: number
+  byPatient: Array<{
+    patientId: number
+    pendingTotal: number
+    pendingHighRisk: number
+  }>
+}
+
 export type MdtTicketsPayload = {
+  pagination: TicketPagination | null
   total: number
   pendingTotal: number
   pendingHighRisk: number
@@ -378,6 +396,8 @@ export type WaveformReviewResult = {
 }
 
 export type TicketReplyPayload = {
+  patient_id: number
+  client_message_id: string
   reply_text: string
   close_ticket: boolean
 }
@@ -386,6 +406,42 @@ export type TicketReplyResult = {
   replied: boolean
   ticketStatus: string
   workflowStage: string
+}
+
+type TicketState = Pick<MdtTicketItem, "status" | "workflowStage">
+
+export type TicketMessage = {
+  id: number
+  isReply: boolean
+  role: string
+  content: string
+  createdAt: string
+}
+
+export type TicketConversation = TicketState & {
+  messages: TicketMessage[]
+  before: number | null
+}
+
+export function canReplyToTicket(ticket: TicketState) {
+  return (
+    ticket.workflowStage !== "CLOSED" &&
+    ["PENDING", "CLAIMED"].includes(ticket.status)
+  )
+}
+
+export function ticketStage(
+  ticket: TicketState
+): ReturnType<typeof formatMdtStage> {
+  if (ticket.workflowStage === "CLOSED" || canReplyToTicket(ticket))
+    return formatMdtStage(ticket.workflowStage)
+  return {
+    label:
+      ticket.status === "RESOLVED"
+        ? translate("已处理")
+        : translate("仅供查阅"),
+    tone: "outline",
+  }
 }
 
 export type TriageSortKey =
@@ -470,22 +526,6 @@ export function formatClinicalRole(role: string): string {
     family: translate("家属"),
   }
   return map[role] ?? role
-}
-
-export function defaultFollowupDateTime(daysAhead = 7): string {
-  const target = new Date(Date.now() + daysAhead * 86_400_000)
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(target)
-  const map = Object.fromEntries(
-    parts
-      .filter((part) => part.type !== "literal")
-      .map((part) => [part.type, part.value])
-  )
-  return `${map.year ?? "2026"}-${map.month ?? "12"}-${map.day ?? "18"} 09:00`
 }
 
 export function classifyTriageBucket(
@@ -616,27 +656,81 @@ export function sortTriagePatients(
   })
 }
 
+function searchKey(text: string): string {
+  return text.normalize("NFKC").toLowerCase().trim()
+}
+
 export function searchClinicalPatients(
   patients: TriagePatient[],
   query: string
 ): TriagePatient[] {
-  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const tokens = searchKey(query)
+    .replace(/(^|\s)(i{1,3}|iv)\s+级(?=\s|$)/g, "$1$2级")
+    .split(/\s+/)
+    .filter(Boolean)
   if (!tokens.length) return patients
+  const grades: string[] = []
+  const codes: string[] = []
+  const terms: string[] = []
+  for (const token of tokens) {
+    const grade = /^(i{1,3}|iv)级?$/.exec(token)
+    if (grade) grades.push(grade[1])
+    else if (token.startsWith("#")) codes.push(token)
+    else terms.push(token)
+  }
   return patients.filter((patient) => {
-    const haystack = [
-      patient.patientCode,
-      patient.maskedName,
-      patient.diagnosis,
-      patient.deviceSn,
-      patient.hospitalName,
-      patient.mdtGroup,
-      patient.workstationId,
-      patient.currentGrade,
-    ]
-      .join(" ")
-      .toLowerCase()
-    return tokens.every((token) => haystack.includes(token))
+    if (grades.some((g) => g !== patient.currentGrade.toLowerCase()))
+      return false
+    if (codes.some((c) => !searchKey(patient.patientCode).includes(c)))
+      return false
+    if (!terms.length) return true
+    // Only match fields visible to the current user, including the translated diagnosis.
+    const haystack = searchKey(
+      [
+        patient.patientCode,
+        patient.maskedName,
+        patient.diagnosis,
+        translate(patient.diagnosis),
+        patient.deviceSn,
+        patient.hospitalName,
+        patient.mdtGroup,
+        patient.workstationId,
+      ].join(" ")
+    )
+    return terms.every((term) => haystack.includes(term))
   })
+}
+
+export type PatientSearchFilter = {
+  grade: string
+  pendingOnly: boolean
+}
+
+export function patientSearchResults(
+  pool: TriagePatient[],
+  query: string,
+  recentIds: number[],
+  filters: PatientSearchFilter
+) {
+  const matches = searchClinicalPatients(pool, query).filter(
+    (patient) =>
+      (!filters.grade || patient.currentGrade === filters.grade) &&
+      (!filters.pendingOnly || patient.pendingTickets > 0)
+  )
+  const key = searchKey(query).replace(/^#/, "")
+  if (key) {
+    // An exact patient ID precedes a partial ID or a coincidental device match.
+    const exact = matches.findIndex(
+      (p) => searchKey(p.patientCode).replace(/^#/, "") === key
+    )
+    if (exact > 0) matches.unshift(...matches.splice(exact, 1))
+    return matches
+  }
+  const recentSet = new Set(recentIds)
+  const recent = [...recentSet]
+    .map((id) => matches.find((p) => p.patientId === id))
+    .filter((p): p is TriagePatient => Boolean(p))
+  return [...recent, ...matches.filter((p) => !recentSet.has(p.patientId))]
 }
 
 export function filterTriagePatients(
@@ -873,6 +967,14 @@ export function clearSessionClinicalState(): void {
   }
 }
 
+export function clearRecentPatientIds(): void {
+  try {
+    sessionStorage.removeItem(RECENT_PATIENTS_KEY)
+  } catch {
+    // The caller still clears the in-memory history when storage is disabled.
+  }
+}
+
 export function readRecentPatientIds(max = 5): number[] {
   if (typeof sessionStorage === "undefined") return []
   try {
@@ -1018,6 +1120,7 @@ function normalizeTriagePatient(
   const patientId = numberOrNull(item.patient_id ?? item.patientId)
   if (patientId === null) return null
   return {
+    followup: normalizeFollowup(item.followup),
     patientId: Math.round(patientId),
     patientCode: text(item.patient_code ?? item.patientCode, `#${patientId}`),
     maskedName: text(item.masked_name ?? item.maskedName, translate("未登记")),
@@ -1082,9 +1185,12 @@ function normalizeTriagePatient(
 
 export async function fetchTriage(token: string): Promise<TriagePayload> {
   const payload = await requestJson(
-    "/api/v1/hospital/triage?daily_monitoring=true",
+    "/api/v1/hospital/triage?daily_monitoring=true&include_followups=true",
     {
       token,
+      expiredOnForbidden: translate(
+        "当前账号无临床工作台访问权限，已退出登录。"
+      ),
       cache: "no-store",
     }
   )
@@ -1109,6 +1215,9 @@ export async function fetchTriage(token: string): Promise<TriagePayload> {
       .filter(isRecord)
       .map(normalizeTriagePatient)
       .filter((item): item is TriagePatient => Boolean(item)),
+    hasFollowups:
+      payload.followup_timezone === "Asia/Shanghai" &&
+      validDay(payload.monitoring_date),
     monitoringDate: text(payload.monitoring_date),
   }
 }
@@ -1244,10 +1353,10 @@ export async function fetchPatientProfile(
     throw new Error(translate("患者临床档案格式不正确。"))
   }
   const p = payload.patient
+  if (p.patient_id !== patientId) {
+    throw new Error(translate("患者档案编号不一致，请重新打开病历。"))
+  }
   const scalesRaw = isRecord(payload.five_scales) ? payload.five_scales : {}
-  const adherenceRaw = isRecord(payload.home_adherence)
-    ? payload.home_adherence
-    : {}
   const rxListRaw = Array.isArray(payload.prescription_history)
     ? payload.prescription_history
     : []
@@ -1256,7 +1365,7 @@ export async function fetchPatientProfile(
     : []
   return {
     patient: {
-      patientId: Math.round(number(p.patient_id, patientId)),
+      patientId,
       patientCode: text(p.patient_code, `#${patientId}`),
       maskedName: text(p.masked_name, translate("未登记")),
       gender: text(p.gender, "—"),
@@ -1273,11 +1382,8 @@ export async function fetchPatientProfile(
       EAT_10: normalizeScaleList(scalesRaw.EAT_10),
       COMFORT_7PT: normalizeScaleList(scalesRaw.COMFORT_7PT),
     },
-    homeAdherence: {
-      daysTracked: Math.round(number(adherenceRaw.days_tracked)),
-      ctarAdherencePct: number(adherenceRaw.ctar_adherence_pct),
-      oralHygieneRatePct: number(adherenceRaw.oral_hygiene_rate_pct),
-    },
+    todayCheckin: readHomeCheckin(payload.today_checkin, patientId),
+    homeAdherence: readHomeAdherence(payload.home_adherence),
     prescriptionHistory: rxListRaw.filter(isRecord).map((rx) => ({
       versionId: Math.round(number(rx.version_id, 1)),
       iddsiLiquid: text(rx.iddsi_liquid, "—"),
@@ -1588,17 +1694,121 @@ export async function issuePrescription(
   }
 }
 
+export function scopedTicketQueue(
+  payload: MdtTicketsPayload,
+  patients: TriagePatient[],
+  locationId: string
+) {
+  if (locationId === "all") return payload
+  const tickets = filterTicketsByLocation(payload.tickets, patients, locationId)
+  const allowed = new Set(patients.map((p) => p.patientId))
+  const counts = payload.pagination?.byPatient.filter((row) =>
+    allowed.has(row.patientId)
+  )
+  const pending = tickets.filter(canReplyToTicket)
+  return {
+    ...payload,
+    tickets,
+    pendingTotal: counts
+      ? counts.reduce((sum, row) => sum + row.pendingTotal, 0)
+      : pending.length,
+    pendingHighRisk: counts
+      ? counts.reduce((sum, row) => sum + row.pendingHighRisk, 0)
+      : pending.filter(
+          (t) =>
+            t.alertType === "wet_voice_aspiration" &&
+            (t.reviewAlertLevel === "red" || t.severity === "high")
+        ).length,
+  }
+}
+
 export async function fetchMdtTickets(
   token: string,
   stage?: Exclude<MdtStageFilter, "ALL">
 ): Promise<MdtTicketsPayload> {
-  const url = stage
-    ? `/api/v1/hospital/mdt-tickets?stage=${encodeURIComponent(stage)}`
-    : "/api/v1/hospital/mdt-tickets"
-  const payload = await requestJson(url, { token, cache: "no-store" })
-  if (!isRecord(payload)) throw new Error(translate("MDT 工单列表格式不正确。"))
-  const rows = Array.isArray(payload.tickets) ? payload.tickets : []
+  const params = new URLSearchParams({ include_pagination: "true" })
+  if (stage) params.set("stage", stage)
+  return readTickets(token, "/api/v1/hospital/mdt-tickets?" + params.toString())
+}
+
+export async function queryTicketPage(
+  token: string,
+  body: string
+): Promise<PaginationSlice<MdtTicketItem>> {
+  const payload = await readTickets(
+    token,
+    "/api/v1/hospital/mdt-tickets/query",
+    body
+  )
+  if (!payload.pagination)
+    throw new Error(translate("MDT 工单列表格式不正确。"))
+  const { page, pageSize, matchingTotal: total } = payload.pagination
+  const offset = (page - 1) * pageSize
   return {
+    page,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    start: total ? offset + 1 : 0,
+    end: offset + payload.tickets.length,
+    pageItems: payload.tickets,
+  }
+}
+
+async function readTickets(
+  token: string,
+  url: string,
+  body?: string
+): Promise<MdtTicketsPayload> {
+  const payload = await requestJson(url, {
+    token,
+    cache: "no-store",
+    ...(body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        }
+      : {}),
+    expiredOnForbidden: translate("当前账号无临床工作台访问权限，已退出登录。"),
+  })
+  if (!isRecord(payload) || !Array.isArray(payload.tickets))
+    throw new Error(translate("MDT 工单列表格式不正确。"))
+  const rows = payload.tickets
+  const meta = payload.pagination
+  let pagination: TicketPagination | null = null
+  if (isRecord(meta)) {
+    const page = number(meta.page),
+      pageSize = number(meta.page_size),
+      matchingTotal = number(meta.matching_total, -1),
+      snapshotId = number(meta.snapshot_id, -1)
+    if (
+      ![page, pageSize, matchingTotal, snapshotId].every(
+        Number.isSafeInteger
+      ) ||
+      page < 1 ||
+      pageSize < 1 ||
+      matchingTotal < 0 ||
+      snapshotId < 0 ||
+      rows.length > pageSize
+    ) {
+      throw new Error(translate("MDT 工单列表格式不正确。"))
+    }
+    pagination = {
+      page,
+      pageSize,
+      matchingTotal,
+      snapshotId,
+      byPatient: Array.isArray(meta.by_patient)
+        ? meta.by_patient.filter(isRecord).map((row) => ({
+            patientId: number(row.patient_id),
+            pendingTotal: number(row.pending_total),
+            pendingHighRisk: number(row.pending_high_risk),
+          }))
+        : [],
+    }
+  }
+  return {
+    pagination,
     total: Math.round(number(payload.total)),
     pendingTotal: Math.round(number(payload.pending_total)),
     pendingHighRisk: Math.round(number(payload.pending_high_risk)),
@@ -1626,6 +1836,65 @@ export async function fetchMdtTickets(
   }
 }
 
+export async function fetchTicketMessages(
+  token: string,
+  patientId: number,
+  alertId: number,
+  before?: number
+): Promise<TicketConversation | null> {
+  const suffix = before ? "?before_message_id=" + before : ""
+  const payload = await requestJson(
+    `/api/v1/hospital/mdt-tickets/${alertId}/messages` + suffix,
+    { token, cache: "no-store", allowNotFound: before === undefined }
+  )
+  if (payload === null) return null
+  const invalid = () =>
+    new Error(translate("回访记录与当前工单不一致，请刷新。"))
+  if (
+    !isRecord(payload) ||
+    payload.alert_id !== alertId ||
+    payload.patient_id !== patientId ||
+    !Array.isArray(payload.messages) ||
+    typeof payload.ticket_status !== "string" ||
+    typeof payload.workflow_stage !== "string"
+  )
+    throw invalid()
+  const ids = new Set<number>()
+  const messages = payload.messages.map((raw): TicketMessage => {
+    if (
+      !isRecord(raw) ||
+      typeof raw.message_id !== "number" ||
+      !Number.isSafeInteger(raw.message_id) ||
+      raw.message_id <= 0 ||
+      ids.has(raw.message_id) ||
+      raw.message_id === before ||
+      typeof raw.is_reply !== "boolean" ||
+      typeof raw.content_text !== "string"
+    )
+      throw invalid()
+    ids.add(raw.message_id)
+    return {
+      id: raw.message_id,
+      isReply: raw.is_reply,
+      role: text(raw.sender_role),
+      content: raw.content_text,
+      createdAt: formatBeijingDateTime(text(raw.created_at_iso, "—")),
+    }
+  })
+  const cursor = payload.next_before_message_id
+  if (
+    cursor !== null &&
+    (typeof cursor !== "number" || cursor !== messages[0]?.id)
+  )
+    throw invalid()
+  return {
+    messages,
+    before: cursor,
+    status: payload.ticket_status,
+    workflowStage: payload.workflow_stage,
+  }
+}
+
 export async function replyMdtTicket(
   token: string,
   alertId: number,
@@ -1639,7 +1908,22 @@ export async function replyMdtTicket(
       body: JSON.stringify(body),
     }
   )
-  if (!isRecord(payload)) throw new Error(translate("工单回复返回格式不正确。"))
+  if (
+    !isRecord(payload) ||
+    payload.replied !== true ||
+    payload.synced_to_family_28 !== true ||
+    payload.patient_id !== body.patient_id ||
+    payload.alert_id !== alertId ||
+    typeof payload.message_id !== "number" ||
+    !Number.isSafeInteger(payload.message_id) ||
+    payload.message_id <= 0 ||
+    typeof payload.replayed !== "boolean" ||
+    typeof payload.ticket_status !== "string" ||
+    typeof payload.workflow_stage !== "string" ||
+    (body.close_ticket && payload.workflow_stage !== "CLOSED")
+  ) {
+    throw new Error(translate("未能确认发送结果，请核对回访记录。"))
+  }
   return {
     replied: boolean(payload.replied),
     ticketStatus: text(payload.ticket_status),
@@ -1649,7 +1933,7 @@ export async function replyMdtTicket(
 
 export function formatLocalizedCtarSummary(summary: string): string {
   const match = summary.match(
-    /^每日\s*(\d+)\s*组\s*×\s*(\d+)\s*次（保持\s*(\d+)s）$/
+    /^(?:每日\s*)?(\d+)\s*组\s*×\s*(\d+)\s*次[（(](?:保持\s*)?(\d+)s[）)]$/
   )
   if (!match) return summary
   return translate("每日 {{sets}} 组 × {{reps}} 次（保持 {{sec}}s）", {

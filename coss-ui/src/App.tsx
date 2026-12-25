@@ -9,11 +9,16 @@ import {
   X,
 } from "lucide-react"
 
+import { GlobalPatientSearchDialog } from "@/components/clinical-patient-search"
+import { ClinicalFollowups } from "@/components/clinical-followups"
+import { initialFollowupView } from "@/lib/followups"
 import { AccountMenu } from "@/components/account-menu"
-import { GuideDialog, LoginDialog } from "@/components/app-dialogs"
+import { SiteRegistration } from "@/components/site-registration"
+import { GuideDialog } from "@/components/app-dialogs"
 import {
-  GlobalPatientSearchDialog,
+  AppSwitcherMenu,
   LocationPickerDialog,
+  LocationTriggerButton,
   ResearchExportDialog,
 } from "@/components/clinical-command-bar"
 import {
@@ -28,7 +33,6 @@ import {
 import {
   DashboardErrorGate,
   DashboardLoadingGate,
-  LoginGate,
 } from "@/components/dashboard-gate"
 import {
   DevicesPage,
@@ -71,6 +75,7 @@ import {
   SheetPopup,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { SwallowLabLogo } from "@/components/swallowlab-logo"
 import {
   Tooltip,
   TooltipPopup,
@@ -79,11 +84,11 @@ import {
 } from "@/components/ui/tooltip"
 import {
   buildClinicalLocations,
-  clearSessionClinicalState,
+  clearRecentPatientIds,
   fetchMdtTickets,
   fetchTriage,
   filterPatientsByLocation,
-  filterTicketsByLocation,
+  scopedTicketQueue,
   isLocationRemembered,
   readRecentPatientIds,
   readStoredLocation,
@@ -101,10 +106,7 @@ import { startActivityRefresh } from "@/lib/activity-refresh"
 import { translate, normalizeLocale } from "@/i18n"
 import {
   AuthExpiredError,
-  clearStoredAuth,
   fetchLiveDashboard,
-  readStoredAuth,
-  storeAuth,
   type AuthSession,
 } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
@@ -112,6 +114,7 @@ import { cn } from "@/lib/utils"
 const VIEW_TITLES: Record<ViewId, string> = {
   triage: translate("临床分诊"),
   tickets: translate("MDT 工单"),
+  followups: translate("复诊日程"),
   overview: translate("数据总览"),
   devices: translate("设备管理"),
   reports: translate("评估报告"),
@@ -123,15 +126,16 @@ const SIDEBAR_KEY = "swallowcare.cossUi.sidebarCollapsed"
 const VIEW_IDS: ViewId[] = [
   "triage",
   "tickets",
+  "followups",
   "overview",
   "devices",
   "reports",
   "raw",
   "members",
 ]
-const CLINICAL_VIEWS = new Set<ViewId>(["triage", "tickets"])
+const CLINICAL_VIEWS = new Set<ViewId>(["triage", "tickets", "followups"])
 
-type SyncState = "signed-out" | "syncing" | "live" | "error"
+type SyncState = "syncing" | "live" | "error"
 type Notice = { message: string; tone: "default" | "error" }
 
 function requestedViewFromUrl(
@@ -192,21 +196,28 @@ function initialSidebarState(): boolean {
   return window.innerWidth < 1280
 }
 
-export function App() {
-  const [initialAuth] = useState<AuthSession | null>(() => readStoredAuth())
-  const [auth, setAuth] = useState<AuthSession | null>(initialAuth)
+type WorkspaceProps = {
+  auth: AuthSession
+  freshLogin: boolean
+  onExit: (notice: Notice) => void
+}
+
+export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
   const [view, setView] = useState<ViewId>(() =>
-    resolveViewForRole(initialAuth?.user.role ?? null, requestedViewFromUrl())
+    resolveViewForRole(auth.user.role, requestedViewFromUrl())
   )
   const [scopeId, setScopeId] = useState(initialScope)
+  const [followupView, setFollowupView] = useState(initialFollowupView)
   const [locationId, setLocationId] = useState(() =>
-    readStoredLocation(initialAuth?.user.username)
+    readStoredLocation(auth.user.username)
   )
   const [locationRemembered, setLocationRemembered] = useState(() =>
-    isLocationRemembered(initialAuth?.user.username)
+    isLocationRemembered(auth.user.username)
   )
   const [locationDialogOpen, setLocationDialogOpen] = useState(false)
-  const [pendingLocationPrompt, setPendingLocationPrompt] = useState(false)
+  const [pendingLocationPrompt, setPendingLocationPrompt] = useState(
+    freshLogin && !locationRemembered
+  )
   const [researchExportOpen, setResearchExportOpen] = useState(false)
   const [recentPatientIds, setRecentPatientIds] = useState<number[]>(() =>
     readRecentPatientIds(5)
@@ -216,18 +227,17 @@ export function App() {
   const [data, setData] = useState<DashboardData>(EMPTY_DASHBOARD)
   const [triage, setTriage] = useState<TriagePayload | null>(null)
   const [tickets, setTickets] = useState<MdtTicketsPayload | null>(null)
-  const [syncState, setSyncState] = useState<SyncState>(
-    initialAuth ? "syncing" : "signed-out"
-  )
+  const [syncState, setSyncState] = useState<SyncState>("syncing")
   const [syncError, setSyncError] = useState<string | null>(null)
   const [selectedReportId, setSelectedReportId] = useState<string | null>(
     initialReportId
   )
   const [selectedPatientId, setSelectedPatientId] = useState<number | null>(
-    initialPatientId
+    () => (freshLogin ? null : initialPatientId())
   )
-  const [patientSection, setPatientSection] =
-    useState<ChartSection>(initialChartSection)
+  const [patientSection, setPatientSection] = useState<ChartSection>(() =>
+    freshLogin ? "summary" : initialChartSection()
+  )
   const [chartWaveformCount, setChartWaveformCount] = useState<number | null>(
     null
   )
@@ -236,7 +246,6 @@ export function App() {
   const [patientInitialView, setPatientInitialView] =
     useState<ClinicalPatientInitialView | null>(null)
   const [focusRawId, setFocusRawId] = useState<string | null>(null)
-  const [loginOpen, setLoginOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [dirtyFormTitle, setDirtyFormTitle] = useState<string | null>(null)
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null)
@@ -246,8 +255,8 @@ export function App() {
   const lastUrlRef = useRef(window.location.href)
   const navModeRef = useRef<"push" | "replace">("replace")
 
-  const isAdmin = auth?.user.role === "admin"
-  const activeView = resolveViewForRole(auth?.user.role ?? null, view)
+  const isAdmin = auth.user.role === "admin"
+  const activeView = resolveViewForRole(auth.user.role, view)
   const isClinicalView = CLINICAL_VIEWS.has(activeView)
   const selectedReport =
     data.reports.find((report) => report.id === selectedReportId) ?? null
@@ -272,36 +281,23 @@ export function App() {
     resolvedLocationId
   )
   const scopedTickets = tickets
-    ? (() => {
-        const filtered = filterTicketsByLocation(
-          tickets.tickets,
-          locationPatients,
-          resolvedLocationId
-        )
-        return {
-          ...tickets,
-          tickets: filtered,
-          pendingTotal:
-            resolvedLocationId === "all"
-              ? tickets.pendingTotal
-              : filtered.filter((item) => item.workflowStage !== "CLOSED")
-                  .length,
-          pendingHighRisk:
-            resolvedLocationId === "all"
-              ? tickets.pendingHighRisk
-              : filtered.filter(
-                  (item) =>
-                    item.workflowStage !== "CLOSED" && item.severity === "high"
-                ).length,
-        }
-      })()
+    ? scopedTicketQueue(tickets, locationPatients, resolvedLocationId)
     : null
   const isOutOfLocation =
     resolvedLocationId !== "all" &&
     selectedPatientId !== null &&
     !locationPatients.some((p) => p.patientId === selectedPatientId)
+  const fromFollowups = activeView === "followups"
+  const chartBackLabel = fromFollowups
+    ? translate("返回复诊日程")
+    : translate("返回分诊队列")
+  const followupCount = triage?.hasFollowups
+    ? locationPatients.filter(
+        (p) => p.followup?.date && p.followup.date >= triage.monitoringDate
+      ).length
+    : undefined
   const inPatientChart = Boolean(
-    auth && activeView === "triage" && selectedPatientId !== null
+    (activeView === "triage" || fromFollowups) && selectedPatientId !== null
   )
   const activePatientSummary =
     selectedPatientId !== null
@@ -309,14 +305,16 @@ export function App() {
           (patient) => patient.patientId === selectedPatientId
         ) ?? null)
       : null
+  const patientTickets =
+    selectedPatientId !== null && tickets
+      ? tickets.tickets.filter(
+          (ticket) => ticket.patientId === selectedPatientId
+        )
+      : null
   const activePatientOpenTickets =
-    selectedPatientId !== null
-      ? (tickets?.tickets.filter(
-          (ticket) =>
-            ticket.patientId === selectedPatientId &&
-            ticket.workflowStage !== "CLOSED"
-        ).length ?? 0)
-      : 0
+    tickets?.pagination?.byPatient.find(
+      (row) => row.patientId === selectedPatientId
+    )?.pendingTotal ?? activePatientSummary?.pendingTickets
 
   useEffect(() => {
     try {
@@ -327,7 +325,6 @@ export function App() {
   }, [sidebarCollapsed])
 
   useEffect(() => {
-    if (!auth) return
     const params = new URLSearchParams()
     const currentLang = new URLSearchParams(window.location.search).get("lang")
     if (normalizeLocale(currentLang)) params.set("lang", currentLang!)
@@ -338,7 +335,7 @@ export function App() {
       params.set("dept", scopeId)
     }
     if (isAdmin && selectedReportId) params.set("report", selectedReportId)
-    if (activeView === "triage" && selectedPatientId !== null) {
+    if (inPatientChart && selectedPatientId !== null) {
       params.set("patient", String(selectedPatientId))
       if (patientSection !== "summary") params.set("section", patientSection)
     }
@@ -356,6 +353,7 @@ export function App() {
     auth,
     isAdmin,
     isClinicalView,
+    inPatientChart,
     patientSection,
     scopeId,
     selectedPatientId,
@@ -376,12 +374,7 @@ export function App() {
     function applyUrlState(url: URL) {
       const params = url.searchParams
       navModeRef.current = "replace"
-      setView(
-        resolveViewForRole(
-          auth?.user.role ?? null,
-          requestedViewFromUrl(params)
-        )
-      )
+      setView(resolveViewForRole(auth.user.role, requestedViewFromUrl(params)))
       setScopeId(initialScope(params))
       setSelectedReportId(initialReportId(params))
       setSelectedPatientId(initialPatientId(params))
@@ -407,16 +400,14 @@ export function App() {
     }
     window.addEventListener("popstate", handlePopState)
     return () => window.removeEventListener("popstate", handlePopState)
-  }, [auth?.user.role, dirtyFormTitle])
+  }, [auth.user.role, dirtyFormTitle])
 
   useEffect(() => {
-    const label = !auth
-      ? translate("工作台登录")
-      : activeView === "triage" && selectedPatientId !== null
-        ? translate("患者临床工作区")
-        : VIEW_TITLES[activeView]
+    const label = inPatientChart
+      ? translate("患者临床工作区")
+      : VIEW_TITLES[activeView]
     document.title = translate("{{label}} · 咽安护", { label })
-  }, [activeView, auth, selectedPatientId])
+  }, [activeView, auth, inPatientChart])
 
   const showNotice = useCallback(
     (message: string, tone: Notice["tone"] = "default") => {
@@ -428,43 +419,12 @@ export function App() {
     []
   )
 
-  const clearSession = useCallback(() => {
-    loadGeneration.current += 1
-    clearSessionClinicalState()
-    clearStoredAuth()
-    setAuth(null)
-    setData(EMPTY_DASHBOARD)
-    setTriage(null)
-    setTickets(null)
-    setSyncState("signed-out")
-    setSyncError(null)
-    setScopeId("all")
-    setLocationDialogOpen(false)
-    setPendingLocationPrompt(false)
-    setResearchExportOpen(false)
-    setSelectedReportId(null)
-    setSelectedPatientId(null)
-    setPatientInitialView(null)
-    setPatientSection("summary")
-    setChartWaveformCount(null)
-    setCompactPatient(null)
-    setFocusRawId(null)
-    setRecentPatientIds([])
-    setLocationId("all")
-    setLocationRemembered(false)
-    setDirtyFormTitle(null)
-    setPendingAction(null)
-    setMobileNavOpen(false)
-    navModeRef.current = "replace"
-    window.history.replaceState(null, "", window.location.pathname)
-  }, [])
-
   const handleAuthExpired = useCallback(
     (message: string) => {
-      clearSession()
-      showNotice(message, "error")
+      loadGeneration.current += 1
+      onExit({ message, tone: "error" })
     },
-    [clearSession, showNotice]
+    [onExit]
   )
 
   const requestSafeAction = useCallback(
@@ -490,38 +450,47 @@ export function App() {
       activeScopeId: string
     ) => {
       try {
-        if (session.user.role === "admin") {
-          const [liveResult, triageResult, ticketsResult] =
-            await Promise.allSettled([
-              fetchLiveDashboard(session.token),
-              fetchTriage(session.token),
-              fetchMdtTickets(session.token),
-            ])
-          if (generation !== loadGeneration.current) return
-          if (liveResult.status === "rejected") {
-            throw liveResult.reason
+        // A failed module may be retried independently of the data already on screen.
+        // An expired session invalidates the entire workspace immediately.
+        const failed: string[] = []
+        async function readModule<T>(label: string, request: Promise<T>) {
+          try {
+            return await request
+          } catch (reason) {
+            if (reason instanceof AuthExpiredError) throw reason
+            failed.push(label)
+            return null
           }
-          setData(liveResult.value)
+        }
+        const [nextData, nextTriage, nextTickets] = await Promise.all([
+          session.user.role === "admin"
+            ? readModule(
+                translate("实时账本"),
+                fetchLiveDashboard(session.token)
+              )
+            : null,
+          readModule(translate("临床分诊"), fetchTriage(session.token)),
+          readModule(translate("MDT 工单"), fetchMdtTickets(session.token)),
+        ])
+        if (generation !== loadGeneration.current) return
+        if (nextData) {
+          setData(nextData)
           if (
             activeScopeId !== "all" &&
-            !liveResult.value.departments.some((d) => d.id === activeScopeId)
-          ) {
+            !nextData.departments.some((d) => d.id === activeScopeId)
+          )
             setScopeId("all")
-          }
-          if (triageResult.status === "fulfilled") {
-            setTriage(triageResult.value)
-          }
-          if (ticketsResult.status === "fulfilled") {
-            setTickets(ticketsResult.value)
-          }
-        } else {
-          const [nextTriage, nextTickets] = await Promise.all([
-            fetchTriage(session.token),
-            fetchMdtTickets(session.token),
-          ])
-          if (generation !== loadGeneration.current) return
-          setTriage(nextTriage)
-          setTickets(nextTickets)
+        }
+        if (nextTriage) setTriage(nextTriage)
+        if (nextTickets) setTickets(nextTickets)
+        if (failed.length) {
+          setSyncError(
+            translate("{{modules}} 同步失败，相关内容可能缺失或已过期。", {
+              modules: failed.join(" · "),
+            })
+          )
+          setSyncState("error")
+          return
         }
         setSyncState("live")
         setSyncError(null)
@@ -567,7 +536,6 @@ export function App() {
   )
 
   useEffect(() => {
-    if (!auth || syncState === "signed-out") return
     return startActivityRefresh({
       isBlocked: () =>
         Boolean(dirtyFormTitle) ||
@@ -578,20 +546,16 @@ export function App() {
   }, [auth, dirtyFormTitle, loadLive, syncState])
 
   useEffect(() => {
-    if (initialAuth) {
-      const generation = loadGeneration.current + 1
-      loadGeneration.current = generation
-      void fetchRoleData(initialAuth, generation, false, scopeId)
-    }
+    const generation = ++loadGeneration.current
+    void fetchRoleData(auth, generation, false, initialScope())
     return () => {
+      loadGeneration.current += 1
       if (noticeTimer.current) window.clearTimeout(noticeTimer.current)
     }
-    // Run once on mount; stored credentials refresh once after initial paint.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [auth, fetchRoleData])
 
   function navigate(nextView: ViewId, preservePatient = false) {
-    const resolved = resolveViewForRole(auth?.user.role ?? null, nextView)
+    const resolved = resolveViewForRole(auth.user.role, nextView)
     navModeRef.current = "push"
     setView(resolved)
     setMobileNavOpen(false)
@@ -616,7 +580,7 @@ export function App() {
     setPatientSection(initialView?.section ?? "summary")
     setChartWaveformCount(null)
     setSelectedPatientId(patientId)
-    navigate("triage", true)
+    navigate(fromFollowups ? "followups" : "triage", true)
   }
 
   function closePatientChart() {
@@ -626,6 +590,7 @@ export function App() {
     setChartWaveformCount(null)
     setCompactPatient(null)
     setSelectedPatientId(null)
+    window.scrollTo({ top: 0 })
   }
 
   const selectChartSection = useCallback(
@@ -642,8 +607,9 @@ export function App() {
 
   function handleSelectLocation(nextLocationId: string, remember?: boolean) {
     setLocationId(nextLocationId)
+    setFollowupView(initialFollowupView)
     if (remember !== undefined) setLocationRemembered(remember)
-    storeLocation(nextLocationId, remember, auth?.user.username)
+    storeLocation(nextLocationId, remember, auth.user.username)
     const option = locationOptions.find((item) => item.id === nextLocationId)
     const suffix = remember === true ? translate("（已记住为默认诊区）") : ""
     showNotice(
@@ -654,33 +620,9 @@ export function App() {
     )
   }
 
-  function handleLogin(session: AuthSession) {
-    clearSessionClinicalState()
-    navModeRef.current = "replace"
-    setAuth(session)
-    storeAuth(session)
-    setData(EMPTY_DASHBOARD)
-    setTriage(null)
-    setTickets(null)
-    setSyncError(null)
-    setSelectedPatientId(null)
-    setPatientInitialView(null)
-    setPatientSection("summary")
-    setChartWaveformCount(null)
-    setCompactPatient(null)
-    setRecentPatientIds([])
-    setLocationId(readStoredLocation(session.user.username))
-    setLocationRemembered(isLocationRemembered(session.user.username))
-    setPendingLocationPrompt(!isLocationRemembered(session.user.username))
-    setDirtyFormTitle(null)
-    setPendingAction(null)
-    setView(resolveViewForRole(session.user.role, requestedViewFromUrl()))
-    loadLive(session)
-  }
-
   function handleLogout() {
-    clearSession()
-    showNotice(translate("已退出工作台账号。"))
+    loadGeneration.current += 1
+    onExit({ message: translate("已退出工作台账号。"), tone: "default" })
   }
 
   function handleViewRaw(report: Report) {
@@ -738,12 +680,10 @@ export function App() {
       ? translate("已连接实时接口")
       : syncState === "syncing"
         ? translate("正在同步实时数据")
-        : syncState === "error"
-          ? translate("实时同步失败")
-          : translate("登录后读取实时数据")
+        : translate("实时同步失败")
 
   const activeDataReady = isClinicalView
-    ? Boolean(triage && scopedTickets)
+    ? Boolean(triage && (activeView !== "tickets" || scopedTickets))
     : data.isLive
 
   return (
@@ -762,23 +702,21 @@ export function App() {
           <div
             className={cn(
               "flex h-16 shrink-0 items-center border-b",
-              sidebarCollapsed ? "justify-center px-2" : "gap-2.5 px-3.5"
+              sidebarCollapsed ? "justify-center gap-1 px-1" : "gap-2 px-3"
             )}
           >
+            <SwallowLabLogo
+              className={sidebarCollapsed ? "size-7" : "size-9"}
+            />
             {!sidebarCollapsed && (
-              <>
-                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
-                  {translate("咽")}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[14px] font-semibold tracking-tight">
-                    {translate("咽安护工作台")}
-                  </p>
-                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                    {translate("临床 MDT 与数据中心")}
-                  </p>
-                </div>
-              </>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[14px] font-semibold tracking-tight">
+                  {translate("咽安护工作台")}
+                </p>
+                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                  {translate("临床 MDT 与数据中心")}
+                </p>
+              </div>
             )}
             <Tooltip>
               <TooltipTrigger
@@ -815,6 +753,7 @@ export function App() {
               <PatientChartNav
                 activeSection={patientSection}
                 collapsed={sidebarCollapsed}
+                backLabel={chartBackLabel}
                 onBack={() => requestSafeAction(closePatientChart)}
                 onSelectSection={selectChartSection}
                 openTicketCount={activePatientOpenTickets}
@@ -831,10 +770,11 @@ export function App() {
                 collapsed={sidebarCollapsed}
                 data={data}
                 onSelect={(next) => requestSafeAction(() => navigate(next))}
-                role={auth?.user.role ?? null}
-                showCounts={Boolean(auth && (data.isLive || triage))}
+                role={auth.user.role}
+                showCounts={Boolean(data.isLive || triage)}
                 ticketPendingCount={scopedTickets?.pendingTotal}
-                triageCount={locationPatients.length}
+                followupCount={followupCount}
+                triageCount={triage ? locationPatients.length : undefined}
               />
             )}
           </div>
@@ -877,10 +817,10 @@ export function App() {
             data-app-header
           >
             <div className="flex min-h-16 items-center justify-between gap-1 px-2 sm:gap-3 sm:px-4 lg:px-7">
-              <div className="flex min-w-0 flex-1 items-center gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
                 <Button
                   aria-label={translate("打开目录")}
-                  className={auth ? "lg:hidden" : "hidden"}
+                  className="lg:hidden"
                   onClick={() => setMobileNavOpen(true)}
                   size="icon-sm"
                   variant="ghost"
@@ -894,7 +834,7 @@ export function App() {
                         "回到顶部查看 {{maskedName}} 完整信息",
                         { maskedName: compactPatient.maskedName }
                       )}
-                      className="flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-1.5 py-1 text-left sm:flex-nowrap transition-colors hover:bg-accent"
+                      className="flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-accent sm:flex-nowrap"
                       onClick={() =>
                         window.scrollTo({ top: 0, behavior: "smooth" })
                       }
@@ -924,26 +864,28 @@ export function App() {
                     </button>
                   </h1>
                 ) : (
-                  <h1 className="min-w-0 truncate text-lg font-semibold tracking-[-0.025em] sm:text-xl">
-                    {auth
-                      ? inPatientChart
-                        ? translate("患者临床工作区")
-                        : VIEW_TITLES[activeView]
-                      : translate("咽安护工作台")}
+                  <h1 className="min-w-0 text-base leading-tight font-semibold tracking-[-0.025em] max-sm:line-clamp-2 sm:truncate sm:text-lg lg:text-xl">
+                    {inPatientChart
+                      ? translate("患者临床工作区")
+                      : VIEW_TITLES[activeView]}
                   </h1>
                 )}
-                {auth && triage && isClinicalView && activeLocationOption && (
-                  <span
-                    className="hidden min-w-0 truncate border-s ps-3 text-xs text-muted-foreground sm:block"
-                    title={activeLocationOption.label}
-                  >
-                    {activeLocationOption.label} · {activeLocationOption.count}
-                  </span>
+                {triage && isClinicalView && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="hidden h-4 w-px bg-border sm:inline-block"
+                    />
+                    <LocationTriggerButton
+                      activeOption={activeLocationOption}
+                      onClick={() => setLocationDialogOpen(true)}
+                    />
+                  </>
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
-                {auth && triage && (
+              <div className="flex shrink-0 items-center gap-0 sm:gap-1.5">
+                {triage && (
                   <GlobalPatientSearchDialog
                     activeLocationId={resolvedLocationId}
                     activeLocationLabel={
@@ -956,42 +898,41 @@ export function App() {
                       requestSafeAction(() => openPatientChart(nextPid))
                     }
                     recentPatientIds={recentPatientIds}
+                    onClearRecent={() => {
+                      clearRecentPatientIds()
+                      setRecentPatientIds([])
+                    }}
                   />
                 )}
+                <AppSwitcherMenu
+                  activeView={activeView}
+                  isAdmin={isAdmin}
+                  onOpenGuide={() => setGuideOpen(true)}
+                  onSelectView={(nextView) =>
+                    requestSafeAction(() => navigate(nextView))
+                  }
+                />
                 <AccountMenu
-                  isClinicalView={isClinicalView}
                   syncState={syncState}
                   syncCopy={syncCopy}
-                  onRefresh={() => auth && loadLive(auth)}
-                  onLocation={() => setLocationDialogOpen(true)}
-                  onGuide={() => setGuideOpen(true)}
-                  onNavigate={(view) => requestSafeAction(() => navigate(view))}
+                  onRefresh={() => loadLive(auth)}
                   requestSafeAction={requestSafeAction}
+                  onLocation={() => setLocationDialogOpen(true)}
                   activeLocationLabel={
                     triage
                       ? (activeLocationOption?.label ?? translate("全部诊区"))
                       : undefined
                   }
                   auth={auth}
-                  onLogin={() => setLoginOpen(true)}
                   onLogout={() => requestSafeAction(handleLogout)}
                 />
               </div>
             </div>
           </header>
 
-          {auth && activeDataReady && syncState === "error" && (
-            <div
-              role="alert"
-              className="border-b bg-destructive/5 px-4 py-2 text-sm text-destructive"
-            >
-              {syncError || syncCopy}
-            </div>
-          )}
           <main className="min-w-0 flex-1">
             <div className="mx-auto w-full max-w-[1440px] px-4 py-6 lg:px-7 lg:py-7">
-              {auth &&
-                isAdmin &&
+              {isAdmin &&
                 !isClinicalView &&
                 data.isLive &&
                 data.departments.length > 0 && (
@@ -1018,9 +959,23 @@ export function App() {
                     </div>
                   </div>
                 )}
-              {!auth ? (
-                <LoginGate onLogin={() => setLoginOpen(true)} />
-              ) : !activeDataReady ? (
+              {activeDataReady && syncState === "error" && syncError && (
+                <div
+                  role="alert"
+                  className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+                >
+                  <span>{syncError}</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void loadLive(auth)}
+                  >
+                    <RefreshCw />
+                    {translate("重新同步")}
+                  </Button>
+                </div>
+              )}
+              {!activeDataReady ? (
                 syncState === "error" ? (
                   <DashboardErrorGate
                     message={syncError}
@@ -1032,7 +987,7 @@ export function App() {
                 )
               ) : (
                 <>
-                  {activeView === "triage" && triage && (
+                  {(activeView === "triage" || fromFollowups) && triage && (
                     <>
                       {selectedPatientId !== null ? (
                         <ClinicalPatientChart
@@ -1040,6 +995,14 @@ export function App() {
                           activeLocationLabel={
                             activeLocationOption?.label ?? translate("全部诊区")
                           }
+                          patientSummary={activePatientSummary}
+                          patientTickets={patientTickets}
+                          ticketPagination={tickets?.pagination ?? null}
+                          limitedTicketHistory={Boolean(
+                            tickets &&
+                            !tickets.pagination &&
+                            tickets.total >= 30
+                          )}
                           isOutOfLocation={isOutOfLocation}
                           initialView={patientInitialView}
                           locationPatients={locationPatients}
@@ -1047,6 +1010,7 @@ export function App() {
                           onSectionChange={selectChartSection}
                           onWaveformCountChange={setChartWaveformCount}
                           onAuthExpired={handleAuthExpired}
+                          backLabel={chartBackLabel}
                           onBack={closePatientChart}
                           onDirtyChange={handleWorkspaceDirty}
                           onNotice={(message, tone) => {
@@ -1062,6 +1026,30 @@ export function App() {
                           section={patientSection}
                           token={auth.token}
                         />
+                      ) : fromFollowups ? (
+                        triage.hasFollowups ? (
+                          <ClinicalFollowups
+                            patients={locationPatients}
+                            today={triage.monitoringDate}
+                            location={
+                              activeLocationOption?.label ??
+                              translate("全部诊区")
+                            }
+                            view={followupView}
+                            onChange={setFollowupView}
+                            onOpenPatient={openPatientChart}
+                          />
+                        ) : (
+                          <div className="space-y-3 text-sm" role="status">
+                            <p>{translate("当前服务端未提供复诊日程。")}</p>
+                            <Button
+                              onClick={() => navigate("triage")}
+                              variant="outline"
+                            >
+                              {translate("返回分诊队列")}
+                            </Button>
+                          </div>
+                        )
                       ) : (
                         <ClinicalTriagePage
                           activeLocationLabel={
@@ -1081,6 +1069,12 @@ export function App() {
                   )}
                   {activeView === "tickets" && scopedTickets && (
                     <MdtTicketsPage
+                      key={resolvedLocationId}
+                      patientIds={
+                        resolvedLocationId === "all"
+                          ? null
+                          : locationPatients.map((p) => p.patientId)
+                      }
                       activeLocationLabel={
                         activeLocationOption?.label ?? translate("全部诊区")
                       }
@@ -1137,25 +1131,27 @@ export function App() {
                   {isAdmin && activeView === "members" && (
                     <MembersPage data={data} scopeId={scopeId} />
                   )}
-
-                  <footer className="mt-10 border-t pt-4 text-[11px] leading-5 text-muted-foreground">
-                    <p>
-                      <span className="font-medium text-foreground">
-                        {translate("非诊断声明")}
-                      </span>
-                      <span className="mx-1.5">·</span>
-                      {translate(
-                        "仅供筛查与复核参考，疑似信号建议结合 VFSS / FEES 复核。"
-                      )}
-                    </p>
-                    <p className="mt-1">
-                      {translate(
-                        "咽安护 SwallowCare · 临床 MDT 与云端安全中间层 · 只存不管算"
-                      )}
-                    </p>
-                  </footer>
                 </>
               )}
+              <footer className="mt-10 border-t pt-4 text-[11px] leading-5 text-muted-foreground">
+                <p>
+                  <span className="font-medium text-foreground">
+                    {translate("非诊断声明")}
+                  </span>
+                  <span className="mx-1.5">·</span>
+                  {translate(
+                    "仅供筛查与复核参考，疑似信号建议结合 VFSS / FEES 复核。"
+                  )}
+                </p>
+                <p className="mt-1">
+                  {translate(
+                    "咽安护 SwallowCare · 临床 MDT 与云端安全中间层 · 只存不管算"
+                  )}
+                </p>
+                <div className="mt-1">
+                  <SiteRegistration />
+                </div>
+              </footer>
             </div>
           </main>
         </div>
@@ -1164,7 +1160,10 @@ export function App() {
       <Sheet onOpenChange={setMobileNavOpen} open={mobileNavOpen}>
         <SheetPopup className="w-[19rem] max-w-[86vw]" side="left">
           <SheetHeader>
-            <SheetTitle>{translate("咽安护工作台")}</SheetTitle>
+            <SheetTitle className="flex items-center gap-2 pe-5">
+              <SwallowLabLogo className="size-7" />
+              {translate("咽安护工作台")}
+            </SheetTitle>
             <SheetDescription>
               {translate("临床 MDT 与数据归档平台")}
             </SheetDescription>
@@ -1174,10 +1173,11 @@ export function App() {
               activeView={activeView}
               data={data}
               onSelect={(next) => requestSafeAction(() => navigate(next))}
-              role={auth?.user.role ?? null}
-              showCounts={Boolean(auth && (data.isLive || triage))}
+              role={auth.user.role}
+              showCounts={Boolean(data.isLive || triage)}
               ticketPendingCount={scopedTickets?.pendingTotal}
-              triageCount={locationPatients.length}
+              followupCount={followupCount}
+              triageCount={triage ? locationPatients.length : undefined}
             />
             <div className="mt-5 border-t pt-4">
               <Button
@@ -1244,13 +1244,8 @@ export function App() {
         onViewRaw={handleViewRaw}
         report={selectedReport}
       />
-      <LoginDialog
-        onOpenChange={setLoginOpen}
-        onSuccess={handleLogin}
-        open={loginOpen}
-      />
       <GuideDialog onOpenChange={setGuideOpen} open={guideOpen} />
-      {auth && triage && (
+      {triage && (
         <>
           <LocationPickerDialog
             activeId={resolvedLocationId}

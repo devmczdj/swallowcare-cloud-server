@@ -407,7 +407,7 @@ export async function requestJson(
   options: RequestInit & {
     token?: string
     allowNotFound?: boolean
-    expiredOnForbidden?: boolean
+    expiredOnForbidden?: boolean | string
     authErrorOnUnauthorized?: boolean
     timeoutMs?: number
   } = {}
@@ -432,7 +432,11 @@ export async function requestJson(
     throw new AuthExpiredError(translate("登录已失效，请重新登录。"))
   }
   if (expiredOnForbidden && response.status === 403) {
-    throw new AuthExpiredError(translate("当前账号无管理员权限，已退出登录。"))
+    throw new AuthExpiredError(
+      typeof expiredOnForbidden === "string"
+        ? expiredOnForbidden
+        : translate("当前账号无管理员权限，已退出登录。")
+    )
   }
   if (allowNotFound && response.status === 404) {
     return null

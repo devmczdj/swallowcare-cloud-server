@@ -1,20 +1,23 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
+import { useId, useState } from "react"
 import {
+  Check,
+  ChevronDown,
+  CircleHelp,
   Download,
+  ExternalLink,
+  LayoutDashboard,
+  LayoutGrid,
+  MapPin,
   Search,
   ShieldCheck,
+  Stethoscope,
   X,
 } from "lucide-react"
 
+import type { ViewId } from "@/components/navigation-list"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  CommandDialog,
-  CommandDialogPopup,
-  CommandFooter,
-  CommandPanel,
-} from "@/components/ui/command"
 import {
   Dialog,
   DialogClose,
@@ -27,19 +30,62 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover"
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import {
-  classifyTriageBucket,
   fetchResearchExport,
   filterLocationsByQuery,
   isProfessionalReviewer,
-  searchClinicalPatients,
   type ClinicalLocationOption,
-  type TriagePatient,
 } from "@/lib/clinical-data"
-import { formatAge, sanitizeDownloadFilename } from "@/lib/dashboard-data"
+import { sanitizeDownloadFilename } from "@/lib/dashboard-data"
 import { AuthExpiredError } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
 import { translate } from "@/i18n"
+
+type LocationTriggerButtonProps = {
+  activeOption?: ClinicalLocationOption
+  onClick: () => void
+}
+
+export function LocationTriggerButton({
+  activeOption,
+  onClick,
+}: LocationTriggerButtonProps) {
+  if (!activeOption) return null
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            aria-label={translate("切换当前执业诊区")}
+            title={activeOption.label}
+            className="h-8 max-w-44 gap-1.5 px-2.5 text-xs max-md:w-8 max-md:px-0 lg:max-w-52 xl:max-w-64"
+            onClick={onClick}
+            size="sm"
+            variant="outline"
+          />
+        }
+      >
+        <MapPin className="size-3.5 shrink-0 text-primary" />
+        <span className="hidden truncate font-medium md:inline">
+          {activeOption.label}
+        </span>
+        <Badge
+          className="hidden px-1.5 tabular-nums md:inline-flex"
+          size="sm"
+          variant="secondary"
+        >
+          {activeOption.count}
+        </Badge>
+        <ChevronDown className="hidden size-3.5 shrink-0 text-muted-foreground md:block" />
+      </TooltipTrigger>
+      <TooltipPopup>
+        {translate("切换执业诊区")} · {activeOption.label}
+      </TooltipPopup>
+    </Tooltip>
+  )
+}
 
 type LocationPickerDialogProps = {
   open: boolean
@@ -222,6 +268,161 @@ export function LocationPickerDialog({
         )}
       </DialogPopup>
     </Dialog>
+  )
+}
+
+type AppSwitcherMenuProps = {
+  activeView: ViewId
+  isAdmin: boolean
+  onSelectView: (view: ViewId) => void
+  onOpenGuide: () => void
+}
+
+export function AppSwitcherMenu({
+  activeView,
+  isAdmin,
+  onSelectView,
+  onOpenGuide,
+}: AppSwitcherMenuProps) {
+  const [open, setOpen] = useState(false)
+
+  const clinicalApps: Array<{
+    id: ViewId
+    label: string
+    icon: typeof Stethoscope
+  }> = [{ id: "triage", label: translate("临床工作台"), icon: Stethoscope }]
+  const adminApps: Array<{
+    id: ViewId
+    label: string
+    icon: typeof LayoutDashboard
+  }> = [
+    { id: "overview", label: translate("平台数据中心"), icon: LayoutDashboard },
+  ]
+  const clinicalActive =
+    activeView === "triage" ||
+    activeView === "tickets" ||
+    activeView === "followups"
+  const dataCenterActive = !clinicalActive
+
+  function trigger(fn: () => void) {
+    setOpen(false)
+    fn()
+  }
+
+  return (
+    <Popover onOpenChange={setOpen} open={open}>
+      <PopoverTrigger
+        render={
+          <Button
+            aria-expanded={open}
+            aria-label={translate("应用与工具切换")}
+            size="icon-sm"
+            title={translate("应用与工具切换")}
+            variant={open ? "secondary" : "ghost"}
+          />
+        }
+      >
+        {open ? <X /> : <LayoutGrid />}
+      </PopoverTrigger>
+      <PopoverPopup align="end" className="w-64 p-1.5">
+        <div className="space-y-2">
+          <div>
+            <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+              {translate("临床与科研工作台")}
+            </p>
+            <div className="space-y-0.5">
+              {clinicalApps.map((item) => {
+                const Icon = item.icon
+                const active =
+                  item.id === "triage" ? clinicalActive : dataCenterActive
+                return (
+                  <button
+                    key={item.id}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                      active && "bg-accent/85 font-semibold text-foreground"
+                    )}
+                    onClick={() => trigger(() => onSelectView(item.id))}
+                    type="button"
+                  >
+                    <Icon
+                      className={cn(
+                        "size-3.5 shrink-0",
+                        active ? "text-primary" : "text-muted-foreground"
+                      )}
+                    />
+                    <span className="flex-1 truncate">{item.label}</span>
+                    {active && <Check className="size-3.5 text-primary" />}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {isAdmin && (
+            <div className="border-t pt-1.5">
+              <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                {translate("平台数据中心")}
+              </p>
+              <div className="space-y-0.5">
+                {adminApps.map((item) => {
+                  const Icon = item.icon
+                  const active =
+                    item.id === "overview" ? dataCenterActive : clinicalActive
+                  return (
+                    <button
+                      key={item.id}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                        active && "bg-accent/85 font-semibold text-foreground"
+                      )}
+                      onClick={() => trigger(() => onSelectView(item.id))}
+                      type="button"
+                    >
+                      <Icon
+                        className={cn(
+                          "size-3.5 shrink-0",
+                          active ? "text-primary" : "text-muted-foreground"
+                        )}
+                      />
+                      <span className="flex-1 truncate">{item.label}</span>
+                      {active && <Check className="size-3.5 text-primary" />}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="border-t pt-1.5">
+            <p className="px-2 py-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+              {translate("系统工具与帮助")}
+            </p>
+            <div className="space-y-0.5">
+              <a
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent"
+                href="/console/"
+              >
+                <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="flex-1 truncate">
+                  {translate("旧版临床控制台 (/console/)")}
+                </span>
+              </a>
+              <button
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent"
+                onClick={() => trigger(onOpenGuide)}
+                type="button"
+              >
+                <CircleHelp className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="flex-1 truncate">
+                  {translate("使用引导与权限边界")}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </PopoverPopup>
+    </Popover>
   )
 }
 
@@ -436,363 +637,5 @@ export function ResearchExportDialog({
         )}
       </DialogPopup>
     </Dialog>
-  )
-}
-
-type GlobalPatientSearchDialogProps = {
-  allPatients: TriagePatient[]
-  locationPatients: TriagePatient[]
-  activeLocationId: string
-  activeLocationLabel: string
-  activePatientId: number | null
-  recentPatientIds: number[]
-  onSelectPatient: (patientId: number) => void
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  const tag = target.tagName
-  return (
-    tag === "INPUT" ||
-    tag === "TEXTAREA" ||
-    tag === "SELECT" ||
-    target.isContentEditable
-  )
-}
-
-function gradeBadgeVariant(
-  grade: string
-): "error" | "warning" | "info" | "success" | "outline" {
-  if (grade === "IV") return "error"
-  if (grade === "III") return "warning"
-  if (grade === "II") return "info"
-  if (grade === "I") return "success"
-  return "outline"
-}
-
-export function GlobalPatientSearchDialog({
-  allPatients,
-  locationPatients,
-  activeLocationId,
-  activeLocationLabel,
-  activePatientId,
-  recentPatientIds,
-  onSelectPatient,
-}: GlobalPatientSearchDialogProps) {
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState("")
-  const [scopeToLocation, setScopeToLocation] = useState(false)
-  const [activeIndex, setActiveIndex] = useState(0)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
-
-  const hasLocationFilter = activeLocationId !== "all"
-  const pool =
-    hasLocationFilter && scopeToLocation ? locationPatients : allPatients
-
-  const trimmedQuery = query.trim()
-  const recentPatients = recentPatientIds
-    .map((id) => pool.find((patient) => patient.patientId === id))
-    .filter((item): item is TriagePatient => Boolean(item))
-
-  const searchResults = trimmedQuery
-    ? searchClinicalPatients(pool, trimmedQuery)
-    : [
-        ...recentPatients,
-        ...pool.filter(
-          (patient) =>
-            !recentPatients.some((r) => r.patientId === patient.patientId)
-        ),
-      ].slice(0, 8)
-
-  const clampedIndex =
-    searchResults.length > 0
-      ? Math.min(Math.max(activeIndex, 0), searchResults.length - 1)
-      : -1
-
-  function openSearch() {
-    setQuery("")
-    setActiveIndex(0)
-    setOpen(true)
-  }
-
-  function handleDialogOpenChange(nextOpen: boolean) {
-    setOpen(nextOpen)
-    if (!nextOpen) {
-      setQuery("")
-      setActiveIndex(0)
-    }
-  }
-
-  function choosePatient(patient: TriagePatient) {
-    setOpen(false)
-    setQuery("")
-    setActiveIndex(0)
-    onSelectPatient(patient.patientId)
-  }
-
-  useEffect(() => {
-    function handleGlobalKeyDown(event: globalThis.KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault()
-        if (open) {
-          setOpen(false)
-        } else {
-          setQuery("")
-          setActiveIndex(0)
-          setOpen(true)
-        }
-        return
-      }
-      if (
-        event.key === "/" &&
-        !open &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !isEditableTarget(event.target)
-      ) {
-        event.preventDefault()
-        setQuery("")
-        setActiveIndex(0)
-        setOpen(true)
-      }
-    }
-    window.addEventListener("keydown", handleGlobalKeyDown)
-    return () => window.removeEventListener("keydown", handleGlobalKeyDown)
-  }, [open])
-
-  useEffect(() => {
-    if (!open || clampedIndex < 0) return
-    itemRefs.current[clampedIndex]?.scrollIntoView({ block: "nearest" })
-  }, [clampedIndex, open])
-
-  function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (!searchResults.length) {
-      if (event.key === "Escape") {
-        event.preventDefault()
-        setOpen(false)
-      }
-      return
-    }
-    if (event.key === "ArrowDown") {
-      event.preventDefault()
-      setActiveIndex((prev) => (prev + 1) % searchResults.length)
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault()
-      setActiveIndex((prev) =>
-        prev <= 0 ? searchResults.length - 1 : prev - 1
-      )
-    } else if (event.key === "Enter" && clampedIndex >= 0) {
-      event.preventDefault()
-      choosePatient(searchResults[clampedIndex])
-    } else if (event.key === "Escape") {
-      event.preventDefault()
-      setOpen(false)
-    }
-  }
-
-  const recentSet = new Set(recentPatients.map((item) => item.patientId))
-
-  return (
-    <>
-      <Button
-        aria-label={translate("全局患者速搜")}
-        className="h-8 gap-1.5 px-2 text-xs text-muted-foreground sm:px-2.5"
-        onClick={openSearch}
-        size="sm"
-        title={translate("全局患者速搜 (/ 或 ⌘K)")}
-        variant="outline"
-      >
-        <Search className="size-3.5 shrink-0" />
-        <span className="hidden sm:inline">{translate("搜患者")}</span>
-        <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground md:inline">
-          ⌘K
-        </kbd>
-      </Button>
-
-      <CommandDialog onOpenChange={handleDialogOpenChange} open={open}>
-        <CommandDialogPopup
-          aria-label={translate("全局临床患者速搜")}
-          className="max-w-2xl"
-        >
-          <div className="flex items-center gap-2 px-3 py-2.5">
-            <Search className="size-4 shrink-0 text-muted-foreground" />
-            <Input
-              aria-label={translate("搜索患者编号、脱敏姓名、诊断或设备号")}
-              autoFocus
-              className="flex-1"
-              onChange={(event) => {
-                setQuery(event.target.value)
-                setActiveIndex(0)
-              }}
-              onKeyDown={handleInputKeyDown}
-              placeholder={translate(
-                "输入编号 (#1003)、姓名、诊断、设备或分级（支持空格多词筛选）"
-              )}
-              ref={inputRef}
-              unstyled
-              value={query}
-            />
-            {hasLocationFilter && (
-              <Button
-                className="shrink-0 text-[11px]"
-                onClick={() => {
-                  setScopeToLocation((prev) => !prev)
-                  setActiveIndex(0)
-                }}
-                size="xs"
-                variant={scopeToLocation ? "default" : "outline"}
-              >
-                {scopeToLocation
-                  ? translate("仅 {{activeLocationLabel}}", {
-                      activeLocationLabel: activeLocationLabel,
-                    })
-                  : translate("全部权限患者")}
-              </Button>
-            )}
-            {query && (
-              <Button
-                aria-label={translate("清空搜索")}
-                onClick={() => {
-                  setQuery("")
-                  setActiveIndex(0)
-                  inputRef.current?.focus()
-                }}
-                size="icon-xs"
-                variant="ghost"
-              >
-                <X />
-              </Button>
-            )}
-          </div>
-
-          <CommandPanel className="max-h-96 overflow-y-auto p-2">
-            {!trimmedQuery && recentPatients.length > 0 && (
-              <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
-                {translate("最近查看（{{length}}）与重点随访队列", {
-                  length: recentPatients.length,
-                })}
-              </p>
-            )}
-            {trimmedQuery && (
-              <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">
-                {translate("匹配患者 {{length}}位", {
-                  length: searchResults.length,
-                })}
-              </p>
-            )}
-            {searchResults.length === 0 ? (
-              <p className="py-10 text-center text-xs text-muted-foreground">
-                {translate(
-                  "未找到符合条件的患者，可切换“全部权限患者”或缩减关键词。"
-                )}
-              </p>
-            ) : (
-              <div className="space-y-1" role="listbox">
-                {searchResults.map((patient, index) => {
-                  const highlighted = index === clampedIndex
-                  const isCurrent = patient.patientId === activePatientId
-                  const isRecent =
-                    !trimmedQuery && recentSet.has(patient.patientId)
-                  const isHighRisk =
-                    classifyTriageBucket(patient) === "high_risk"
-                  return (
-                    <button
-                      key={patient.patientId}
-                      aria-selected={highlighted}
-                      className={cn(
-                        "flex w-full items-center gap-3 rounded-lg border border-transparent px-3 py-2 text-left transition-colors",
-                        highlighted
-                          ? "border-primary/25 bg-accent"
-                          : "hover:bg-accent/60"
-                      )}
-                      onClick={() => choosePatient(patient)}
-                      onMouseEnter={() => setActiveIndex(index)}
-                      ref={(node) => {
-                        itemRefs.current[index] = node
-                      }}
-                      role="option"
-                      type="button"
-                    >
-                      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-primary/10 text-xs font-semibold text-primary">
-                        {patient.surnameBadge}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-sm font-semibold text-foreground">
-                            {patient.maskedName}
-                          </span>
-                          <Badge
-                            className="font-mono"
-                            size="sm"
-                            variant="outline"
-                          >
-                            {patient.patientCode}
-                          </Badge>
-                          <span className="text-xs text-muted-foreground">
-                            {translate(patient.gender)} ·{" "}
-                            {formatAge(patient.age)}
-                          </span>
-                          <Badge
-                            size="sm"
-                            variant={gradeBadgeVariant(patient.currentGrade)}
-                          >
-                            {translate("{{currentGrade}}级", {
-                              currentGrade: patient.currentGrade,
-                            })}
-                          </Badge>
-                          {patient.currentFois != null && (
-                            <Badge size="sm" variant="secondary">
-                              FOIS {patient.currentFois}
-                            </Badge>
-                          )}
-                          {isHighRisk && (
-                            <Badge size="sm" variant="error">
-                              {translate("高危")}
-                            </Badge>
-                          )}
-                          {isRecent && (
-                            <Badge size="sm" variant="outline">
-                              {translate("最近查看")}
-                            </Badge>
-                          )}
-                          {isCurrent && (
-                            <Badge size="sm" variant="info">
-                              {translate("当前查看")}
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="mt-1 truncate text-xs text-muted-foreground">
-                          {translate("{{diagnosis}}· 设备", {
-                            diagnosis: translate(patient.diagnosis),
-                          })}
-                          {patient.deviceSn || translate("未绑")}
-                          {patient.workstationId
-                            ? translate(" · 诊位 {{workstationId}}", {
-                                workstationId: patient.workstationId,
-                              })
-                            : ""}
-                          {patient.mdtGroup ? ` · ${patient.mdtGroup}` : ""}
-                        </p>
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </CommandPanel>
-
-          <CommandFooter>
-            <span>
-              {translate("↑ / ↓ 选择患者 · Enter 打开工作区 · Esc 关闭")}
-            </span>
-            <span className="font-mono">
-              {translate("按 / 或 ⌘K 随时呼出")}
-            </span>
-          </CommandFooter>
-        </CommandDialogPopup>
-      </CommandDialog>
-    </>
   )
 }

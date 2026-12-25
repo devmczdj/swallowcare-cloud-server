@@ -156,19 +156,15 @@ textarea:focus-visible {
   min-width: 0;
 }
 
+.brand-logo {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-bottom: 8px;
+}
+
 .brand-mark {
   display: none;
-  width: 28px;
-  height: 28px;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid #92AAB2;
-  border-radius: 7px;
-  background: #EAF0F1;
-  color: #2E535E;
-  font-size: 13px;
-  font-weight: 700;
-  flex: none;
 }
 
 .brand-title {
@@ -233,7 +229,7 @@ textarea:focus-visible {
 }
 
 .sidebar.is-collapsed .brand-mark {
-  display: inline-flex;
+  display: block;
 }
 
 .sidebar.is-collapsed .sidebar-toggle svg {
@@ -386,6 +382,18 @@ textarea:focus-visible {
   flex-direction: column;
   background: #FFFFFF;
 }
+
+.site-registration {
+  margin-top: auto;
+  padding: 16px 24px;
+  border-top: 1px solid var(--line);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+.site-registration a { color: inherit; text-underline-offset: 3px; }
+.site-registration a:hover { color: var(--accent); }
+@media print { .site-registration { display: none; } }
 
 .top-bar {
   position: sticky;

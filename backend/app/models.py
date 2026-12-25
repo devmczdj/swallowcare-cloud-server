@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for the V1.0 Multimodal Swallowing Monitoring Cloud Platform (16 core tables).
+"""SQLAlchemy ORM models for the V1.0 Multimodal Swallowing Monitoring Cloud Platform.
 
 V1.0 Architecture Boundary:
 - Terminal (2x SEMG + Sound + Vib., USB/SD) -> PC Workstation (All Signal Analysis & Data Gateway)
@@ -12,7 +12,7 @@ import json
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func, or_
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, and_, func, or_
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .database import Base
@@ -310,7 +310,7 @@ class Prescription(Base):
     ctar_reps_per_set: Mapped[int] = mapped_column(Integer, default=5)
     ctar_hold_sec: Mapped[int] = mapped_column(Integer, default=5)
     voice_pack: Mapped[str] = mapped_column(String(16), default="cantonese")
-    followup_date: Mapped[str] = mapped_column(String(32), default="2026-11-27 09:00")
+    followup_date: Mapped[str] = mapped_column(String(32), default="")
     doctor_note: Mapped[str] = mapped_column(Text, default="")
     signed_by_doctor: Mapped[str] = mapped_column(String(64), default="", server_default="")
     signed_by_slp: Mapped[str] = mapped_column(String(64), default="", server_default="")
@@ -318,13 +318,20 @@ class Prescription(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     @classmethod
-    def active_for_patient(cls, db: Session, patient_id: int) -> Optional[Prescription]:
-        return db.query(cls).filter(
-            cls.patient_id == patient_id,
+    def signed_active_filter(cls):
+        """Shared eligibility for the family view, assessment and clinician schedule."""
+        return and_(
             cls.is_active.is_(True),
             or_(func.trim(cls.signed_by_doctor) != "", func.trim(cls.signed_by_slp) != ""),
             func.coalesce(cls.doctor_note, "") != "入组初始默认饮食与吞咽跟练方案，待首次门诊/床旁量表复核调整。",
-        ).order_by(cls.version_id.desc(), cls.id.desc()).first()
+        )
+
+    @classmethod
+    def active_for_patient(cls, db: Session, patient_id: int, *, locked: bool = False) -> Optional[Prescription]:
+        query = db.query(cls).filter(
+            cls.patient_id == patient_id, cls.signed_active_filter(),
+        ).order_by(cls.version_id.desc(), cls.id.desc())
+        return (query.populate_existing().with_for_update() if locked else query).first()
 
 
 class ClinicalScale(Base):
@@ -362,6 +369,33 @@ class DailyCheckin(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
+class MealObservation(Base):
+    """Append-only meal entries. A completion flag alone never supplies an observation."""
+
+    __tablename__ = "meal_observations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    checkin_id: Mapped[int] = mapped_column(ForeignKey("daily_checkins.id"), index=True)
+    meal_slot: Mapped[str] = mapped_column(String(16))
+    recorded_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    withdrawn: Mapped[bool] = mapped_column(Boolean, default=False)
+    effort: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    throat_clearing: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    choking: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    family_assisted: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+
+
+class MealObservationLink(Base):
+    """Explicit family observations and optional patient-requested family follow-up."""
+
+    __tablename__ = "meal_observation_links"
+
+    entry_id: Mapped[int] = mapped_column(ForeignKey("meal_observations.id"), primary_key=True)
+    source: Mapped[str] = mapped_column(String(24))
+    alert_id: Mapped[Optional[int]] = mapped_column(ForeignKey("alerts.id"), index=True, nullable=True)
+
+
 class CareMessage(Base):
     __tablename__ = "care_messages"
 
@@ -376,6 +410,20 @@ class CareMessage(Base):
     media_url: Mapped[str] = mapped_column(String(255), default="")
     played_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class CareMessageLink(Base):
+    """Only newly exchanged messages can be attributed to a ticket and an authenticated sender."""
+
+    __tablename__ = "care_message_links"
+    __table_args__ = (UniqueConstraint("sender_user_id", "client_message_id", name="uq_sender_message"),)
+
+    message_id: Mapped[int] = mapped_column(ForeignKey("care_messages.id"), primary_key=True)
+    alert_id: Mapped[int] = mapped_column(ForeignKey("alerts.id"), index=True)
+    sender_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    client_message_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_reply: Mapped[bool] = mapped_column(Boolean, default=False)
+    close_ticket: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class RawDataFile(Base):

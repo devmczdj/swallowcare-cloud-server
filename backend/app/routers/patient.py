@@ -9,17 +9,25 @@ from __future__ import annotations
 
 import json
 import uuid
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from ..checkins import (
+    EDITABLE, FAMILY_FOLLOWUP, SELF_REPORT_FAMILY_ROLES, checkin_on, checkin_snapshot, family_reporters,
+    lock_patient, meal_entries, recent_checkins, save_checkin, window_start,
+)
 from ..database import get_db
+from ..followups import FOLLOWUP_TIMEZONE, followup_for
 from ..models import (
     Alert,
     CareBinding,
     CareMessage,
     ClinicalScale,
-    DailyCheckin,
-    Device,
+    MealObservation,
+    MealObservationLink,
     Patient,
     Prescription,
     User,
@@ -28,11 +36,13 @@ from ..schemas import (
     Comfort7PtSubmitRequest,
     DailyCheckinUpdateRequest,
     Eat10SubmitRequest,
+    FamilyMealObservationRequest,
     GentleSelfHelpAckRequest,
+    MealObservationRequest,
     PatientBirthYearUpdateRequest,
 )
-from ..patient_profile import apply_patient_birth_year
-from ..security import get_accessible_patient, get_current_user
+from ..patient_profile import apply_patient_birth_year, current_device, device_status_label
+from ..security import CLINICIAN_ROLES, can_access_patient, get_accessible_patient, get_current_user
 from ..timeutil import age_from_birth_year, cn_date_key, cn_datetime, utc_iso, utc_now, utc_timestamp
 from ..translation import score_eat10, translate_prescription_for_elderly
 
@@ -67,9 +77,6 @@ def _get_medical_patient_or_404(db: Session, patient_id: int, user: User) -> Pat
     if user.role == "patient" and not _has_self_binding(db, user, patient.id):
         raise HTTPException(status_code=403, detail="仅患者本人可查看个人诊疗方案")
     return patient
-
-
-SELF_REPORT_FAMILY_ROLES = ("primary_family", "collab_family", "caregiver", "family")
 
 
 def _require_self_or_family_reporter(
@@ -116,35 +123,21 @@ def _require_matching_patient_id(body_patient_id: int, path_patient_id: int) -> 
         raise HTTPException(status_code=422, detail="请求体 patient_id 与路径患者档案不一致")
 
 
-def _get_or_create_today_checkin(db: Session, patient_id: int) -> DailyCheckin:
-    today = cn_date_key(utc_now())
-    row = (
-        db.query(DailyCheckin)
-        .filter(DailyCheckin.patient_id == patient_id, DailyCheckin.checkin_date == today)
-        .first()
-    )
-    if row is None:
-        row = DailyCheckin(patient_id=patient_id, checkin_date=today)
-        db.add(row)
-        db.commit()
-        db.refresh(row)
-    return row
-
-
 @router.get("/{patient_id}/home")
 def get_patient_home(
     patient_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """03 今日安心关怀首页（思源宋体暖调问候 + 今日四餐进度 + 女儿粤语叮嘱）。"""
+    """03 今日四餐进度与家属叮嘱。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
-    device = db.query(Device).filter(Device.patient_id == patient.id).first()
-    checkin = _get_or_create_today_checkin(db, patient.id)
+    device = current_device(db, patient.id)
+    now = utc_now()
+    checkin = checkin_on(db, patient.id, cn_date_key(now))
     latest_voice = (
         db.query(CareMessage)
         .filter(CareMessage.patient_id == patient.id, CareMessage.channel == "family_voice")
-        .order_by(CareMessage.created_at.desc())
+        .order_by(CareMessage.created_at.desc(), CareMessage.id.desc())
         .first()
     )
     pending_gentle = (
@@ -153,12 +146,13 @@ def get_patient_home(
             Alert.patient_id == patient.id,
             Alert.alert_type == "wet_voice_aspiration",
             Alert.status.in_(["PENDING", "CLAIMED"]),
+            Alert.workflow_stage != "CLOSED",
         )
         .order_by(Alert.created_at.desc())
         .first()
-    )
+    ) if _can_view_medical_details(db, current_user, patient) else None
 
-    hour = cn_datetime(utc_now()).hour
+    hour = cn_datetime(now).hour
     greet_period = "早上好" if hour < 11 else ("中午好" if hour < 14 else ("下午好" if hour < 18 else "晚上好"))
     dialect_label = "粤语语音播报" if patient.preferred_dialect == "cantonese" else "普通话语音播报"
     is_self = current_user.role == "patient" and _has_self_binding(db, current_user, patient.id)
@@ -168,10 +162,13 @@ def get_patient_home(
         "birth_year": patient.birth_year if is_self else None,
         "needs_birth_year": patient.birth_year is None,
         "greeting": f"{patient.call_name}，{greet_period}",
-        "calm_status_headline": "今天吞咽很平稳，继续小口慢喝就好" if pending_gentle is None else "刚才喝水有点急，先歇两分钟慢慢喝",
+        "calm_status_headline": "在这里记录今天的吃喝" if pending_gentle is None else "有一条提醒待确认",
         "show_gentle_banner": pending_gentle is not None,
-        "collar_guard_text": "颈环正安静守护中" if (device and device.online_status == "online") else "颈环正在记录中，放心使用",
+        "collar_guard_text": device_status_label(device),
+        "last_heartbeat_at": utc_iso(device.last_heartbeat_at) if device else None,
         "voice_broadcast_label": dialect_label,
+        "checkin_date": checkin.checkin_date,
+        "has_checkin": checkin.id is not None,
         "meals_today": [
             {"slot": "breakfast", "label": "早餐", "done": checkin.breakfast_done},
             {"slot": "snack", "label": "加餐", "done": checkin.snack_done},
@@ -227,14 +224,17 @@ def get_patient_diet_guide(
     """04 这顿怎么吃配餐图解（闭环 1：实时承接 31 医师处方并彻底去英文转译）。"""
     patient = _get_medical_patient_or_404(db, patient_id, current_user)
     rx = Prescription.active_for_patient(db, patient.id)
+    visit = {"followup_timezone": FOLLOWUP_TIMEZONE, "followup": followup_for(patient, rx)}
     if rx is None:
         return {
+            **visit,
             "patient_id": patient.id, "call_name": patient.call_name,
             "has_active_prescription": False, "prescription_version": None, "version_id": None,
             "updated_by": None, "diet_guide": None, "message": "请等待医护签发饮食方案。",
         }
 
     return {
+        **visit,
         "patient_id": patient.id,
         "call_name": patient.call_name,
         "has_active_prescription": True,
@@ -263,14 +263,9 @@ def get_patient_ctar_plan(
             "version_id": None, "sets_target": None, "reps_per_set": None, "hold_sec": None,
             "calendar_14d": [], "message": "请等待医护签发跟练方案。",
         }
-    checkin = _get_or_create_today_checkin(db, patient.id)
-    recent_days = (
-        db.query(DailyCheckin)
-        .filter(DailyCheckin.patient_id == patient.id)
-        .order_by(DailyCheckin.checkin_date.desc())
-        .limit(14)
-        .all()
-    )
+    today = cn_date_key(utc_now())
+    recent_days = recent_checkins(db, patient.id, today)
+    current = recent_days[0] if recent_days and recent_days[0].checkin_date == today else None
     sets_target = rx.ctar_sets_per_day
 
     calendar_14d = [
@@ -281,7 +276,12 @@ def get_patient_ctar_plan(
         }
         for d in reversed(recent_days)
     ]
-    streak_days = sum(1 for item in calendar_14d if item["completed"])
+    completed_days = sum(1 for item in calendar_14d if item["completed"])
+    streak_days = 0
+    for item in reversed(calendar_14d):
+        if not item["completed"] or item["date"] != window_start(today, streak_days + 1):
+            break
+        streak_days += 1
 
     return {
         "patient_id": patient.id,
@@ -291,7 +291,10 @@ def get_patient_ctar_plan(
         "cue_headline": "下巴轻轻往下收，顶住软球",
         "voice_mode": "粤语慢速节拍" if patient.preferred_dialect == "cantonese" else "普通话慢速节拍",
         "sets_target": sets_target,
-        "sets_completed_today": checkin.ctar_sets_completed,
+        "checkin_date": today,
+        "sets_completed_today": current.ctar_sets_completed if current else 0,
+        "checkin_timezone": "Asia/Shanghai", "start_date": window_start(today), "end_date": today,
+        "completed_days": completed_days,
         "reps_per_set": rx.ctar_reps_per_set,
         "hold_sec": rx.ctar_hold_sec,
         "streak_days": streak_days,
@@ -307,22 +310,25 @@ def complete_ctar_set(
 ):
     """14 -> 22 完成一组餐前跟练，达标后返回温暖赞许语与星星日历。"""
     patient = _get_medical_patient_or_404(db, patient_id, current_user)
-    rx = Prescription.active_for_patient(db, patient.id)
+    _require_self_or_family_reporter(db, current_user, patient_id)
+    lock_patient(db, patient.id)
+    rx = Prescription.active_for_patient(db, patient.id, locked=True)
     if rx is None:
         raise HTTPException(status_code=409, detail="请等待医护签发跟练方案。")
     target = rx.ctar_sets_per_day
-    checkin = _get_or_create_today_checkin(db, patient.id)
+    now = utc_now()
+    checkin = checkin_on(db, patient.id, cn_date_key(now), locked=True)
     checkin.ctar_sets_completed = min(10, checkin.ctar_sets_completed + 1)
-    checkin.updated_at = utc_now()
-    db.commit()
-
-    all_done = checkin.ctar_sets_completed >= target
+    checkin.updated_at = now
+    saved = save_checkin(db, checkin)
+    all_done = saved["ctar_sets_completed"] >= target
     return {
-        "sets_completed_today": checkin.ctar_sets_completed,
+        "patient_id": patient_id, "checkin_date": saved["checkin_date"], "revision": saved["revision"],
+        "sets_completed_today": saved["ctar_sets_completed"],
         "sets_target": target,
         "all_sets_completed": all_done,
         "next_screen": "22" if all_done else "14",
-        "praise_message": f"{patient.call_name}真棒！今天 {target} 组吞咽操全部完成了！" if all_done else f"太好了，已经完成第 {checkin.ctar_sets_completed} 组！",
+        "praise_message": f"{patient.call_name}真棒！今天 {target} 组吞咽操全部完成了！" if all_done else f"太好了，已经完成第 {saved['ctar_sets_completed']} 组！",
     }
 
 
@@ -337,7 +343,7 @@ def submit_comfort_7pt(
     patient = _get_patient_or_404(db, patient_id, current_user)
     _require_matching_patient_id(body.patient_id, patient_id)
     on_behalf, relation_label, relation_role = _require_self_or_family_reporter(db, current_user, patient.id)
-    device = db.query(Device).filter(Device.patient_id == patient.id).first()
+    device = current_device(db, patient.id)
     scores = [max(1, min(7, int(v))) for v in body.region_scores.values()]
     if not scores:
         raise HTTPException(status_code=400, detail="请至少填写一项舒适度评分")
@@ -374,7 +380,7 @@ def submit_comfort_7pt(
         alt = Alert(
             alert_code=f"ALT-TIGHT-{utc_timestamp()}-{uuid.uuid4().hex[:4].upper()}",
             patient_id=patient.id,
-            device_sn=device.device_sn if device else "NS-0108",
+            device_sn=device.device_sn if device else "",
             alert_type="over_pressure_65kpa",
             severity="medium",
             title_family=(
@@ -386,7 +392,7 @@ def submit_comfort_7pt(
                 f"佩戴过紧人因反馈（{patient.patient_code} · 最低 {min_score}/7 分"
                 f"{f' · {proxy_label}代填' if on_behalf else ''}）"
             ),
-            detail_text=f"{reporter_label} 05 屏反馈部分区域偏紧，已同步引导家属查看 18 屏磁吸扣外调指引。",
+            detail_text=f"{reporter_label}反馈部分区域偏紧，已生成站内提醒。",
             status="PENDING",
             workflow_stage="WAIT_NURSE",
         )
@@ -396,13 +402,13 @@ def submit_comfort_7pt(
     db.commit()
     if on_behalf:
         calm_receipt = (
-            "已记录本次佩戴舒适度反馈，偏紧提醒已同步给照护圈。"
+            "已记录本次佩戴舒适度反馈，已生成站内提醒。"
             if tight_alert_code else
             "已记录本次佩戴舒适度反馈，感谢您的协助。"
         )
     else:
         calm_receipt = (
-            "已收到您的反馈，也已经同步告诉家人，马上帮您调到最舒服的松紧！"
+            "您的反馈已保存，家人可以在提醒列表中查看。"
             if tight_alert_code else
             "太好了，戴着舒服最重要，祝您今天胃口好！"
         )
@@ -414,6 +420,7 @@ def submit_comfort_7pt(
         "filled_by_relation": relation_label if on_behalf else None,
         "calm_receipt": calm_receipt,
         "family_adjust_notified": tight_alert_code is not None,
+        "external_notification_sent": False,
     }
 
 
@@ -423,19 +430,16 @@ def get_gentle_self_help(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """21 喝水偏急温和自助与一键呼叫家人（零焦虑鼠尾草绿版）。"""
+    """21 保留旧页面入口，当前服务未接入电话或自动通知。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
     return {
         "patient_id": patient.id,
-        "headline": "喝得有点急，先停一下歇一歇",
-        "subtitle": "别紧张，跟着语音做下面三件小事就好",
-        "steps": [
-            {"step": 1, "title": "放下水杯，坐直身子微微低头"},
-            {"step": 2, "title": "轻轻咳两声，清一清嗓子"},
-            {"step": 3, "title": "休息两分钟，再用小勺喝浓米汤"},
-        ],
-        "primary_call_label": "一键呼叫女儿晓芸",
-        "safe_ack_label": "我已经好多了",
+        "headline": "联系家人",
+        "subtitle": "此页面无法拨打电话或发送通知，需要联系家人时请自行拨号。",
+        "steps": [],
+        "can_call_family": False,
+        "primary_call_label": "未开通呼叫",
+        "safe_ack_label": "返回首页",
     }
 
 
@@ -446,19 +450,30 @@ def ack_gentle_self_help(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """21 温和自助回执。"""
-    patient = _get_patient_or_404(db, patient_id, current_user)
-    if body.action == "feeling_better":
-        return {
-            "recorded": True,
-            "next_screen": "03",
-            "calm_receipt": f"{patient.call_name}歇好了就好，待会记得用小勺慢慢喝。",
-        }
+    """21 兼容旧版点击回执，不能将未执行的操作标记为成功。"""
+    _require_matching_patient_id(body.patient_id, patient_id)
+    _get_patient_or_404(db, patient_id, current_user)
+    if current_user.role != "patient" or not _has_self_binding(db, current_user, patient_id):
+        raise HTTPException(status_code=403, detail="仅本人可以确认")
     return {
-        "recorded": True,
+        "patient_id": patient_id, "action": body.action,
+        "recorded": False, "delivered": False, "can_call_family": False,
         "next_screen": "03",
-        "calm_receipt": "正在为您联系女儿晓芸，请放心坐着休息。",
+        "calm_receipt": (
+            "未拨出电话，也未发送通知。请自行拨号联系家人。"
+            if body.action == "call_family" else "本次选择未保存，未向家人发送通知。"
+        ),
     }
+
+
+def _can_view_medical_details(db: Session, user: User, patient: Patient) -> bool:
+    if user.role == "patient":
+        return _has_self_binding(db, user, patient.id)
+    if user.role in CLINICIAN_ROLES and not user.badge_verified:
+        return False
+    return user.role in (CLINICIAN_ROLES | {"family", "admin"}) and can_access_patient(
+        db, user, patient, require_medical=True,
+    )
 
 
 @router.get("/{patient_id}/checkin")
@@ -469,20 +484,113 @@ def get_daily_checkin(
 ):
     """23 今日吃喝与餐后口腔清洁打卡本。"""
     patient = _get_patient_or_404(db, patient_id, current_user)
-    c = _get_or_create_today_checkin(db, patient.id)
+    row = checkin_on(db, patient.id, cn_date_key(utc_now()))
+    return checkin_snapshot(db, row, include_meals=_can_view_medical_details(db, current_user, patient))
+
+
+@router.get("/{patient_id}/checkin/history")
+def get_checkin_history(
+    patient_id: int,
+    days: int = Query(default=7, ge=1, le=30),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """最近 1–30 个北京时间日历日。只返回有打卡记录的日期。"""
+    patient = _get_patient_or_404(db, patient_id, current_user)
+    if not _can_view_medical_details(db, current_user, patient):
+        raise HTTPException(status_code=403, detail="无权查阅逐餐记录")
+    today = cn_date_key(utc_now())
+    rows = recent_checkins(db, patient_id, today, days)
+    entries = meal_entries(db, rows)
     return {
-        "patient_id": patient.id,
-        "checkin_date": c.checkin_date,
-        "breakfast_done": c.breakfast_done,
-        "snack_done": c.snack_done,
-        "lunch_done": c.lunch_done,
-        "dinner_done": c.dinner_done,
-        "thickened_cups": c.thickened_cups,
-        "thickened_cups_goal": c.thickened_cups_goal,
-        "sit_upright_30m": c.sit_upright_30m,
-        "oral_hygiene_done": c.oral_hygiene_done,
-        "ctar_sets_completed": c.ctar_sets_completed,
+        "patient_id": patient_id, "checkin_timezone": "Asia/Shanghai",
+        "start_date": window_start(today, days), "end_date": today,
+        "records": [checkin_snapshot(db, row, entries=entries) for row in rows],
     }
+
+
+@router.put("/{patient_id}/checkin/meals/{slot}")
+def record_meal(
+    patient_id: int,
+    slot: Literal["breakfast", "lunch", "dinner", "snack"],
+    body: MealObservationRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """本人逐餐自述。餐次标记与明细同时保存，协助填写不会改变登录身份。"""
+    _require_matching_patient_id(body.patient_id, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
+    if current_user.role != "patient" or not _has_self_binding(db, current_user, patient.id):
+        raise HTTPException(status_code=403, detail="逐餐自述仅由本人账号提交")
+    return _write_meal(db, patient, current_user, slot, body)
+
+
+@router.put("/{patient_id}/checkin/family-observations/{slot}")
+def observe_meal(
+    patient_id: int,
+    slot: Literal["breakfast", "lunch", "dinner"],
+    body: FamilyMealObservationRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """已获医疗授权的家属可补记空白餐次的观察，不能填主观感受或覆盖已有记录。"""
+    _require_matching_patient_id(body.patient_id, patient_id)
+    patient = _get_medical_patient_or_404(db, patient_id, current_user)
+    if current_user.role != "family" or not family_reporters(db, patient_id).filter(User.id == current_user.id).first():
+        raise HTTPException(status_code=403, detail="仅有医疗查看权限的绑定家属可以提交观察")
+    return _write_meal(db, patient, current_user, slot, body)
+
+
+def _write_meal(
+    db: Session, patient: Patient, current_user: User, slot: str,
+    body: MealObservationRequest | FamilyMealObservationRequest,
+):
+    lock_patient(db, patient.id)
+    # Use the same whole second for the Beijing date and MySQL DATETIME at midnight.
+    now = utc_now().replace(microsecond=0)
+    today = cn_date_key(now)
+    if body.checkin_date != today:
+        raise HTTPException(status_code=409, detail="打卡日期已变化，请刷新后再确认")
+    row = checkin_on(db, patient.id, today, locked=True)
+    snapshot = checkin_snapshot(db, row, locked=True)
+    if body.expected_revision != snapshot["revision"]:
+        raise HTTPException(status_code=409, detail="打卡记录已更新，请刷新后再确认")
+    observed = isinstance(body, FamilyMealObservationRequest)
+    if observed and snapshot[slot + "_done"]:
+        raise HTTPException(status_code=409, detail="本餐已有记录，家属不能覆盖，请刷新查看")
+    previous = snapshot["meal_entries"].get(slot)
+    followup = previous.get("family_followup") if previous else None
+    alert_id = followup["alert_id"] if followup else None
+    requested = isinstance(body, MealObservationRequest) and body.request_family_followup and not followup
+    if not requested and previous and all(previous[key] == getattr(body, key) for key in ("effort", "signs", "helper")):
+        return {"updated": True, **snapshot}
+    if requested:
+        if not family_reporters(db, patient.id).first():
+            raise HTTPException(status_code=409, detail="暂无可接收提醒的授权家属，本次未保存，可取消跟进请求后重试")
+        meal = {"breakfast": "早餐", "lunch": "午餐", "dinner": "晚餐", "snack": "加餐"}[slot]
+        alert = Alert(
+            alert_code=f"ALT-HOME-{uuid.uuid4().hex[:22].upper()}", patient_id=patient.id, device_sn="",
+            alert_type=FAMILY_FOLLOWUP, severity="info", status="PENDING", workflow_stage="WAIT_FAMILY",
+            title_family=f"{meal} · 本人希望家人跟进", title_doctor="家属跟进请求",
+            detail_text=f"{today} {meal}，本人主动请求家人跟进。", created_at=now,
+        )
+        db.add(alert)
+        db.flush()
+        alert_id = alert.id
+    setattr(row, slot + "_done", True)
+    row.updated_at = now
+    db.add(row)
+    db.flush()
+    entry = MealObservation(
+        checkin_id=row.id, meal_slot=slot, recorded_by_user_id=current_user.id, recorded_at=now,
+        effort=body.effort, throat_clearing=0 in body.signs, choking=1 in body.signs,
+        family_assisted=None if observed else body.helper == 1,
+    )
+    db.add(entry)
+    if observed or alert_id is not None:
+        db.flush()
+        db.add(MealObservationLink(entry_id=entry.id, source=current_user.role, alert_id=alert_id))
+    return {"updated": True, **save_checkin(db, row)}
 
 
 @router.put("/{patient_id}/checkin")
@@ -493,31 +601,53 @@ def update_daily_checkin(
     db: Session = Depends(get_db),
 ):
     """23 更新今日吃喝、增稠饮水杯数与防吸入性肺炎口腔清洁打卡。"""
-    _get_patient_or_404(db, patient_id, current_user)
-    c = _get_or_create_today_checkin(db, patient_id)
-    for field_name in (
-        "breakfast_done",
-        "snack_done",
-        "lunch_done",
-        "dinner_done",
-        "thickened_cups",
-        "sit_upright_30m",
-        "oral_hygiene_done",
-        "ctar_sets_completed",
-    ):
-        val = getattr(body, field_name)
-        if val is not None:
-            setattr(c, field_name, val)
-    c.updated_at = utc_now()
-    db.commit()
-    return {
-        "updated": True,
-        "checkin_date": c.checkin_date,
-        "thickened_cups": c.thickened_cups,
-        "sit_upright_30m": c.sit_upright_30m,
-        "oral_hygiene_done": c.oral_hygiene_done,
-        "all_meals_done": c.breakfast_done and c.snack_done and c.lunch_done and c.dinner_done,
-    }
+    _require_matching_patient_id(body.patient_id, patient_id)
+    patient = _get_patient_or_404(db, patient_id, current_user)
+    _require_self_or_family_reporter(db, current_user, patient_id)
+    include_meals = _can_view_medical_details(db, current_user, patient)
+    changes = body.model_dump(include=set(EDITABLE), exclude_none=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="请至少选择一项打卡内容")
+    if body.expected_prescription_version is not None and "ctar_sets_completed" not in changes:
+        raise HTTPException(status_code=422, detail="提交训练组数时才能核对方案版本")
+    lock_patient(db, patient_id)
+    if "ctar_sets_completed" in changes:
+        if not include_meals:
+            raise HTTPException(status_code=403, detail="当前账号无权更新跟练方案进度")
+        rx = Prescription.active_for_patient(db, patient_id, locked=True)
+        if rx is None or body.expected_prescription_version not in (None, rx.version_id):
+            raise HTTPException(status_code=409, detail="请刷新并核对当前已签发的跟练方案")
+    now = utc_now()
+    today = cn_date_key(now)
+    if body.checkin_date is not None and body.checkin_date != today:
+        raise HTTPException(status_code=409, detail="打卡日期已变化，请刷新后再确认")
+    row = checkin_on(db, patient_id, today, locked=True)
+    entries = meal_entries(db, [row], locked=True)
+    snapshot = checkin_snapshot(db, row, include_meals=include_meals, entries=entries)
+    if body.expected_revision is not None and body.expected_revision != snapshot["revision"]:
+        raise HTTPException(status_code=409, detail="打卡记录已更新，请刷新后再确认")
+    if row.id is not None and all(getattr(row, name) == value for name, value in changes.items()):
+        return {"updated": True, **snapshot}
+    for slot, entry in entries.get(row.id, {}).items():
+        if changes.get(slot + "_done") is not False:
+            continue
+        if not (current_user.role == "patient" and include_meals):
+            raise HTTPException(status_code=403, detail="只有本人账号可以撤回逐餐记录")
+        if not body.checkin_date or not body.expected_revision:
+            raise HTTPException(status_code=409, detail="已有逐餐记录，请刷新并核对后再撤回")
+        if followup := entry.get("family_followup"):
+            db.execute(update(Alert).where(
+                Alert.id == followup["alert_id"], Alert.patient_id == patient_id,
+                Alert.alert_type == FAMILY_FOLLOWUP, Alert.status.in_(["PENDING", "CLAIMED"]),
+            ).values(status="CLOSED", workflow_stage="CLOSED", resolution_note="本人已撤回本餐记录"))
+        db.add(MealObservation(
+            checkin_id=row.id, meal_slot=slot, recorded_by_user_id=current_user.id,
+            recorded_at=now, withdrawn=True,
+        ))
+    for name, value in changes.items():
+        setattr(row, name, value)
+    row.updated_at = now
+    return {"updated": True, **save_checkin(db, row, include_meals=include_meals)}
 
 
 @router.post("/{patient_id}/eat10")
@@ -559,9 +689,9 @@ def submit_patient_eat10(
         "filled_by": current_user.display_name if on_behalf else None,
         "filled_by_relation": relation_label if on_behalf else None,
         "calm_receipt": (
-            f"已完成本次进食自评（{'护工' if relation_role == 'caregiver' else '家属'}代填），结果已同步给家人和医护团队。"
+            f"已完成本次进食自评（{'护工' if relation_role == 'caregiver' else '家属'}代填），获授权的家人和医护团队可查看。"
             if on_behalf else
-            "已完成本周进食自评，结果已经同步给家人和医护团队，您放心休息！"
+            "本次自评已保存，获授权的家人和医护团队可查看。"
         ),
     }
 
@@ -573,20 +703,17 @@ def mark_family_voice_played(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """闭环 2 回执：长辈端 03 收听完家属粤语叮嘱后，实时回写 played_at 至家属端 15。"""
+    """只接受本人端的播放完成回执。重试保留首次确认时间。"""
     _get_patient_or_404(db, patient_id, current_user)
-    msg = (
-        db.query(CareMessage)
-        .filter(
-            CareMessage.id == message_id,
-            CareMessage.patient_id == patient_id,
-            CareMessage.channel == "family_voice",
-        )
-        .first()
+    if current_user.role != "patient" or not _has_self_binding(db, current_user, patient_id):
+        raise HTTPException(status_code=403, detail="播放回执仅接受本人账号提交")
+    scope = (
+        CareMessage.id == message_id, CareMessage.patient_id == patient_id, CareMessage.channel == "family_voice",
     )
+    db.execute(update(CareMessage).where(*scope, CareMessage.played_at.is_(None)).values(played_at=utc_now()))
+    msg = db.query(CareMessage).filter(*scope).with_for_update().first()
     if msg is None:
         raise HTTPException(status_code=404, detail="未找到该条亲情语音")
-    msg.played_at = utc_now()
     db.commit()
     return {
         "played": True,

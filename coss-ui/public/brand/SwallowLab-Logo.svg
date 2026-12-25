@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1056" height="210" viewBox="0 0 1056 210" role="img" aria-label="SwallowLab">
+  <title>SwallowLab</title>
+  <g transform="translate(-8 -17) scale(.188)"><g id="flight">
+    <path fill="#003669" fill-rule="evenodd" d="M140 270
+ C356 214 640 216 815 342
+ Q824 348.5 832 340.5
+ C881 291.5 910 240 993 240
+ C1033 240 1052 257 1080 257
+ C1091 257 1107 255 1119 255
+ C1040 318 1041 384 1018 489
+ C959.12 757.8 781 970 550 1070
+ C668 935 743 773 731 729
+ Q729.5 723.5 720 725
+ C630 739.21 450 914 248 1052
+ C331 949 390 879 429 817
+ C342 815 214 850 141 864
+ C310 783 488 725 557 635
+ C669.7 488 364 323 140 270 Z
+ M1043 298
+ C988 338 1011 411 967 497
+ C941 547.82 902 572 842 577
+ C773 582.75 729 596 681 658
+ C643.84 706 617 732 558 752
+ C605 706 595 639 617 573
+ C648 480 717 429 825 411
+ C957 389 935 331 1043 298 Z"/>
+    <circle id="signal" cx="844" cy="493" r="54" fill="#00B3AF"/>
+  </g></g>
+  <g id="wordmark" transform="translate(243 58)">
+    <path transform="translate(0 0)" fill="#003669" fill-rule="evenodd" d="M76 18 C68 5 54 -2 37 -2 C17 -2 3 10 3 27 C3 44 15 51 35 57 C52 62.1 58 65 58 73 C58 81 51 86 39 86 C27 86 18 81 11 70 L-3 80 C5 94 20 102 39 102 C62 102 77 90 77 72 C77 55 65 48 44 42 C26 36.86 22 34 22 27 C22 19 29 14 38 14 C47 14 55 18 61 27 Z"/>
+    <path transform="translate(82 0)" fill="#003669" fill-rule="evenodd" d="M0 26 H19 L32 77 L47 26 H63 L78 77 L91 26 H110 L88 100 H70 L55 53 L40 100 H22 Z"/>
+    <path transform="translate(195 0)" fill="#003669" fill-rule="evenodd" d="M59 26 H77 V100 H59 V90 C54 97 46 102 35 102 C15 102 0 85 0 63 C0 41 15 24 35 24 C46 24 54 29 59 36 Z M39 41 C27 41 18 50 18 63 C18 76 27 85 39 85 C51 85 60 76 60 63 C60 50 51 41 39 41 Z"/>
+    <path transform="translate(286 0)" fill="#003669" fill-rule="evenodd" d="M0 -4 H18 V100 H0 Z"/>
+    <path transform="translate(319 0)" fill="#003669" fill-rule="evenodd" d="M0 -4 H18 V100 H0 Z"/>
+    <path transform="translate(349 0)" fill="#003669" fill-rule="evenodd" d="M39.5 24 C62 24 79 41 79 63 C79 85 62 102 39.5 102 C17 102 0 85 0 63 C0 41 17 24 39.5 24 Z M39.5 41 C27 41 18 50.5 18 63 C18 75.5 27 85 39.5 85 C52 85 61 75.5 61 63 C61 50.5 52 41 39.5 41 Z"/>
+    <path transform="translate(430 0)" fill="#003669" fill-rule="evenodd" d="M0 26 H19 L32 77 L47 26 H63 L78 77 L91 26 H110 L88 100 H70 L55 53 L40 100 H22 Z"/>
+    <path transform="translate(551 0)" fill="#003669" fill-rule="evenodd" d="M0 0 H19 V82 H66 L60 100 H0 Z"/>
+    <path transform="translate(624 0)" fill="#003669" fill-rule="evenodd" d="M59 26 H77 V100 H59 V90 C54 97 46 102 35 102 C15 102 0 85 0 63 C0 41 15 24 35 24 C46 24 54 29 59 36 Z M39 41 C27 41 18 50 18 63 C18 76 27 85 39 85 C51 85 60 76 60 63 C60 50 51 41 39 41 Z"/>
+    <path transform="translate(717 0)" fill="#003669" fill-rule="evenodd" d="M0 -4 H18 V36 C23 29 31 24 42 24 C62 24 77 41 77 63 C77 85 62 102 42 102 C31 102 23 97 18 90 V100 H0 Z M38 41 C26 41 17 50 17 63 C17 76 26 85 38 85 C50 85 59 76 59 63 C59 50 50 41 38 41 Z"/>
+  </g>
+</svg>
