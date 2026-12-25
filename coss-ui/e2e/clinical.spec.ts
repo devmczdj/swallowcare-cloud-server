@@ -3,9 +3,7 @@ import { expect, test, type Page } from "@playwright/test"
 const preview = "/preview/?lang=zh"
 
 async function enterCredentials(page: Page, username: string) {
-  const user = page.locator("#admin-username")
-  await user.fill(username)
-  await user.press("Enter")
+  await page.locator("#admin-username").fill(username)
   await page.locator("#admin-password").fill(process.env.SWALLOWCARE_E2E_LOGIN!)
   await page.locator("#admin-consent").check()
   await page.locator("#admin-login-form button[type=submit]").click()
@@ -63,6 +61,15 @@ test("Navigation adapts to resizing and remembers only manual choices", async ({
     sidebar.getByRole("button", { name: "Collapse navigation" })
   ).toBeVisible()
   await expectFit()
+  await expect(
+    page.getByText("Showing 1–6 of 6 patients", { exact: true })
+  ).toBeVisible()
+  const filter = page.getByLabel("Filter patients", { exact: true })
+  await filter.fill("#1001")
+  await expect(
+    page.getByText("Showing 1–1 of 1 patient", { exact: true })
+  ).toBeVisible()
+  await filter.clear()
   await page.setViewportSize({ width: 1280, height: 1100 })
   await expect(
     sidebar.getByRole("button", { name: "Collapse navigation" })
@@ -191,8 +198,11 @@ test("credentials stay local until consent and clear on account change", async (
   const consent = page.locator("#admin-consent")
   const submit = page.locator("#admin-login-form button[type=submit]")
   await expect(page.locator("[data-app-shell]")).toHaveCount(0)
+  await expect(user).toBeVisible()
+  await expect(password).toBeVisible()
+  await expect(consent).toBeVisible()
+  await expect(submit).toHaveText("登录工作台")
   await user.fill(" dr_li ")
-  await user.press("Enter")
   await password.fill("incorrect")
   await page.getByRole("button", { name: "显示密码" }).click()
   await expect(password).toHaveAttribute("type", "text")
@@ -205,9 +215,9 @@ test("credentials stay local until consent and clear on account change", async (
   await expect(password).toHaveValue("")
   expect(requests).toEqual(["/api/v1/auth/login"])
   await password.fill("draft")
-  await page.getByRole("button", { name: "切换账号" }).click()
+  await page.getByRole("button", { name: "显示密码" }).click()
   await user.fill("rn_lin")
-  await user.press("Enter")
+  await expect(password).toHaveAttribute("type", "password")
   await expect(password).toHaveValue("")
   await expect(consent).not.toBeChecked()
 })

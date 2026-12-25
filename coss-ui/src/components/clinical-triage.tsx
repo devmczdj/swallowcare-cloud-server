@@ -809,14 +809,15 @@ export function ClinicalTriagePage({
               </Table>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs text-muted-foreground">
-                <span>
-                  {translate("显示第")}
-                  <span className="font-mono">
-                    {paged.start}–{paged.end}
-                  </span>{" "}
-                  {translate("位，共{{v}}", { v: " " })}
-                  <span className="font-mono">{paged.total}</span>{" "}
-                  {translate("位患者")}
+                <span className="tabular-nums">
+                  {translate(
+                    "显示第 {{start}}–{{end}} 位，共 {{count}} 位患者",
+                    {
+                      start: paged.start,
+                      end: paged.end,
+                      count: paged.total,
+                    }
+                  )}
                 </span>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className="flex items-center gap-1">

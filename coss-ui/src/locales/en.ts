@@ -864,9 +864,11 @@ export const enMessages: Record<string, string> = {
   "未找到匹配的诊区或评估工作站。":
     "No matching location or assessment workstation found.",
   未知阶段: "Unknown stage",
-  "位，共{{v}}": "stations, {{v}} total",
+  "显示第 {{start}}–{{end}} 位，共 {{count}} 位患者":
+    "Showing {{start}}–{{end}} of {{count}} patients",
+  "显示第 {{start}}–{{end}} 位，共 {{count}} 位患者_one":
+    "Showing {{start}}–{{end}} of {{count}} patient",
   位成员: "members",
-  位患者: "patients",
   文件: "File",
   稳定随访: "Stable follow-up",
   "稳定随访 ({{stable}})": "Stable follow-up ({{stable}})",
@@ -1141,10 +1143,8 @@ export const enMessages: Record<string, string> = {
   "这个范围内没有复诊记录。": "No follow-ups in this range.",
   时间未定: "Time not set",
   "{{count}} 条待办": "Pending: {{count}}",
-  切换账号: "Change account",
   隐藏密码: "Hide password",
   显示密码: "Show password",
-  继续: "Continue",
   "登录仅在当前标签页有效。": "Your session is limited to this tab.",
   "编号、脱敏姓名、诊断或设备号": "ID, masked name, diagnosis or device",
   仅当前诊区: "Current location only",
