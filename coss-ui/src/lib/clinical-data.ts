@@ -16,7 +16,7 @@ import {
   requestJson,
   text,
 } from "./live-data.ts"
-import { demoLabel, translate } from "../i18n.ts"
+import { demoLabel, restoreDemoLocation, translate } from "../i18n.ts"
 
 export type AlertLevel = "red" | "yellow" | "normal"
 export type TriageQueueTab = "high_risk" | "attention" | "stable" | "all"
@@ -692,8 +692,8 @@ export function searchClinicalPatients(
         patient.diagnosis,
         translate(patient.diagnosis),
         patient.deviceSn,
-        patient.hospitalName,
-        patient.mdtGroup,
+        demoLabel(patient.hospitalName),
+        demoLabel(patient.mdtGroup),
         patient.workstationId,
       ].join(" ")
     )
@@ -775,8 +775,8 @@ export function buildClinicalLocations(
       } else {
         wsMeta.set(patient.workstationId, {
           count: 1,
-          hospitalName: patient.hospitalName,
-          mdtGroup: patient.mdtGroup,
+          hospitalName: demoLabel(patient.hospitalName),
+          mdtGroup: demoLabel(patient.mdtGroup),
         })
       }
     }
@@ -785,7 +785,7 @@ export function buildClinicalLocations(
     for (const [name, count] of hospitalCounts.entries()) {
       options.push({
         id: `hospital:${name}`,
-        label: name,
+        label: demoLabel(name),
         subtitle: translate("协作院区 / 机构"),
         count,
       })
@@ -819,14 +819,14 @@ export function buildClinicalLocations(
       } else {
         mdtCounts.set(patient.mdtGroup, {
           count: 1,
-          hospitalName: patient.hospitalName,
+          hospitalName: demoLabel(patient.hospitalName),
         })
       }
     }
     for (const [group, meta] of mdtCounts.entries()) {
       options.push({
         id: `mdt:${group}`,
-        label: group,
+        label: demoLabel(group),
         subtitle: meta.hospitalName || translate("MDT 诊疗组"),
         count: meta.count,
       })
@@ -908,14 +908,16 @@ export function readStoredLocation(username?: string): string {
   if (typeof sessionStorage !== "undefined") {
     try {
       const sessionLoc = sessionStorage.getItem(LOCATION_STORAGE_KEY)
-      if (sessionLoc) return sessionLoc
+      if (sessionLoc) return restoreDemoLocation(sessionLoc)
     } catch {
       // Ignore storage errors and check remembered preference below.
     }
   }
   if (typeof localStorage !== "undefined" && isLocationRemembered(username)) {
     try {
-      return localStorage.getItem(LOCATION_STORAGE_KEY) || "all"
+      return restoreDemoLocation(
+        localStorage.getItem(LOCATION_STORAGE_KEY) || "all"
+      )
     } catch {
       return "all"
     }
@@ -1136,8 +1138,9 @@ function normalizeTriagePatient(
     gender: text(item.gender, "—"),
     age: numberOrNull(item.age),
     diagnosis: text(item.diagnosis, translate("待补充诊断")),
-    hospitalName: demoLabel(text(item.hospital_name ?? item.hospitalName)),
-    mdtGroup: demoLabel(text(item.mdt_group ?? item.mdtGroup)),
+    // These values also identify the saved location across language changes.
+    hospitalName: text(item.hospital_name ?? item.hospitalName),
+    mdtGroup: text(item.mdt_group ?? item.mdtGroup),
     currentGrade: text(item.current_grade ?? item.currentGrade, "—"),
     currentFois: numberOrNull(item.current_fois ?? item.currentFois),
     deviceSn: text(item.device_sn ?? item.deviceSn),

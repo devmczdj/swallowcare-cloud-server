@@ -164,4 +164,15 @@ const demoLabels = new Map([
   ["华工神经调控课题组", "SCUT Neuromodulation Group"],
   ["平台运维部", "Operations"],
 ])
+
+// Earlier English portfolio builds saved the translated label in the location ID.
+export function restoreDemoLocation(id: string): string {
+  if (import.meta.env?.MODE !== "portfolio") return id
+  for (const [original, english] of demoLabels) {
+    if (id === "hospital:" + english) return "hospital:" + original
+    if (id === "mdt:" + english) return "mdt:" + original
+  }
+  return id
+}
+
 export { i18n }

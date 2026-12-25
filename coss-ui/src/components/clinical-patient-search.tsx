@@ -24,7 +24,7 @@ import {
   CommandPanel,
 } from "@/components/ui/command"
 import { Input } from "@/components/ui/input"
-import { translate } from "@/i18n"
+import { demoLabel, translate } from "@/i18n"
 import {
   classifyTriageBucket,
   paginateItems,
@@ -419,14 +419,14 @@ function PatientSearchPanel({
                   {[
                     translate(patient.diagnosis),
                     patient.deviceSn || translate("未绑"),
-                    patient.mdtGroup,
+                    demoLabel(patient.mdtGroup),
                   ]
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
                 {expanded && (
                   <span className="mt-1 block text-xs wrap-anywhere text-muted-foreground">
-                    {[patient.hospitalName, patient.workstationId]
+                    {[demoLabel(patient.hospitalName), patient.workstationId]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>

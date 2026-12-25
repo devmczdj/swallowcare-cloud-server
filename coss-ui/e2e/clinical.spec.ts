@@ -1024,3 +1024,59 @@ test("a service without the conversation endpoint cannot accept an unverified re
   ).toHaveCount(0)
   expect(posts).toBe(0)
 })
+
+test("language changes preserve the hospital, six patient IDs and open chart", async ({
+  page,
+}) => {
+  const queue = "/preview/?view=triage&lang="
+  await signIn(page, queue + "en", "admin")
+  await page
+    .getByRole("radio")
+    .filter({ hasText: /South China Rehab Center|华南康复随访中心/ })
+    .first()
+    .click()
+  await page.getByRole("button", { name: "Confirm switch" }).click()
+  const ids = ["#1001", "#1002", "#1003", "#1004", "#1005", "#1006"]
+  const codes = page.locator("tbody").getByText(/^#\d+$/)
+  async function expectSamePatients() {
+    await expect(codes).toHaveCount(6)
+    expect((await codes.allTextContents()).sort()).toEqual(ids)
+  }
+  await expectSamePatients()
+  expect(
+    await page.evaluate(() =>
+      sessionStorage.getItem("swallowcare.cossUi.location")
+    )
+  ).toBe("hospital:华南康复随访中心 · 吞咽康复科")
+  for (const lang of ["zh", "en"]) {
+    await page.goto(queue + lang)
+    await expectSamePatients()
+  }
+  // Older portfolio builds saved the displayed English title.
+  const title = await page
+    .getByRole("button", { name: "Change practice location" })
+    .getAttribute("title")
+  await page.evaluate(
+    (label) =>
+      sessionStorage.setItem(
+        "swallowcare.cossUi.location",
+        "hospital:" + label
+      ),
+    title
+  )
+  await page.locator("tbody").getByText("#1001", { exact: true }).click()
+  await expect(page).toHaveURL(/patient=\d+/)
+  const chart = new URL(page.url())
+  for (const lang of ["zh", "en"]) {
+    chart.searchParams.set("lang", lang)
+    await page.goto(chart.href)
+    await expect(
+      page.getByLabel(/复制患者编号|Copy patient ID/).first()
+    ).toContainText("#1001")
+    await expect(
+      page.getByRole("button", {
+        name: /切换当前执业诊区|Change practice location/,
+      })
+    ).toHaveAttribute("title", /South China Rehab Center|华南康复随访中心/)
+  }
+})
