@@ -1319,4 +1319,15 @@ export const enMessages: Record<string, string> = {
     "No assessment was attached to this measurement. The waveform viewer is read-only.",
   切片编号: "Clip IDs",
   本次测量的切片: "Clips for this measurement",
+
+  "逐行读数 · 切片 {{code}}": "Channel readings for clip {{code}}",
+  逐行读数: "Channel readings",
+  "四通道采样时间不一致，无法同步读数。":
+    "The four channels do not have matching sample times. Synchronous readings are unavailable.",
+  切片内时间: "Time in clip",
+  上一个采样点: "Previous sample",
+  下一个采样点: "Next sample",
+  只读游标: "Read-only cursor",
+  "点击或拖动游标，或用左右键逐点查看。各通道独立缩放，读数取自同一采样时刻。游标不会修改事件边界。":
+    "Click or drag the cursor, or use the left and right arrows to step through samples. Each channel has its own scale. Readings share a timestamp. The cursor cannot change event boundaries.",
 }

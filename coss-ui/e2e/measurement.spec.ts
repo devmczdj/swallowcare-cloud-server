@@ -535,3 +535,116 @@ for (const user of ["slp_chen", "admin"]) {
     expect(requests.every((r) => r.startsWith("GET "))).toBe(true)
   })
 }
+
+test("read-only sample inspection keeps clip, report, event data and review state isolated", async ({
+  page,
+}) => {
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET" && r.url().includes("/hospital/"))
+      writes.push(r.url())
+  })
+  await installMeasurements(page)
+  await login(page)
+  const response = page.waitForResponse((r) =>
+    r.url().includes("/sessions/6/waveforms")
+  )
+  await triageRow(page, "A01").click()
+  const actual = (await (await response).json()).clips[1]
+  await professional(page).click()
+  await page.getByRole("button", { name: "切片编号" }).click()
+  await page.getByRole("button", { name: /逐行读数.*A01-1225-C2/ }).click()
+  const dialog = page.getByRole("dialog", { name: /逐行读数/ })
+  await expect(dialog).toContainText("A01-1225-C2")
+  await expect(dialog.locator("[data-readout-plot]")).toHaveCount(4)
+  const bar = dialog.getByRole("slider", { name: "只读游标" })
+  const values = dialog.locator("[data-reading]")
+  const check = async (i: number) => {
+    await expect(bar).toHaveAttribute("aria-valuenow", String(i))
+    expect(
+      await values.evaluateAll((entries) =>
+        entries.map((e) => Number(e.textContent))
+      )
+    ).toEqual(
+      ["emg1_uv", "emg2_uv", "pressure_kpa", "audio_db"].map(
+        (key) => actual.channels[key][i]
+      )
+    )
+  }
+  await bar.press("Home")
+  await check(0)
+  await expect(
+    dialog.getByRole("button", { name: "上一个采样点" })
+  ).toBeDisabled()
+  await bar.press("ArrowRight")
+  await check(1)
+  await bar.press("End")
+  await check(actual.channels.emg1_uv.length - 1)
+  await expect(
+    dialog.getByRole("button", { name: "下一个采样点" })
+  ).toBeDisabled()
+  const bounds = (await dialog
+    .locator("[data-readout-plot]")
+    .first()
+    .boundingBox())!
+  await page.mouse.move(bounds.x + 10, bounds.y + 12)
+  await page.mouse.down()
+  await page.mouse.move(bounds.x + bounds.width * 0.48, bounds.y + 20, {
+    steps: 6,
+  })
+  await page.mouse.up()
+  await check(120)
+  await expect(bar).toHaveAttribute("aria-valuetext", /2\.40 s/)
+  await expect(dialog.locator("input,textarea,form")).toHaveCount(0)
+  await page.emulateMedia({ media: "print" })
+  await expect(printed(page)).toContainText("A01-1225")
+  await expect(
+    page.locator("[data-clip-readout]:visible,svg:visible,canvas:visible")
+  ).toHaveCount(0)
+  await page.emulateMedia({ media: "screen" })
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator("canvas")).toHaveAttribute(
+    "aria-label",
+    /A01-1225-C1/
+  )
+  await back(page).click()
+  await expect(record(page, 6)).toHaveAttribute("aria-current", "true")
+  expect(writes).toEqual([])
+})
+
+test.describe("touch readout", () => {
+  test.use({
+    hasTouch: true,
+    colorScheme: "dark",
+    viewport: { width: 390, height: 844 },
+  })
+  test("English channel readings fit a narrow display and support touch", async ({
+    page,
+  }) => {
+    await installMeasurements(page, "en")
+    await login(page, "en")
+    await triageRow(page, "A01").click()
+    await professional(page).click()
+    await page.getByRole("button", { name: "Clip IDs" }).click()
+    await page
+      .getByRole("button", { name: /Channel readings.*A01-1225-C1/ })
+      .tap()
+    const dialog = page.getByRole("dialog", { name: /Channel readings/ })
+    await expect(dialog).not.toContainText(/[\u4e00-\u9fff]/)
+    const bar = dialog.getByRole("slider", { name: "Read-only cursor" })
+    await expect(bar).toBeVisible()
+    await expect(dialog.getByText("Read-only", { exact: true })).toBeVisible()
+    await noOverflow(page)
+    const plot = dialog.locator("[data-readout-plot]").first()
+    await plot.tap({ position: { x: 1, y: 18 } })
+    await expect(bar).toHaveAttribute("aria-valuenow", /^[01]$/)
+    const before = Number(await bar.getAttribute("aria-valuenow"))
+    await dialog.getByRole("button", { name: "Next sample" }).tap()
+    await expect(bar).toHaveAttribute("aria-valuenow", String(before + 1))
+    await dialog.getByRole("button", { name: "Close" }).tap()
+    await expect(dialog).toHaveCount(0)
+    await back(page).click()
+    await expect(report(page)).toContainText("A01-1225")
+  })
+})

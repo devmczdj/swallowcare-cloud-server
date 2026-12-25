@@ -9,6 +9,7 @@ import {
   Printer,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ClipReadout } from "@/components/clip-readout"
 import { Card } from "@/components/ui/card"
 import { ClinicalSessionHistoryCard } from "@/components/clinical-session-history-card"
 import { translate as t } from "@/i18n"
@@ -478,6 +479,14 @@ export function ProfessionalHeading({
                 {clip.triggerTimeLabel}
               </span>
               <span className="font-mono text-xs">{clip.clipCode}</span>
+              {report && (
+                <ClipReadout
+                  clip={clip}
+                  patientCode={patientCode}
+                  sessionCode={recordCode(report.row)}
+                  source={report.watermark || report.source}
+                />
+              )}
             </li>
           ))}
         </ol>
