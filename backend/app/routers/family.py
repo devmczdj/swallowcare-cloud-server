@@ -303,7 +303,7 @@ def family_alert_action(
         changed = db.execute(open_alert.where(
             Alert.status == "CLAIMED", Alert.claimed_by_user_id == current_user.id,
         ).values(
-            status="RESOLVED", resolved_at=now, resolution_note=note,
+            status="RESOLVED", workflow_stage="CLOSED", resolved_at=now, resolution_note=note,
         )).rowcount
         if not changed:
             db.rollback()

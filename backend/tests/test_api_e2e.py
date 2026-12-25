@@ -260,6 +260,15 @@ def test_loop3_4g_ingest_choking_alert_lock_and_mdt_waveform_review(client: Test
     )
     assert rev.status_code == 200
     assert rev.json()["review_status"] == "confirmed_high_risk"
+    assert rev.json()["updated_ticket_status"] is None
+    from app.database import SessionLocal
+    from app.models import Alert
+    with SessionLocal() as db:
+        closed = db.get(Alert, latest_alert_id)
+        assert closed.clip_id == clip_id
+        assert closed.workflow_stage == "CLOSED"
+        assert closed.resolution_note == "已视频确认爸爸喝浓汤平稳"
+
 
 
 def test_loop4_comfort_over_tight_and_eat10_hidden_score(client: TestClient):
@@ -4344,6 +4353,19 @@ def test_mobile_alert_owner_scope_and_paging(client, phase1_scope):
     done = action(target, owner, "resolve").json()
     assert done["resolution_note"] == "" and done["synced_to_session"] and done["status"] == "RESOLVED"
     assert action(target, owner, "resolve").status_code == 409
+    with SessionLocal() as db:
+        resolved = db.get(Alert, target)
+        assert resolved.workflow_stage == "CLOSED"
+        # Simulate a pre-upgrade row; stage filters must agree with the returned ticket.
+        resolved.workflow_stage = "WAIT_SLP"
+        db.commit()
+    clinician = _phase1_user("doctor", org_id=phase1_scope[0][0], badge=True)
+    queue = "/api/v1/hospital/mdt-tickets"
+    for stage in ("CLOSED", "WAIT_SLP"):
+        page = client.post(queue + "/query", headers=clinician, json={"stage": stage}).json()
+        matching = [row["workflow_stage"] for row in page["tickets"] if row["alert_id"] == target]
+        assert matching == (["CLOSED"] if stage == "CLOSED" else [])
+    assert client.get(f"{queue}/{target}/messages", headers=clinician).json()["workflow_stage"] == "CLOSED"
     # A cursor still works when its alert is no longer in the open queue.
     rest = client.get(path + f"?open_only=true&page_size=20&before_alert_id={target}", headers=owner).json()
     assert [a["alert_id"] for a in rest["alerts"]] == active[2:]

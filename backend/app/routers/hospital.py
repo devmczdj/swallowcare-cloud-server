@@ -618,7 +618,11 @@ def review_waveform_clip(
     clip.reviewed_at = now
 
     # 同步关联的 MDT 工单状态机（32 屏）
-    related_alert = db.query(Alert).filter(Alert.clip_id == clip.id).first()
+    related_alert = db.query(Alert).filter(
+        Alert.clip_id == clip.id,
+        Alert.status.in_(("PENDING", "CLAIMED")),
+        Alert.workflow_stage != "CLOSED",
+    ).with_for_update().first()
     updated_ticket_status = None
     if related_alert and decision:
         if decision == "artifact_dismissed":
@@ -1083,7 +1087,8 @@ def _ticket_window(db: Session, clinician: User, stage: Optional[str], paging: O
         Alert.patient_id, Alert.session_id, Alert.severity,
     ).all()
     if stage:
-        q = q.filter(Alert.workflow_stage == stage)
+        # Older family resolutions retained their former WAIT_* stage.
+        q = q.filter(case((Alert.status == "RESOLVED", "CLOSED"), else_=Alert.workflow_stage) == stage)
     ordered = q.order_by(Alert.created_at.desc(), Alert.id.desc())
     if paging:
         total = q.count()
@@ -1154,7 +1159,7 @@ def _ticket_window(db: Session, clinician: User, stage: Optional[str], paging: O
             "title_doctor": a.title_doctor,
             "detail_text": a.detail_text,
             "status": a.status,
-            "workflow_stage": a.workflow_stage,
+            "workflow_stage": "CLOSED" if a.status == "RESOLVED" else a.workflow_stage,
             "session_id": a.session_id,
             "clip_id": a.clip_id,
             "claimed_by_name": a.claimed_by_name,
@@ -1195,7 +1200,8 @@ def get_mdt_messages(
     messages, cursor = recent_window(q, CareMessage, message_limit, before_message_id, row_id=lambda row: row[0].id)
     return {
         "patient_id": patient.id, "alert_id": alert.id, "ticket_status": alert.status,
-        "workflow_stage": alert.workflow_stage, "next_before_message_id": cursor,
+        "workflow_stage": "CLOSED" if alert.status == "RESOLVED" else alert.workflow_stage,
+        "next_before_message_id": cursor,
         "messages": [
             {
                 "message_id": message.id, "is_reply": is_reply,
