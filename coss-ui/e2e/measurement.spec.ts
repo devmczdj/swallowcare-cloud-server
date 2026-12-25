@@ -26,20 +26,24 @@ const noOverflow = async (page: Page) =>
 
 // Wait for outstanding intercepted responses before Playwright disposes the page.
 test.afterEach(async ({ page }, info) => {
-  if (info.status === "passed") await page.unrouteAll({ behavior: "wait" })
+  if (info.status === "passed" && !page.isClosed())
+    await page.unrouteAll({ behavior: "wait" })
 })
 
 // An opt-in, headed preview using only the disposable Playwright backend.
 const preview = process.env.SWALLOWCARE_MEASUREMENT_PREVIEW
 if (preview === "zh" || preview === "en") {
   test("Local measurement preview", async ({ page, headless }) => {
-    if (!headless) test.setTimeout(0)
     await page.setViewportSize({ width: 1280, height: 800 })
     await installMeasurements(page, preview)
     await login(page, preview)
     await triageRow(page, "A01").click()
     await expect(report(page)).toContainText("A01-1225")
-    if (!headless) await page.waitForEvent("close", { timeout: 0 })
+    if (!headless) {
+      // Only the interactive portion is open-ended. Startup failures should time out.
+      test.setTimeout(0)
+      await page.waitForEvent("close", { timeout: 0 })
+    }
   })
 }
 
