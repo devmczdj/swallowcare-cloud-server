@@ -484,7 +484,7 @@ export function ClinicalWaveformCanvas({
 
         {activeClip && (
           <>
-            <div className="grid grid-cols-2 gap-2 text-[11px] text-muted-foreground xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 text-[11px] text-muted-foreground @5xl:grid-cols-4">
               {lanes.map(([, label, unit], index) => (
                 <div
                   key={label}
@@ -551,7 +551,7 @@ export function ClinicalWaveformCanvas({
             {canReview && (
               <div
                 className={cn(
-                  "flex flex-col gap-2 rounded-lg border bg-muted/30 p-3 xl:flex-row xl:items-center",
+                  "flex flex-col gap-2 rounded-lg border bg-muted/30 p-3 @3xl:flex-row @3xl:items-center",
                   finalized && "opacity-75"
                 )}
               >

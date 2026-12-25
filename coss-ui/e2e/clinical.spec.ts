@@ -34,6 +34,63 @@ async function expectNoHorizontalOverflow(page: Page) {
   ).toBeLessThanOrEqual(1)
 }
 
+test("Navigation adapts to resizing and remembers only manual choices", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 713 })
+  await signIn(page, "/preview/?lang=en")
+  const sidebar = page.locator("[data-app-sidebar]")
+  const menu = page.getByRole("button", { name: "Open navigation" })
+  const table = page.locator('[data-slot="table-container"]').first()
+  async function expectFit() {
+    await expect(table).toBeVisible()
+    expect(
+      await table.evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).toBeLessThanOrEqual(1)
+    expect(
+      await sidebar
+        .locator(".truncate")
+        .evaluateAll((labels) =>
+          labels
+            .filter((el) => el.scrollWidth > el.clientWidth + 1)
+            .map((el) => el.textContent)
+        )
+    ).toEqual([])
+  }
+  await expect(menu).toBeHidden()
+  await expect(
+    sidebar.getByRole("button", { name: "Collapse navigation" })
+  ).toBeVisible()
+  await expectFit()
+  await page.setViewportSize({ width: 1280, height: 1100 })
+  await expect(
+    sidebar.getByRole("button", { name: "Collapse navigation" })
+  ).toBeVisible()
+  await page.setViewportSize({ width: 1152, height: 720 })
+  await expect(sidebar).toHaveCSS("width", "72px")
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await sidebar.getByRole("button", { name: "Expand navigation" }).click()
+  await expect(sidebar).toHaveCSS("width", "240px")
+  await expectFit()
+  await page.setViewportSize({ width: 1120, height: 768 })
+  await expectFit()
+  await page.reload()
+  await expect(sidebar).toHaveCSS("width", "240px")
+  await sidebar.getByRole("button", { name: "Collapse navigation" }).click()
+  await page.setViewportSize({ width: 1080, height: 1920 })
+  await expect(sidebar).toBeHidden()
+  await menu.click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 713 })
+  await expect(page.getByRole("dialog")).toBeHidden()
+  await expect(
+    sidebar.getByRole("button", { name: "Collapse navigation" })
+  ).toBeVisible()
+  await page.setViewportSize({ width: 640, height: 360 })
+  await expect(menu).toBeVisible()
+  await expect(sidebar).toBeHidden()
+})
+
 test("English triage and simulated waveform fit a 1024px workspace", async ({
   page,
 }) => {
@@ -59,7 +116,10 @@ test("English triage and simulated waveform fit a 1024px workspace", async ({
       .evaluate((el) => el.scrollWidth - el.clientWidth)
   ).toBeLessThanOrEqual(1)
   await row.click()
-  await page.getByRole("tab", { name: /4-channel waveforms/i }).click()
+  await page
+    .locator("[data-app-sidebar]")
+    .getByRole("button", { name: /4-channel waveforms/i })
+    .click()
   await expect(
     page.getByText(/Laryngeal elevation began 590 ms/)
   ).toContainText("HFR = 0.74")
@@ -68,7 +128,19 @@ test("English triage and simulated waveform fit a 1024px workspace", async ({
   expect(
     await channel.evaluate((el) => el.scrollWidth - el.clientWidth)
   ).toBeLessThanOrEqual(1)
+  await page.getByRole("button", { name: "Expand navigation" }).click()
+  const orders = page
+    .locator("[data-app-sidebar]")
+    .getByText("Prescriptions and tasks", { exact: true })
+  await expect(orders).toBeVisible()
+  expect(
+    await orders.evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBeLessThanOrEqual(1)
   await expectNoHorizontalOverflow(page)
+  await page.setViewportSize({ width: 1080, height: 1920 })
+  await expect(
+    page.getByRole("tab", { name: /4-channel waveforms/i })
+  ).toHaveAttribute("aria-selected", "true")
 })
 
 test("all three public entries show the filing link before login", async ({

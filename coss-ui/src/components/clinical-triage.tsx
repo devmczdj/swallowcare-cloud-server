@@ -315,8 +315,8 @@ export function ClinicalTriagePage({
       </section>
 
       <Card>
-        <CardPanel className="space-y-4">
-          <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
+        <CardPanel className="@container space-y-4">
+          <div className="flex flex-col gap-3 @5xl:flex-row @5xl:items-center @5xl:justify-between">
             <div className="max-w-full min-w-0 overflow-x-auto pb-1">
               <Tabs
                 onValueChange={(value) => {
@@ -355,7 +355,7 @@ export function ClinicalTriagePage({
               </Tabs>
             </div>
 
-            <div className="relative w-full 2xl:w-96">
+            <div className="relative w-full @5xl:w-96">
               <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 aria-label={translate("筛选患者")}
@@ -418,7 +418,7 @@ export function ClinicalTriagePage({
             </div>
           ) : (
             <>
-              <Table>
+              <Table className="@max-4xl:[&_td]:px-1 @max-4xl:[&_th]:px-1 @max-4xl:[&_th]:whitespace-normal">
                 <TableHeader>
                   <TableRow>
                     <TableHead>{translate("患者")}</TableHead>
@@ -540,7 +540,7 @@ export function ClinicalTriagePage({
                                   )}
                                 />
                               </button>
-                              <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-xs font-semibold text-primary">
+                              <span className="hidden size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-xs font-semibold text-primary @3xl:grid">
                                 {patient.surnameBadge}
                               </span>
                               <div>
@@ -661,7 +661,7 @@ export function ClinicalTriagePage({
                             {patient.pendingTickets > 0 ? (
                               <Badge
                                 variant="error"
-                                className="h-auto whitespace-normal sm:h-auto 2xl:whitespace-nowrap"
+                                className="h-auto whitespace-normal sm:h-auto @6xl:whitespace-nowrap"
                               >
                                 {patient.pendingTickets === 1
                                   ? translate("1待办")
@@ -681,7 +681,7 @@ export function ClinicalTriagePage({
                                 "进入 {{maskedName}} 病历工作区",
                                 { maskedName: patient.maskedName }
                               )}
-                              className="px-2 xl:px-2.5"
+                              className="px-2 @5xl:px-2.5"
                               onClick={(event) => {
                                 event.stopPropagation()
                                 onSelectPatient(patient.patientId)
@@ -689,7 +689,7 @@ export function ClinicalTriagePage({
                               size="sm"
                               variant="ghost"
                             >
-                              <span className="hidden xl:inline">
+                              <span className="hidden @5xl:inline">
                                 {translate("病历工作区")}
                               </span>
                               <ArrowRight />
