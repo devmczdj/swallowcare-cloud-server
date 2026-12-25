@@ -315,8 +315,8 @@ export function ClinicalTriagePage({
       </section>
 
       <Card>
-        <CardPanel className="space-y-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <CardPanel className="@container space-y-4">
+          <div className="flex flex-col gap-3 @5xl:flex-row @5xl:items-center @5xl:justify-between">
             <div className="max-w-full min-w-0 overflow-x-auto pb-1">
               <Tabs
                 onValueChange={(value) => {
@@ -355,7 +355,7 @@ export function ClinicalTriagePage({
               </Tabs>
             </div>
 
-            <div className="relative w-full lg:w-72">
+            <div className="relative w-full @5xl:w-96">
               <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 aria-label={translate("筛选患者")}
@@ -418,7 +418,7 @@ export function ClinicalTriagePage({
             </div>
           ) : (
             <>
-              <Table>
+              <Table className="@max-4xl:[&_td]:px-1 @max-4xl:[&_th]:px-1 @max-4xl:[&_th]:whitespace-normal">
                 <TableHeader>
                   <TableRow>
                     <TableHead>{translate("患者")}</TableHead>
@@ -540,12 +540,14 @@ export function ClinicalTriagePage({
                                   )}
                                 />
                               </button>
-                              <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-xs font-semibold text-primary">
+                              <span className="hidden size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-xs font-semibold text-primary @3xl:grid">
                                 {patient.surnameBadge}
                               </span>
                               <div>
-                                <div className="flex items-center gap-1.5 font-medium">
-                                  <span>{patient.maskedName}</span>
+                                <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                                  <span className="whitespace-nowrap">
+                                    {patient.maskedName}
+                                  </span>
                                   <Badge
                                     className="font-mono"
                                     size="sm"
@@ -615,8 +617,12 @@ export function ClinicalTriagePage({
                                 </Badge>
                               )}
                               {patient.latestWatermarkLabel && (
-                                <Badge size="sm" variant="outline">
-                                  {patient.latestWatermarkLabel}
+                                <Badge
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-auto max-w-full whitespace-normal sm:h-auto"
+                                >
+                                  {translate(patient.latestWatermarkLabel)}
                                 </Badge>
                               )}
                             </div>
@@ -653,10 +659,15 @@ export function ClinicalTriagePage({
                           </TableCell>
                           <TableCell>
                             {patient.pendingTickets > 0 ? (
-                              <Badge variant="error">
-                                {translate("{{pendingTickets}}待办", {
-                                  pendingTickets: patient.pendingTickets,
-                                })}
+                              <Badge
+                                variant="error"
+                                className="h-auto whitespace-normal sm:h-auto @6xl:whitespace-nowrap"
+                              >
+                                {patient.pendingTickets === 1
+                                  ? translate("1待办")
+                                  : translate("{{pendingTickets}}待办", {
+                                      pendingTickets: patient.pendingTickets,
+                                    })}
                               </Badge>
                             ) : (
                               <span className="text-xs text-muted-foreground">
@@ -670,7 +681,7 @@ export function ClinicalTriagePage({
                                 "进入 {{maskedName}} 病历工作区",
                                 { maskedName: patient.maskedName }
                               )}
-                              className="px-2 xl:px-2.5"
+                              className="px-2 @5xl:px-2.5"
                               onClick={(event) => {
                                 event.stopPropagation()
                                 onSelectPatient(patient.patientId)
@@ -678,7 +689,7 @@ export function ClinicalTriagePage({
                               size="sm"
                               variant="ghost"
                             >
-                              <span className="hidden xl:inline">
+                              <span className="hidden @5xl:inline">
                                 {translate("病历工作区")}
                               </span>
                               <ArrowRight />
@@ -798,14 +809,15 @@ export function ClinicalTriagePage({
               </Table>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs text-muted-foreground">
-                <span>
-                  {translate("显示第")}
-                  <span className="font-mono">
-                    {paged.start}–{paged.end}
-                  </span>{" "}
-                  {translate("位，共{{v}}", { v: " " })}
-                  <span className="font-mono">{paged.total}</span>{" "}
-                  {translate("位患者")}
+                <span className="tabular-nums">
+                  {translate(
+                    "显示第 {{start}}–{{end}} 位，共 {{count}} 位患者",
+                    {
+                      start: paged.start,
+                      end: paged.end,
+                      count: paged.total,
+                    }
+                  )}
                 </span>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className="flex items-center gap-1">

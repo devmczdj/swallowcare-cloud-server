@@ -484,7 +484,7 @@ export function ClinicalWaveformCanvas({
 
         {activeClip && (
           <>
-            <div className="grid grid-cols-2 gap-2 text-[11px] text-muted-foreground sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 text-[11px] text-muted-foreground @5xl:grid-cols-4">
               {lanes.map(([, label, unit], index) => (
                 <div
                   key={label}
@@ -495,7 +495,7 @@ export function ClinicalWaveformCanvas({
                     className="size-2 shrink-0 rounded-full"
                     style={{ backgroundColor: LANE_COLORS[index] }}
                   />
-                  <span className="truncate font-medium text-foreground">
+                  <span className="min-w-0 font-medium [overflow-wrap:anywhere] text-foreground">
                     {label}
                   </span>
                   <span className="ms-auto shrink-0 font-mono">{unit}</span>
@@ -541,7 +541,9 @@ export function ClinicalWaveformCanvas({
               )}
               {activeClip.aiSummary && (
                 <span className="text-muted-foreground">
-                  {activeClip.aiSummary}
+                  {activeClip.isSimulated
+                    ? translate(activeClip.aiSummary)
+                    : activeClip.aiSummary}
                 </span>
               )}
             </div>
@@ -549,7 +551,7 @@ export function ClinicalWaveformCanvas({
             {canReview && (
               <div
                 className={cn(
-                  "flex flex-col gap-2 rounded-lg border bg-muted/30 p-3 sm:flex-row sm:items-center",
+                  "flex flex-col gap-2 rounded-lg border bg-muted/30 p-3 @3xl:flex-row @3xl:items-center",
                   finalized && "opacity-75"
                 )}
               >

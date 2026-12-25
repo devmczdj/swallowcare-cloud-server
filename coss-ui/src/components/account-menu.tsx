@@ -19,7 +19,12 @@ import {
   SheetPanel,
   SheetFooter,
 } from "@/components/ui/sheet"
-import { currentLocale, getLocaleDisplayName, translate } from "@/i18n"
+import {
+  currentLocale,
+  getLocaleDisplayName,
+  demoLabel,
+  translate,
+} from "@/i18n"
 import { formatClinicalRole } from "@/lib/clinical-data"
 import type { AuthSession } from "@/lib/live-data"
 import { cn } from "@/lib/utils"
@@ -58,8 +63,12 @@ export function AccountMenu({
     />
   )
   const { user } = auth
+  const displayName = demoLabel(user.displayName)
   const initial =
-    user.displayName.trim().slice(0, 1) || user.username.slice(0, 1)
+    displayName
+      .replace(/^Dr\. /, "")
+      .trim()
+      .slice(0, 1) || user.username.slice(0, 1)
   function run(action: () => void) {
     setOpen(false)
     action()
@@ -68,7 +77,7 @@ export function AccountMenu({
     <>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetTrigger
-          aria-label={translate("个人工作台") + " · " + user.displayName}
+          aria-label={translate("个人工作台") + " · " + displayName}
           title={syncCopy}
           render={
             <Button
@@ -106,11 +115,12 @@ export function AccountMenu({
                 {initial}
               </span>
               <div className="min-w-0 break-words">
-                <p className="text-sm font-semibold">{user.displayName}</p>
+                <p className="text-sm font-semibold">{displayName}</p>
                 <SheetDescription className="text-xs leading-5">
                   {formatClinicalRole(user.role)} · {user.username}
                   <br />
-                  {user.hospitalName || translate("只存不管算")}
+                  {demoLabel(user.hospitalName || "") ||
+                    translate("只存不管算")}
                 </SheetDescription>
               </div>
             </div>

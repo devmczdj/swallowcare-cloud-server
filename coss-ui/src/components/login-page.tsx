@@ -1,12 +1,5 @@
 import { useRef, useState, type FormEvent } from "react"
-import {
-  ArrowLeft,
-  ArrowRight,
-  Eye,
-  EyeOff,
-  Languages,
-  ShieldCheck,
-} from "lucide-react"
+import { ArrowRight, Eye, EyeOff, Languages, ShieldCheck } from "lucide-react"
 
 import { SiteRegistration } from "@/components/site-registration"
 import { SwallowLabLogo } from "@/components/swallowlab-logo"
@@ -49,7 +42,6 @@ function SignalBackground() {
 }
 
 export function LoginPage({ notice, onSuccess }: Props) {
-  const [account, setAccount] = useState("")
   const [revealed, setRevealed] = useState(false)
   const [consent, setConsent] = useState(false)
   const [error, setError] = useState("")
@@ -74,33 +66,22 @@ export function LoginPage({ notice, onSuccess }: Props) {
     }
   }
 
-  function changeAccount() {
+  function onUsernameInput() {
     if (passwordRef.current) passwordRef.current.value = ""
-    setAccount("")
     setRevealed(false)
     setConsent(false)
     setError("")
-    requestAnimationFrame(() => usernameRef.current?.select())
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (loading) return
     setError("")
-    // Read native values so browser/password-manager autofill works on both steps.
+    // Read native values so browser/password-manager autofill works.
     const username = usernameRef.current?.value.trim() ?? ""
     if (!username) {
-      changeAccount()
+      usernameRef.current?.focus()
       setError(translate("请输入医护或管理员账号"))
-      return
-    }
-    if (!account || account !== username) {
-      if (account) {
-        changeAccount()
-        return
-      }
-      setAccount(username)
-      requestAnimationFrame(() => passwordRef.current?.focus())
       return
     }
     const password = passwordRef.current?.value ?? ""
@@ -117,7 +98,7 @@ export function LoginPage({ notice, onSuccess }: Props) {
     setLoading(true)
     setRevealed(false)
     try {
-      const session = await loginWebUser(account, password)
+      const session = await loginWebUser(username, password)
       onSuccess(session)
     } catch (reason) {
       if (passwordRef.current) passwordRef.current.value = ""
@@ -135,7 +116,7 @@ export function LoginPage({ notice, onSuccess }: Props) {
   return (
     <div className="relative isolate flex min-h-svh flex-col overflow-clip bg-background text-foreground">
       <SignalBackground />
-      <header className="flex items-center justify-end gap-2 px-4 py-4 sm:px-8 sm:py-6">
+      <header className="flex items-center justify-end gap-2 px-4 py-3 sm:px-8 [@media(min-height:50rem)]:py-6">
         <ThemeToggleButton />
         <div aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
         <Button
@@ -150,7 +131,7 @@ export function LoginPage({ notice, onSuccess }: Props) {
           {getLocaleDisplayName(locale)}
         </Button>
       </header>
-      <main className="flex flex-1 items-center justify-center px-4 py-6 sm:py-10">
+      <main className="flex flex-1 items-center justify-center px-4 py-3 [@media(min-height:50rem)]:py-10">
         <section
           aria-labelledby="signin-title"
           className="w-full max-w-[25.5rem] rounded-2xl border bg-card px-6 py-8 shadow-[0_12px_48px_-20px_rgba(26,52,60,0.16)] sm:px-10 sm:py-10"
@@ -180,7 +161,7 @@ export function LoginPage({ notice, onSuccess }: Props) {
           >
             {translate("医护与管理员登录")}
           </h1>
-          {notice && !error && !account && (
+          {notice && !error && (
             <p
               className="mt-4 text-center text-sm text-muted-foreground"
               role={notice.tone === "error" ? "alert" : "status"}
@@ -194,7 +175,7 @@ export function LoginPage({ notice, onSuccess }: Props) {
             onSubmit={submit}
             aria-busy={loading}
           >
-            <div className="space-y-2" hidden={!!account}>
+            <div className="space-y-2">
               <Label htmlFor="admin-username">{translate("账号")}</Label>
               <Input
                 nativeInput
@@ -207,37 +188,12 @@ export function LoginPage({ notice, onSuccess }: Props) {
                 id="admin-username"
                 placeholder={translate("请输入医护或管理员账号")}
                 className="h-11 bg-card [&_input]:h-full [&_input]:placeholder:text-muted-foreground"
-                readOnly={!!account}
-                required={!account}
-                onInput={() => setError("")}
+                disabled={loading}
+                required
+                onInput={onUsernameInput}
               />
             </div>
-            {account && (
-              <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2.5">
-                <span className="min-w-0">
-                  <span className="block text-xs text-muted-foreground">
-                    {translate("账号")}
-                  </span>
-                  <span
-                    className="mt-0.5 block truncate text-sm font-medium"
-                    title={account}
-                  >
-                    {account}
-                  </span>
-                </span>
-                <Button
-                  disabled={loading}
-                  onClick={changeAccount}
-                  size="sm"
-                  variant="ghost"
-                  className="text-primary"
-                >
-                  <ArrowLeft />
-                  {translate("切换账号")}
-                </Button>
-              </div>
-            )}
-            <div className="space-y-2" hidden={!account}>
+            <div className="space-y-2">
               <Label htmlFor="admin-password">{translate("密码")}</Label>
               <div className="relative">
                 <Input
@@ -249,7 +205,7 @@ export function LoginPage({ notice, onSuccess }: Props) {
                   id="admin-password"
                   name="password"
                   ref={passwordRef}
-                  required={!!account}
+                  required
                   disabled={loading}
                   onInput={() => setError("")}
                 />
@@ -267,30 +223,28 @@ export function LoginPage({ notice, onSuccess }: Props) {
                 </Button>
               </div>
             </div>
-            {account && (
-              <label
-                className="flex cursor-pointer items-start gap-2.5 text-[13px] leading-5"
-                htmlFor="admin-consent"
-              >
-                <input
-                  ref={consentRef}
-                  id="admin-consent"
-                  className="mt-0.5 size-4 shrink-0 accent-primary"
-                  type="checkbox"
-                  checked={consent}
-                  disabled={loading}
-                  onChange={(event) => {
-                    setConsent(event.target.checked)
-                    setError("")
-                  }}
-                />
-                <span>
-                  {translate(
-                    "我确认仅在本人授权范围内查阅数据，不截屏、不转发受试者隐私信息。"
-                  )}
-                </span>
-              </label>
-            )}
+            <label
+              className="flex cursor-pointer items-start gap-2.5 text-[13px] leading-5"
+              htmlFor="admin-consent"
+            >
+              <input
+                ref={consentRef}
+                id="admin-consent"
+                className="mt-0.5 size-4 shrink-0 accent-primary"
+                type="checkbox"
+                checked={consent}
+                disabled={loading}
+                onChange={(event) => {
+                  setConsent(event.target.checked)
+                  setError("")
+                }}
+              />
+              <span>
+                {translate(
+                  "我确认仅在本人授权范围内查阅数据，不截屏、不转发受试者隐私信息。"
+                )}
+              </span>
+            </label>
             {error && (
               <p
                 role="alert"
@@ -305,7 +259,7 @@ export function LoginPage({ notice, onSuccess }: Props) {
               className="h-11 w-full justify-between px-4 text-sm sm:h-11"
               loading={loading}
             >
-              {account ? translate("登录工作台") : translate("继续")}
+              {translate("登录工作台")}
               <ArrowRight />
             </Button>
           </form>
@@ -318,7 +272,7 @@ export function LoginPage({ notice, onSuccess }: Props) {
           </p>
         </section>
       </main>
-      <footer className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-6 text-xs text-muted-foreground">
+      <footer className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-3 text-xs text-muted-foreground [@media(min-height:50rem)]:py-6">
         <SwallowLabLogo className="w-24" wordmark />
         <span aria-hidden="true" className="h-3 w-px bg-border" />
         <SiteRegistration />

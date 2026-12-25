@@ -3,6 +3,7 @@ import {
   CircleHelp,
   Menu as MenuIcon,
   PanelLeft,
+  PanelLeftOpen,
   RefreshCw,
   ShieldCheck,
   Stethoscope,
@@ -11,6 +12,7 @@ import {
 
 import { GlobalPatientSearchDialog } from "@/components/clinical-patient-search"
 import { ClinicalFollowups } from "@/components/clinical-followups"
+import { useMediaQuery } from "@/hooks/use-media-query"
 import { initialFollowupView } from "@/lib/followups"
 import { AccountMenu } from "@/components/account-menu"
 import { SiteRegistration } from "@/components/site-registration"
@@ -103,7 +105,7 @@ import {
   type Report,
 } from "@/lib/dashboard-data"
 import { startActivityRefresh } from "@/lib/activity-refresh"
-import { translate, normalizeLocale } from "@/i18n"
+import { translate, normalizeLocale, demoLabel } from "@/i18n"
 import {
   AuthExpiredError,
   fetchLiveDashboard,
@@ -122,7 +124,8 @@ const VIEW_TITLES: Record<ViewId, string> = {
   members: translate("成员与记录"),
 }
 
-const SIDEBAR_KEY = "swallowcare.cossUi.sidebarCollapsed"
+// The previous key also stored automatic defaults, even on phones.
+const SIDEBAR_KEY = "swallowcare.cossUi.sidebarPreference"
 const VIEW_IDS: ViewId[] = [
   "triage",
   "tickets",
@@ -185,7 +188,7 @@ function initialChartSection(
     : "summary"
 }
 
-function initialSidebarState(): boolean {
+function readSidebarPreference(): boolean | null {
   try {
     const saved = localStorage.getItem(SIDEBAR_KEY)
     if (saved === "1") return true
@@ -193,7 +196,7 @@ function initialSidebarState(): boolean {
   } catch {
     // Storage can be unavailable in private browsing; use the viewport default.
   }
-  return window.innerWidth < 1280
+  return null
 }
 
 type WorkspaceProps = {
@@ -222,7 +225,14 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
   const [recentPatientIds, setRecentPatientIds] = useState<number[]>(() =>
     readRecentPatientIds(5)
   )
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(initialSidebarState)
+  const hasSidebar = useMediaQuery(
+    "(min-width: 1024px) and (min-aspect-ratio: 1/1)"
+  )
+  const defaultCollapsed = !useMediaQuery("xl")
+  const [sidebarPreference, setSidebarPreference] = useState(
+    readSidebarPreference
+  )
+  const sidebarCollapsed = sidebarPreference ?? defaultCollapsed
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [data, setData] = useState<DashboardData>(EMPTY_DASHBOARD)
   const [triage, setTriage] = useState<TriagePayload | null>(null)
@@ -316,13 +326,22 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
       (row) => row.patientId === selectedPatientId
     )?.pendingTotal ?? activePatientSummary?.pendingTickets
 
-  useEffect(() => {
+  if (hasSidebar && mobileNavOpen) setMobileNavOpen(false)
+
+  function toggleSidebar() {
+    // Returning to the default for this width restores automatic resizing.
+    const collapsed = !sidebarCollapsed
+    const preference = collapsed === defaultCollapsed ? null : collapsed
+    setSidebarPreference(preference)
     try {
-      localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed ? "1" : "0")
+      localStorage.setItem(
+        SIDEBAR_KEY,
+        preference === null ? "auto" : preference ? "1" : "0"
+      )
     } catch {
       // Ignore storage failures; the current session still keeps the state.
     }
-  }, [sidebarCollapsed])
+  }
 
   useEffect(() => {
     const params = new URLSearchParams()
@@ -675,6 +694,9 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
     </Select>
   )
 
+  const sidebarAction = sidebarCollapsed
+    ? translate("展开目录")
+    : translate("收起目录")
   const syncCopy =
     syncState === "live"
       ? translate("已连接实时接口")
@@ -694,57 +716,59 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
       >
         <aside
           className={cn(
-            "sticky top-0 hidden h-svh shrink-0 flex-col border-e bg-sidebar transition-[width] duration-200 ease-out lg:flex",
-            sidebarCollapsed ? "w-[72px]" : "w-[264px]"
+            "sticky top-0 h-svh shrink-0 flex-col border-e bg-sidebar transition-[width] duration-200 ease-out motion-reduce:transition-none",
+            hasSidebar ? "flex" : "hidden",
+            sidebarCollapsed ? "w-[72px]" : "w-[clamp(240px,19vw,264px)]"
           )}
           data-app-sidebar
         >
           <div
             className={cn(
               "flex h-16 shrink-0 items-center border-b",
-              sidebarCollapsed ? "justify-center gap-1 px-1" : "gap-2 px-3"
+              sidebarCollapsed ? "justify-center" : "gap-1.5 px-2"
             )}
           >
-            <SwallowLabLogo
-              className={sidebarCollapsed ? "size-7" : "size-9"}
-            />
             {!sidebarCollapsed && (
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[14px] font-semibold tracking-tight">
-                  {translate("咽安护工作台")}
-                </p>
-                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                  {translate("临床 MDT 与数据中心")}
-                </p>
-              </div>
+              <>
+                <SwallowLabLogo className="size-8" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-semibold tracking-tight">
+                    {translate("咽安护工作台")}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    {translate("临床 MDT 与数据中心")}
+                  </p>
+                </div>
+              </>
             )}
             <Tooltip>
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={
+                    aria-label={sidebarAction}
+                    aria-expanded={!sidebarCollapsed}
+                    className={
                       sidebarCollapsed
-                        ? translate("展开目录")
-                        : translate("收起目录")
+                        ? "group rounded-full border-primary/50 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent"
+                        : "text-muted-foreground"
                     }
-                    className={cn(
-                      "text-muted-foreground",
-                      !sidebarCollapsed && "ms-auto"
-                    )}
-                    onClick={() =>
-                      setSidebarCollapsed((collapsed) => !collapsed)
-                    }
-                    size="icon-sm"
+                    onClick={toggleSidebar}
+                    size={sidebarCollapsed ? "icon-lg" : "icon-sm"}
                     variant="ghost"
                   />
                 }
               >
-                <PanelLeft className="size-4" />
+                {sidebarCollapsed ? (
+                  <>
+                    <SwallowLabLogo className="size-6 group-hover:hidden group-focus-visible:hidden" />
+                    <PanelLeftOpen className="hidden size-4 group-hover:block group-focus-visible:block" />
+                  </>
+                ) : (
+                  <PanelLeft className="size-4" />
+                )}
               </TooltipTrigger>
               <TooltipPopup side={sidebarCollapsed ? "right" : "bottom"}>
-                {sidebarCollapsed
-                  ? translate("展开目录")
-                  : translate("收起目录")}
+                {sidebarAction}
               </TooltipPopup>
             </Tooltip>
           </div>
@@ -820,7 +844,7 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
               <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
                 <Button
                   aria-label={translate("打开目录")}
-                  className="lg:hidden"
+                  className={hasSidebar ? "hidden" : undefined}
                   onClick={() => setMobileNavOpen(true)}
                   size="icon-sm"
                   variant="ghost"
@@ -992,6 +1016,7 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
                       {selectedPatientId !== null ? (
                         <ClinicalPatientChart
                           key={selectedPatientId}
+                          hasSidebar={hasSidebar}
                           activeLocationLabel={
                             activeLocationOption?.label ?? translate("全部诊区")
                           }
@@ -1249,7 +1274,7 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
         <>
           <LocationPickerDialog
             activeId={resolvedLocationId}
-            displayName={auth.user.displayName}
+            displayName={demoLabel(auth.user.displayName)}
             initialRemember={locationRemembered}
             onConfirm={(nextLoc, remember) =>
               requestSafeAction(() => handleSelectLocation(nextLoc, remember))

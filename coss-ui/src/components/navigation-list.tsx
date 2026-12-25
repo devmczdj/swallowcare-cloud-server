@@ -154,7 +154,7 @@ export function NavigationList({
                   aria-current={active ? "page" : undefined}
                   aria-label={collapsed ? item.label : undefined}
                   className={cn(
-                    "group relative h-10 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
+                    "group relative h-10 w-full justify-start gap-1.5 rounded-lg px-2 text-[13px] font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
                     active &&
                       "bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent",
                     collapsed && "justify-center px-0"
@@ -237,7 +237,7 @@ export function PatientChartNav({
     <Button
       aria-label={backLabel}
       className={cn(
-        "h-10 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
+        "h-10 w-full justify-start gap-1.5 rounded-lg px-2 text-[13px] font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
         collapsed && "justify-center px-0"
       )}
       onClick={onBack}
@@ -282,7 +282,7 @@ export function PatientChartNav({
               aria-current={active ? "page" : undefined}
               aria-label={collapsed ? item.label : undefined}
               className={cn(
-                "group relative h-10 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
+                "group relative h-10 w-full justify-start gap-1.5 rounded-lg px-2 text-[13px] font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground",
                 active &&
                   "bg-sidebar-accent text-sidebar-accent-foreground hover:bg-sidebar-accent",
                 collapsed && "justify-center px-0"

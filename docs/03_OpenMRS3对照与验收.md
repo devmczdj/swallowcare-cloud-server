@@ -14,7 +14,7 @@
 
 | 参考 | 实验分支原有体验 | 本次调整 | 仍有差距 |
 | --- | --- | --- | --- |
-| [分步登录](https://github.com/openmrs/openmrs-esm-core/blob/7c95f08f7d4e793ec7dbaa868697f16a520d5852/packages/apps/esm-login-app/src/login/login.component.tsx) | 先看到空工作台，再点登录打开表单 | 直接输入账号，再输入密码并确认隐私条款。账户切换清空输入，登录成功后加载工作台 | 微信正式身份校验仍待接入 |
+| [分步登录](https://github.com/openmrs/openmrs-esm-core/blob/7c95f08f7d4e793ec7dbaa868697f16a520d5852/packages/apps/esm-login-app/src/login/login.component.tsx) | 先看到空工作台，再点登录打开表单 | 账号、密码和隐私确认同屏显示，修改账号时清空密码和勾选状态，登录成功后加载工作台 | 微信正式身份校验仍待接入 |
 | [患者检索](https://github.com/openmrs/openmrs-esm-patient-management/tree/5577619940711e583caa8614c1423681354ea97e/packages/esm-patient-search-app/src) | 有速搜和最近查看，快速结果有限 | 默认查当前诊区，支持全角编号、分级、待办、键盘选中和全部结果分页 | 检索基于已获授权且已加载的队列。大规模患者库仍需服务端检索和独立性能验证 |
 | [患者信息栏](https://github.com/openmrs/openmrs-esm-patient-chart/blob/590dadc8db5b415988031ec18c0cf289f1dad057/packages/esm-patient-banner-app/src/banner/patient-banner.component.tsx) 与 [工作区](https://openmrs.atlassian.net/wiki/spaces/docs/pages/150930358/Workspaces) | 已有患者摘要、波形复核、处方和工作抽屉 | 从复诊列表进入已有病历，返回保留列表筛选。退出或失去工作台权限后清理会话上下文 | 继续沿用吞咽随访专用病历。多表单草稿及冲突处理还可完善 |
 | [预约与日期视图](https://github.com/openmrs/openmrs-esm-patient-management/blob/5577619940711e583caa8614c1423681354ea97e/packages/esm-appointments-app/src/appointments.component.tsx) | 计划分散在处方和患者档案，缺日期时部分写入路径会填固定旧日期 | 新增北京时间七日复诊日程，区分计划来源、待核对与暂无计划。签发界面由医护选择时间，接口移除固定旧日期默认值 | 暂无排班、占号、改约、签到或失约记录。历史日期保持原样，需人工核实 |
@@ -26,7 +26,7 @@
 
 在独立本地环境使用模拟数据。`npm run test:e2e` 会启动临时服务并自动覆盖以下场景，详见 [浏览器用例](../coss-ui/e2e/clinical.spec.ts)。无需在生产站点执行签发、切换账号或故障模拟。
 
-1. **登录** · 打开 `/preview/?lang=zh`，先输入账号，再切换账号。核对密码与勾选状态已清空。第一步不提交账号，未确认隐私条款时不发送登录请求。首页只在切换语言时加载语言对话框。
+1. **登录** · 打开 `/preview/?lang=zh`，确认账号、密码和隐私勾选框同时可见。修改账号后核对密码与勾选状态已清空。未确认隐私条款时不发送登录请求。首页只在切换语言时加载语言对话框。
 2. **找患者** · 选择诊区后按 `/` 或 `Ctrl/⌘ + K`，先查当前诊区。展开全部结果，按分级和待办筛选。切到「查看全部诊区」也只能看到当前账号有权查看的患者。
 3. **看日程** · 进入「复诊日程」，按日期或脱敏编号筛选。打开病历后返回，原搜索仍在。有效已签处方优先，无有效处方时使用档案。工作台签发前须手动选择复诊时间。其他客户端提交的处方缺少日期时，日程会标记「待核对」。
 4. **查工单** · 浏览器测试在另一机构生成 37 张模拟工单。最早的 `PAGE-00` 可通过翻页、「待护师回访」及对应患者的「处方与工单」找到。查看某位患者时不混入其他患者的工单。

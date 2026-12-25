@@ -1,6 +1,48 @@
 // English messages for SwallowCare coss-ui.
 // Where OpenMRS 3 ships an official translation, its exact English string is used verbatim.
 export const enMessages: Record<string, string> = {
+  "sEMG 启动至喉上抬延迟 590 ms，吞咽后 t=3.30s 声学包络检出高频湿音（HFR=0.74），规则提示疑似渗漏/误吸风险。":
+    "Laryngeal elevation began 590 ms after sEMG onset. The post-swallow acoustic envelope showed high-frequency wet voice at t = 3.30 s (HFR = 0.74). Rule-based screening flagged possible penetration or aspiration.",
+  "咽期启动延迟 485 ms 伴轻度湿音关注（HFR=0.42），建议对比前后切片确认。":
+    "Pharyngeal onset was delayed by 485 ms, with mild wet voice (HFR = 0.42). Compare adjacent segments.",
+  "四通道时序协调，咽期启动 335 ms，无明显湿音残留。":
+    "All four channels were coordinated. Pharyngeal onset was 335 ms, with no clear residual wet voice.",
+  "餐间交谈导致 sEMG 波动，前颈 Vib./PVDF 无明显喉上抬峰，规则疑为说话伪影。":
+    "Speech during the meal caused sEMG fluctuations. No clear laryngeal elevation peak appeared on the neck PVDF channel. Possible speech artifact.",
+  "再次检出咽期启动延迟（540 ms）及吞咽后湿音（HFR=0.71），建议临床重点复核。":
+    "Delayed pharyngeal onset (540 ms) and post-swallow wet voice (HFR = 0.71) recurred. Prioritize clinical review.",
+  "SD 卡离线采集切片：咽期启动延迟 465 ms，伴轻度湿音关注（HFR=0.41）。":
+    "Offline SD recording. Delayed pharyngeal onset (465 ms) with mild wet voice (HFR = 0.41).",
+  "咽期启动 438 ms，SEMG-2 信号受高阻抗噪声干扰。":
+    "Pharyngeal onset was 438 ms. High impedance affected sEMG-2.",
+  "喉上抬峰清晰，声学包络平稳。":
+    "Clear laryngeal elevation peak and stable acoustic envelope.",
+  "高阻抗导联松动引起的基线漂移伪影。":
+    "Baseline drift from a loose, high-impedance lead.",
+  "吞咽后 t=3.28s 高频湿音（HFR=0.72），言语治疗师已初筛确认，待医师双签。":
+    "High-frequency wet voice at t = 3.28 s after swallowing (HFR = 0.72). SLP review complete. Physician co-signature pending.",
+  "咽期启动延迟 515 ms 伴湿音（HFR=0.68），言语治疗师已标记。":
+    "Delayed pharyngeal onset (515 ms) with wet voice (HFR = 0.68). Flagged by the SLP.",
+  "轻度延迟 442 ms，言语治疗师已核对。":
+    "Mild delay (442 ms). Reviewed by the SLP.",
+  "正常协调吞咽。": "Normal, coordinated swallow.",
+  "轻度咽期启动延迟 405 ms，无明显湿音。":
+    "Mild delay in pharyngeal onset (405 ms). No clear wet voice.",
+  "咽期协调正常。": "Normal pharyngeal coordination.",
+  "正常吞咽波群，节律稳定。": "Normal swallow waveform with a steady rhythm.",
+  "正常吞咽波群。": "Normal swallow waveform.",
+  "术后协同吞咽波形清晰，双签复核正常。":
+    "Clear, coordinated postoperative swallow waveform. Both reviewers confirmed normal findings.",
+  "轻度启动延长，手动校准 PTT 1.62 s，双签确认。":
+    "Mild onset delay. PTT manually calibrated to 1.62 s and confirmed by both reviewers.",
+  "咳痰清嗓动作伪影，已双签剔除。":
+    "Throat-clearing artifact excluded by both reviewers.",
+  "实验室观察切片：咽期启动 392 ms。":
+    "Lab recording. Pharyngeal onset was 392 ms.",
+  "实验室观察切片：正常吞咽波形。": "Lab recording. Normal swallow waveform.",
+  "基线对照切片：正常波形。": "Baseline control. Normal waveform.",
+  "外观：{{label}}": "Appearance: {{label}}",
+  "1待办": "1 pending task",
   个人工作台: "My workspace",
   工作环境: "Workspace",
   偏好设置: "Preferences",
@@ -499,8 +541,7 @@ export const enMessages: Record<string, string> = {
   "科研脱敏导出失败。": "De-identified research export failed.",
   "科研脱敏数据包导出（0-PII）":
     "Export de-identified research data package (0-PII)",
-  "可选：填写伪影说明或临床复核建议":
-    "Optional: enter artifact details or clinical review recommendations",
+  "可选：填写伪影说明或临床复核建议": "Review note (optional)",
   可选执业诊区列表: "Available practice locations",
   "可直接使用右侧工作区录入床旁 WST / V-VST 量表或签发 IDDSI 饮食处方。":
     "Use the workspace on the right to enter bedside WST / V-VST assessments or issue an IDDSI diet prescription.",
@@ -752,7 +793,7 @@ export const enMessages: Record<string, string> = {
   四通道示波: "4-channel waveforms",
   搜患者: "Find a patient",
   "搜索编号、脱敏姓名、诊断或设备号":
-    "Search by ID, de-identified name, diagnosis, or device ID",
+    "Patient ID, masked name, diagnosis or device ID",
   搜索采集设备: "Search acquisition devices",
   搜索操作记录: "Search activity log",
   "搜索操作人、动作或对象详情": "Search by user, action, or target details",
@@ -823,9 +864,11 @@ export const enMessages: Record<string, string> = {
   "未找到匹配的诊区或评估工作站。":
     "No matching location or assessment workstation found.",
   未知阶段: "Unknown stage",
-  "位，共{{v}}": "stations, {{v}} total",
+  "显示第 {{start}}–{{end}} 位，共 {{count}} 位患者":
+    "Showing {{start}}–{{end}} of {{count}} patients",
+  "显示第 {{start}}–{{end}} 位，共 {{count}} 位患者_one":
+    "Showing {{start}}–{{end}} of {{count}} patient",
   位成员: "members",
-  位患者: "patients",
   文件: "File",
   稳定随访: "Stable follow-up",
   "稳定随访 ({{stable}})": "Stable follow-up ({{stable}})",
@@ -1100,10 +1143,8 @@ export const enMessages: Record<string, string> = {
   "这个范围内没有复诊记录。": "No follow-ups in this range.",
   时间未定: "Time not set",
   "{{count}} 条待办": "Pending: {{count}}",
-  切换账号: "Change account",
   隐藏密码: "Hide password",
   显示密码: "Show password",
-  继续: "Continue",
   "登录仅在当前标签页有效。": "Your session is limited to this tab.",
   "编号、脱敏姓名、诊断或设备号": "ID, masked name, diagnosis or device",
   仅当前诊区: "Current location only",

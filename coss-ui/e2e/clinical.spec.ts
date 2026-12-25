@@ -3,9 +3,7 @@ import { expect, test, type Page } from "@playwright/test"
 const preview = "/preview/?lang=zh"
 
 async function enterCredentials(page: Page, username: string) {
-  const user = page.locator("#admin-username")
-  await user.fill(username)
-  await user.press("Enter")
+  await page.locator("#admin-username").fill(username)
   await page.locator("#admin-password").fill(process.env.SWALLOWCARE_E2E_LOGIN!)
   await page.locator("#admin-consent").check()
   await page.locator("#admin-login-form button[type=submit]").click()
@@ -33,6 +31,144 @@ async function expectNoHorizontalOverflow(page: Page) {
     )
   ).toBeLessThanOrEqual(1)
 }
+
+test("Navigation adapts to resizing and remembers only manual choices", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" })
+  await page.setViewportSize({ width: 1280, height: 713 })
+  await signIn(page, "/preview/?lang=en")
+  const sidebar = page.locator("[data-app-sidebar]")
+  const menu = page.getByRole("button", { name: "Open navigation" })
+  const table = page.locator('[data-slot="table-container"]').first()
+  async function expectFit() {
+    await expect(table).toBeVisible()
+    expect(
+      await table.evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).toBeLessThanOrEqual(1)
+    expect(
+      await sidebar
+        .locator(".truncate")
+        .evaluateAll((labels) =>
+          labels
+            .filter((el) => el.scrollWidth > el.clientWidth + 1)
+            .map((el) => el.textContent)
+        )
+    ).toEqual([])
+  }
+  await expect(menu).toBeHidden()
+  await expect(
+    sidebar.getByRole("button", { name: "Collapse navigation" })
+  ).toBeVisible()
+  await expectFit()
+  await expect(
+    page.getByText("Showing 1–6 of 6 patients", { exact: true })
+  ).toBeVisible()
+  const filter = page.getByLabel("Filter patients", { exact: true })
+  await filter.fill("#1001")
+  await expect(
+    page.getByText("Showing 1–1 of 1 patient", { exact: true })
+  ).toBeVisible()
+  await filter.clear()
+  await page.setViewportSize({ width: 1280, height: 1100 })
+  await expect(
+    sidebar.getByRole("button", { name: "Collapse navigation" })
+  ).toBeVisible()
+  await page.setViewportSize({ width: 1152, height: 720 })
+  await expect(sidebar).toHaveCSS("width", "72px")
+  await page.setViewportSize({ width: 1024, height: 768 })
+  const expand = sidebar.getByRole("button", { name: "Expand navigation" })
+  const logo = expand.locator("img:visible")
+  await expect(logo).toHaveCount(1)
+  await expect(expand.locator("svg")).toBeHidden()
+  await expand.hover()
+  await expect(logo).toHaveCount(0)
+  await expect(expand.locator("svg")).toBeVisible()
+  await expect(page.locator('[data-slot="tooltip-popup"]')).toHaveText(
+    "Expand navigation"
+  )
+  await table.hover()
+  await expect(logo).toHaveCount(1)
+  await expand.press("Tab")
+  await page.keyboard.press("Shift+Tab")
+  await expect(expand).toBeFocused()
+  await expect(expand.locator("svg")).toBeVisible()
+  await page.keyboard.press("Enter")
+  await expect(
+    sidebar.getByRole("button", { name: "Collapse navigation" })
+  ).toBeFocused()
+  await expect(sidebar).toHaveCSS("width", "240px")
+  await expectFit()
+  await page.setViewportSize({ width: 1120, height: 768 })
+  await expectFit()
+  await page.reload()
+  await expect(sidebar).toHaveCSS("width", "240px")
+  await sidebar.getByRole("button", { name: "Collapse navigation" }).click()
+  await page.setViewportSize({ width: 1080, height: 1920 })
+  await expect(sidebar).toBeHidden()
+  await menu.click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 713 })
+  await expect(page.getByRole("dialog")).toBeHidden()
+  await expect(
+    sidebar.getByRole("button", { name: "Collapse navigation" })
+  ).toBeVisible()
+  await page.setViewportSize({ width: 640, height: 360 })
+  await expect(menu).toBeVisible()
+  await expect(sidebar).toBeHidden()
+})
+
+test("English triage and simulated waveform fit a 1024px workspace", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await page.goto("/preview/?lang=en")
+  await expect(
+    page.getByRole("button", { name: "Appearance: System" })
+  ).toBeVisible()
+  await enterCredentials(page, "dr_li")
+  await page.getByRole("button", { name: /Confirm switch/ }).click()
+  const row = page.getByRole("row").filter({ hasText: "#1001" })
+  await expect(row).toContainText(
+    "[Simulated data · for integration testing only]"
+  )
+  await expect(row.getByText("1 pending task", { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole("tab", { name: /Stable follow-up/ })
+  ).toBeInViewport({ ratio: 0.99 })
+  expect(
+    await page
+      .locator('[data-slot="table-container"]')
+      .first()
+      .evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBeLessThanOrEqual(1)
+  await row.click()
+  await page
+    .locator("[data-app-sidebar]")
+    .getByRole("button", { name: /4-channel waveforms/i })
+    .click()
+  await expect(
+    page.getByText(/Laryngeal elevation began 590 ms/)
+  ).toContainText("HFR = 0.74")
+  const channel = page.getByText("sEMG-1 suprahyoid muscles", { exact: true })
+  await expect(channel).toBeVisible()
+  expect(
+    await channel.evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBeLessThanOrEqual(1)
+  await page.getByRole("button", { name: "Expand navigation" }).click()
+  const orders = page
+    .locator("[data-app-sidebar]")
+    .getByText("Prescriptions and tasks", { exact: true })
+  await expect(orders).toBeVisible()
+  expect(
+    await orders.evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBeLessThanOrEqual(1)
+  await expectNoHorizontalOverflow(page)
+  await page.setViewportSize({ width: 1080, height: 1920 })
+  await expect(
+    page.getByRole("tab", { name: /4-channel waveforms/i })
+  ).toHaveAttribute("aria-selected", "true")
+})
 
 test("all three public entries show the filing link before login", async ({
   page,
@@ -62,8 +198,11 @@ test("credentials stay local until consent and clear on account change", async (
   const consent = page.locator("#admin-consent")
   const submit = page.locator("#admin-login-form button[type=submit]")
   await expect(page.locator("[data-app-shell]")).toHaveCount(0)
+  await expect(user).toBeVisible()
+  await expect(password).toBeVisible()
+  await expect(consent).toBeVisible()
+  await expect(submit).toHaveText("登录工作台")
   await user.fill(" dr_li ")
-  await user.press("Enter")
   await password.fill("incorrect")
   await page.getByRole("button", { name: "显示密码" }).click()
   await expect(password).toHaveAttribute("type", "text")
@@ -76,9 +215,9 @@ test("credentials stay local until consent and clear on account change", async (
   await expect(password).toHaveValue("")
   expect(requests).toEqual(["/api/v1/auth/login"])
   await password.fill("draft")
-  await page.getByRole("button", { name: "切换账号" }).click()
+  await page.getByRole("button", { name: "显示密码" }).click()
   await user.fill("rn_lin")
-  await user.press("Enter")
+  await expect(password).toHaveAttribute("type", "password")
   await expect(password).toHaveValue("")
   await expect(consent).not.toBeChecked()
 })
@@ -364,7 +503,9 @@ for (const status of [401, 403]) {
     "the whole workspace signs out when a clinical request returns " + status,
     async ({ page }) => {
       await signIn(page, preview, "admin")
-      const connected = page.getByRole("status").filter({ hasText: "已连接实时接口" })
+      const connected = page
+        .getByRole("status")
+        .filter({ hasText: "已连接实时接口" })
       await expect(connected).toBeVisible()
       await page.route("**/api/v1/hospital/mdt-tickets**", (route) =>
         route.fulfill({ status, json: { detail: "fixture" } })
@@ -434,6 +575,7 @@ test("a scoped ticket page can retry a temporary failure without showing another
   await expect(main.getByText("PAGE-00", { exact: true })).toBeVisible()
   await expect(main.getByText(/ALT-100/)).toHaveCount(0)
   await page.setViewportSize({ width: 360, height: 780 })
+  await expect(page.locator("[data-app-sidebar]")).toBeHidden()
   await expectNoHorizontalOverflow(page)
 })
 
@@ -881,4 +1023,60 @@ test("a service without the conversation endpoint cannot accept an unverified re
     drawer.getByRole("button", { name: "发送回访留言" })
   ).toHaveCount(0)
   expect(posts).toBe(0)
+})
+
+test("language changes preserve the hospital, six patient IDs and open chart", async ({
+  page,
+}) => {
+  const queue = "/preview/?view=triage&lang="
+  await signIn(page, queue + "en", "admin")
+  await page
+    .getByRole("radio")
+    .filter({ hasText: /South China Rehab Center|华南康复随访中心/ })
+    .first()
+    .click()
+  await page.getByRole("button", { name: "Confirm switch" }).click()
+  const ids = ["#1001", "#1002", "#1003", "#1004", "#1005", "#1006"]
+  const codes = page.locator("tbody").getByText(/^#\d+$/)
+  async function expectSamePatients() {
+    await expect(codes).toHaveCount(6)
+    expect((await codes.allTextContents()).sort()).toEqual(ids)
+  }
+  await expectSamePatients()
+  expect(
+    await page.evaluate(() =>
+      sessionStorage.getItem("swallowcare.cossUi.location")
+    )
+  ).toBe("hospital:华南康复随访中心 · 吞咽康复科")
+  for (const lang of ["zh", "en"]) {
+    await page.goto(queue + lang)
+    await expectSamePatients()
+  }
+  // Older portfolio builds saved the displayed English title.
+  const title = await page
+    .getByRole("button", { name: "Change practice location" })
+    .getAttribute("title")
+  await page.evaluate(
+    (label) =>
+      sessionStorage.setItem(
+        "swallowcare.cossUi.location",
+        "hospital:" + label
+      ),
+    title
+  )
+  await page.locator("tbody").getByText("#1001", { exact: true }).click()
+  await expect(page).toHaveURL(/patient=\d+/)
+  const chart = new URL(page.url())
+  for (const lang of ["zh", "en"]) {
+    chart.searchParams.set("lang", lang)
+    await page.goto(chart.href)
+    await expect(
+      page.getByLabel(/复制患者编号|Copy patient ID/).first()
+    ).toContainText("#1001")
+    await expect(
+      page.getByRole("button", {
+        name: /切换当前执业诊区|Change practice location/,
+      })
+    ).toHaveAttribute("title", /South China Rehab Center|华南康复随访中心/)
+  }
 })
