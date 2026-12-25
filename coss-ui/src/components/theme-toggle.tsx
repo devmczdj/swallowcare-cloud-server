@@ -18,7 +18,7 @@ export function ThemeToggleButton() {
       : theme === "dark"
         ? translate("深色")
         : translate("跟随系统")
-  const ariaLabel = `${translate("外观")}：${label}`
+  const ariaLabel = translate("外观：{{label}}", { label })
 
   return (
     <Button

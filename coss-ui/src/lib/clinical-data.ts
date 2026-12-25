@@ -16,7 +16,7 @@ import {
   requestJson,
   text,
 } from "./live-data.ts"
-import { translate } from "../i18n.ts"
+import { demoLabel, translate } from "../i18n.ts"
 
 export type AlertLevel = "red" | "yellow" | "normal"
 export type TriageQueueTab = "high_risk" | "attention" | "stable" | "all"
@@ -1119,20 +1119,25 @@ function normalizeTriagePatient(
 ): TriagePatient | null {
   const patientId = numberOrNull(item.patient_id ?? item.patientId)
   if (patientId === null) return null
+  const sourceName = text(
+    item.masked_name ?? item.maskedName,
+    translate("未登记")
+  )
+  const maskedName = demoLabel(sourceName)
   return {
     followup: normalizeFollowup(item.followup),
     patientId: Math.round(patientId),
     patientCode: text(item.patient_code ?? item.patientCode, `#${patientId}`),
-    maskedName: text(item.masked_name ?? item.maskedName, translate("未登记")),
-    surnameBadge: text(
-      item.surname_badge ?? item.surnameBadge,
-      translate("患")
-    ),
+    maskedName,
+    surnameBadge:
+      maskedName !== sourceName
+        ? maskedName[0]
+        : text(item.surname_badge ?? item.surnameBadge, translate("患")),
     gender: text(item.gender, "—"),
     age: numberOrNull(item.age),
     diagnosis: text(item.diagnosis, translate("待补充诊断")),
-    hospitalName: text(item.hospital_name ?? item.hospitalName),
-    mdtGroup: text(item.mdt_group ?? item.mdtGroup),
+    hospitalName: demoLabel(text(item.hospital_name ?? item.hospitalName)),
+    mdtGroup: demoLabel(text(item.mdt_group ?? item.mdtGroup)),
     currentGrade: text(item.current_grade ?? item.currentGrade, "—"),
     currentFois: numberOrNull(item.current_fois ?? item.currentFois),
     deviceSn: text(item.device_sn ?? item.deviceSn),
@@ -1200,10 +1205,12 @@ export async function fetchTriage(token: string): Promise<TriagePayload> {
   const patientsRaw = Array.isArray(payload.patients) ? payload.patients : []
   return {
     clinician: {
-      displayName: text(clinicianRaw.display_name, translate("医护成员")),
+      displayName: demoLabel(
+        text(clinicianRaw.display_name, translate("医护成员"))
+      ),
       role: text(clinicianRaw.role),
-      hospitalName: text(clinicianRaw.hospital_name),
-      mdtGroup: text(clinicianRaw.mdt_group),
+      hospitalName: demoLabel(text(clinicianRaw.hospital_name)),
+      mdtGroup: demoLabel(text(clinicianRaw.mdt_group)),
     },
     piiDesensitizationEnabled: boolean(payload.pii_desensitization_enabled),
     kpi: {
@@ -1251,7 +1258,7 @@ export async function fetchPatientAssessment(
     sessionId: Math.round(number(payload.session_id)),
     sessionCode: text(payload.session_code, "—"),
     patientCode: text(payload.patient_code, `#${patientId}`),
-    maskedName: text(payload.masked_name, translate("未登记")),
+    maskedName: demoLabel(text(payload.masked_name, translate("未登记"))),
     diagnosis: text(payload.diagnosis, "—"),
     swallowGrade: text(payload.swallow_grade, "—"),
     safetyScore: numberOrNull(payload.safety_score),
@@ -1303,7 +1310,7 @@ export async function fetchPatientAssessment(
           sessionId: Math.round(number(finalRaw.session_id)),
           recomputeVersion: Math.round(number(finalRaw.recompute_version, 1)),
           signedAt: formatBeijingDateTime(text(finalRaw.signed_at, "—")),
-          signedBy: text(finalRaw.signed_by),
+          signedBy: demoLabel(text(finalRaw.signed_by)),
           signedByRole: text(finalRaw.signed_by_role),
           opinion: text(finalRaw.opinion),
           archiveStatus: text(finalRaw.archive_status),
@@ -1367,7 +1374,7 @@ export async function fetchPatientProfile(
     patient: {
       patientId,
       patientCode: text(p.patient_code, `#${patientId}`),
-      maskedName: text(p.masked_name, translate("未登记")),
+      maskedName: demoLabel(text(p.masked_name, translate("未登记"))),
       gender: text(p.gender, "—"),
       age: numberOrNull(p.age),
       diagnosis: text(p.diagnosis, "—"),
@@ -1390,7 +1397,7 @@ export async function fetchPatientProfile(
       iddsiFood: text(rx.iddsi_food, "—"),
       bolusLimitMl: Math.round(number(rx.bolus_limit_ml, 5)),
       ctar: text(rx.ctar, "—"),
-      signedBy: text(rx.signed_by, translate("待医师签名")),
+      signedBy: demoLabel(text(rx.signed_by, translate("待医师签名"))),
       isActive: boolean(rx.is_active),
       createdAt: formatBeijingDateTime(text(rx.created_at, "—")),
     })),
@@ -1442,7 +1449,7 @@ export async function fetchSessionWaveforms(
   return {
     sessionId: Math.round(number(payload.session_id, sessionId)),
     sessionCode: text(payload.session_code, "—"),
-    maskedName: text(payload.masked_name, "—"),
+    maskedName: demoLabel(text(payload.masked_name, "—")),
     patientCode: text(payload.patient_code),
     paperSpeedLabel: text(payload.paper_speed_label, "25mm/s"),
     syncStatus: text(payload.sync_status, "synced"),
@@ -1473,8 +1480,8 @@ export async function fetchSessionWaveforms(
         aiCategory: text(clip.ai_category, "normal"),
         aiSummary: text(clip.ai_summary),
         reviewStatus: text(clip.review_status, "pending"),
-        reviewedBySlp: text(clip.reviewed_by_slp),
-        reviewedByDoctor: text(clip.reviewed_by_doctor),
+        reviewedBySlp: demoLabel(text(clip.reviewed_by_slp)),
+        reviewedByDoctor: demoLabel(text(clip.reviewed_by_doctor)),
         isSimulated: boolean(clip.is_simulated),
         dataOrigin: text(clip.data_origin),
         watermarkLabel: text(clip.watermark_label),
@@ -1555,7 +1562,7 @@ export async function submitSessionFinalSignoff(
     sessionId: Math.round(number(payload.session_id, sessionId)),
     recomputeVersion: Math.round(number(payload.recompute_version, 1)),
     signedAt: formatBeijingDateTime(text(payload.signed_at, "—")),
-    signedBy: text(payload.signed_by),
+    signedBy: demoLabel(text(payload.signed_by)),
     signedByRole: text(payload.signed_by_role),
     opinion: text(payload.opinion),
     archiveStatus: text(payload.archive_status),
@@ -1688,7 +1695,7 @@ export async function issuePrescription(
     issued: boolean(payload.issued),
     prescriptionId: Math.round(number(payload.prescription_id)),
     versionId: Math.round(number(payload.version_id, 1)),
-    signedBy: text(payload.signed_by),
+    signedBy: demoLabel(text(payload.signed_by)),
     elderlyHeadline: text(previewRaw.elderly_04_headline),
     familyScoops: text(previewRaw.family_27_200ml_scoops),
   }
@@ -1817,7 +1824,7 @@ async function readTickets(
       alertCode: text(row.alert_code),
       patientId: Math.round(number(row.patient_id)),
       patientCode: text(row.patient_code),
-      maskedName: text(row.masked_name, "—"),
+      maskedName: demoLabel(text(row.masked_name, "—")),
       deviceSn: text(row.device_sn),
       alertType: text(row.alert_type),
       severity: text(row.severity),

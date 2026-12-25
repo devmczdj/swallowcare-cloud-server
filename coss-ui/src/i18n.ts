@@ -134,4 +134,34 @@ export function applyLocalePreference(
   window.location.reload()
 }
 
+// Only the isolated portfolio build substitutes known seed labels.
+export function demoLabel(value: string): string {
+  return import.meta.env?.MODE === "portfolio" && currentLocale() === "en"
+    ? (demoLabels.get(value) ?? value)
+    : value
+}
+const demoLabels = new Map([
+  ["张*国", "Zhang *G."],
+  ["黄*兰", "Huang *L."],
+  ["林*远", "Lin *Y."],
+  ["吴*强", "Wu *Q."],
+  ["陈*芳", "Chen *F."],
+  ["梁*明", "Liang *M."],
+  ["赵*华", "Zhao *H."],
+  ["苏*清", "Su *Q."],
+  ["李哲康主任医师", "Dr. Li"],
+  ["陈思涵 言语治疗师", "Chen, SLP"],
+  ["林清婉 延续护师", "Lin, RN"],
+  ["周明远副主任医师", "Dr. Zhou"],
+  ["中心信息管理员", "Admin"],
+  [
+    "华南康复随访中心 · 吞咽康复科",
+    "South China Rehab Center · Dysphagia Dept.",
+  ],
+  ["华南康复随访中心", "South China Rehab Center"],
+  ["李哲康诊疗组", "Dr. Li’s team"],
+  ["华南理工康复实验室", "SCUT Rehab Lab"],
+  ["华工神经调控课题组", "SCUT Neuromodulation Group"],
+  ["平台运维部", "Operations"],
+])
 export { i18n }

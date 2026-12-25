@@ -575,9 +575,9 @@ export function ClinicalPatientChart({
           className="rounded-xl border bg-card px-4 py-3 shadow-xs print:hidden"
         >
           <div className="flex flex-wrap items-start justify-between gap-3 md:flex-nowrap">
-            <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 lg:flex">
+            <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 xl:flex">
               <Button
-                className="col-span-2 -ms-2 justify-self-start lg:hidden"
+                className="col-span-2 -ms-2 justify-self-start xl:hidden"
                 onClick={() => requestSafeAction(onBack)}
                 size="sm"
                 variant="ghost"
@@ -857,7 +857,7 @@ export function ClinicalPatientChart({
           </div>
         )}
 
-        <div className="lg:hidden">
+        <div className="xl:hidden">
           <Tabs
             className="max-w-full min-w-0 overflow-x-auto pb-1"
             onValueChange={(value) => {

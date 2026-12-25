@@ -316,7 +316,7 @@ export function ClinicalTriagePage({
 
       <Card>
         <CardPanel className="space-y-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
             <div className="max-w-full min-w-0 overflow-x-auto pb-1">
               <Tabs
                 onValueChange={(value) => {
@@ -355,7 +355,7 @@ export function ClinicalTriagePage({
               </Tabs>
             </div>
 
-            <div className="relative w-full lg:w-72">
+            <div className="relative w-full 2xl:w-96">
               <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 aria-label={translate("筛选患者")}
@@ -544,8 +544,10 @@ export function ClinicalTriagePage({
                                 {patient.surnameBadge}
                               </span>
                               <div>
-                                <div className="flex items-center gap-1.5 font-medium">
-                                  <span>{patient.maskedName}</span>
+                                <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                                  <span className="whitespace-nowrap">
+                                    {patient.maskedName}
+                                  </span>
                                   <Badge
                                     className="font-mono"
                                     size="sm"
@@ -615,8 +617,12 @@ export function ClinicalTriagePage({
                                 </Badge>
                               )}
                               {patient.latestWatermarkLabel && (
-                                <Badge size="sm" variant="outline">
-                                  {patient.latestWatermarkLabel}
+                                <Badge
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-auto max-w-full whitespace-normal sm:h-auto"
+                                >
+                                  {translate(patient.latestWatermarkLabel)}
                                 </Badge>
                               )}
                             </div>
@@ -653,10 +659,15 @@ export function ClinicalTriagePage({
                           </TableCell>
                           <TableCell>
                             {patient.pendingTickets > 0 ? (
-                              <Badge variant="error">
-                                {translate("{{pendingTickets}}待办", {
-                                  pendingTickets: patient.pendingTickets,
-                                })}
+                              <Badge
+                                variant="error"
+                                className="h-auto whitespace-normal sm:h-auto 2xl:whitespace-nowrap"
+                              >
+                                {patient.pendingTickets === 1
+                                  ? translate("1待办")
+                                  : translate("{{pendingTickets}}待办", {
+                                      pendingTickets: patient.pendingTickets,
+                                    })}
                               </Badge>
                             ) : (
                               <span className="text-xs text-muted-foreground">

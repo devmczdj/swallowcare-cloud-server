@@ -103,7 +103,7 @@ import {
   type Report,
 } from "@/lib/dashboard-data"
 import { startActivityRefresh } from "@/lib/activity-refresh"
-import { translate, normalizeLocale } from "@/i18n"
+import { translate, normalizeLocale, demoLabel } from "@/i18n"
 import {
   AuthExpiredError,
   fetchLiveDashboard,
@@ -694,7 +694,7 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
       >
         <aside
           className={cn(
-            "sticky top-0 hidden h-svh shrink-0 flex-col border-e bg-sidebar transition-[width] duration-200 ease-out lg:flex",
+            "sticky top-0 hidden h-svh shrink-0 flex-col border-e bg-sidebar transition-[width] duration-200 ease-out xl:flex",
             sidebarCollapsed ? "w-[72px]" : "w-[264px]"
           )}
           data-app-sidebar
@@ -820,7 +820,7 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
               <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
                 <Button
                   aria-label={translate("打开目录")}
-                  className="lg:hidden"
+                  className="xl:hidden"
                   onClick={() => setMobileNavOpen(true)}
                   size="icon-sm"
                   variant="ghost"
@@ -1249,7 +1249,7 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
         <>
           <LocationPickerDialog
             activeId={resolvedLocationId}
-            displayName={auth.user.displayName}
+            displayName={demoLabel(auth.user.displayName)}
             initialRemember={locationRemembered}
             onConfirm={(nextLoc, remember) =>
               requestSafeAction(() => handleSelectLocation(nextLoc, remember))

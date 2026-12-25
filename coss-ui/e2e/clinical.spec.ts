@@ -34,6 +34,43 @@ async function expectNoHorizontalOverflow(page: Page) {
   ).toBeLessThanOrEqual(1)
 }
 
+test("English triage and simulated waveform fit a 1024px workspace", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await page.goto("/preview/?lang=en")
+  await expect(
+    page.getByRole("button", { name: "Appearance: System" })
+  ).toBeVisible()
+  await enterCredentials(page, "dr_li")
+  await page.getByRole("button", { name: /Confirm switch/ }).click()
+  const row = page.getByRole("row").filter({ hasText: "#1001" })
+  await expect(row).toContainText(
+    "[Simulated data · for integration testing only]"
+  )
+  await expect(row.getByText("1 pending task", { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole("tab", { name: /Stable follow-up/ })
+  ).toBeInViewport({ ratio: 0.99 })
+  expect(
+    await page
+      .locator('[data-slot="table-container"]')
+      .first()
+      .evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBeLessThanOrEqual(1)
+  await row.click()
+  await page.getByRole("tab", { name: /4-channel waveforms/i }).click()
+  await expect(
+    page.getByText(/Laryngeal elevation began 590 ms/)
+  ).toContainText("HFR = 0.74")
+  const channel = page.getByText("sEMG-1 suprahyoid muscles", { exact: true })
+  await expect(channel).toBeVisible()
+  expect(
+    await channel.evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBeLessThanOrEqual(1)
+  await expectNoHorizontalOverflow(page)
+})
+
 test("all three public entries show the filing link before login", async ({
   page,
 }) => {
@@ -364,7 +401,9 @@ for (const status of [401, 403]) {
     "the whole workspace signs out when a clinical request returns " + status,
     async ({ page }) => {
       await signIn(page, preview, "admin")
-      const connected = page.getByRole("status").filter({ hasText: "已连接实时接口" })
+      const connected = page
+        .getByRole("status")
+        .filter({ hasText: "已连接实时接口" })
       await expect(connected).toBeVisible()
       await page.route("**/api/v1/hospital/mdt-tickets**", (route) =>
         route.fulfill({ status, json: { detail: "fixture" } })
