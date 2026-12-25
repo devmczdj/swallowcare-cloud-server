@@ -3,6 +3,7 @@ import {
   CircleHelp,
   Menu as MenuIcon,
   PanelLeft,
+  PanelLeftOpen,
   RefreshCw,
   ShieldCheck,
   Stethoscope,
@@ -693,6 +694,9 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
     </Select>
   )
 
+  const sidebarAction = sidebarCollapsed
+    ? translate("展开目录")
+    : translate("收起目录")
   const syncCopy =
     syncState === "live"
       ? translate("已连接实时接口")
@@ -721,48 +725,50 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
           <div
             className={cn(
               "flex h-16 shrink-0 items-center border-b",
-              sidebarCollapsed ? "justify-center gap-1 px-1" : "gap-1.5 px-2"
+              sidebarCollapsed ? "justify-center" : "gap-1.5 px-2"
             )}
           >
-            <SwallowLabLogo
-              className={sidebarCollapsed ? "size-7" : "size-8"}
-            />
             {!sidebarCollapsed && (
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-semibold tracking-tight">
-                  {translate("咽安护工作台")}
-                </p>
-                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                  {translate("临床 MDT 与数据中心")}
-                </p>
-              </div>
+              <>
+                <SwallowLabLogo className="size-8" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-semibold tracking-tight">
+                    {translate("咽安护工作台")}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    {translate("临床 MDT 与数据中心")}
+                  </p>
+                </div>
+              </>
             )}
             <Tooltip>
               <TooltipTrigger
                 render={
                   <Button
-                    aria-label={
-                      sidebarCollapsed
-                        ? translate("展开目录")
-                        : translate("收起目录")
-                    }
-                    className={cn(
-                      "text-muted-foreground",
-                      !sidebarCollapsed && "ms-auto"
-                    )}
+                    aria-label={sidebarAction}
                     aria-expanded={!sidebarCollapsed}
+                    className={
+                      sidebarCollapsed
+                        ? "group rounded-full border-primary/50 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent"
+                        : "text-muted-foreground"
+                    }
                     onClick={toggleSidebar}
-                    size="icon-sm"
+                    size={sidebarCollapsed ? "icon-lg" : "icon-sm"}
                     variant="ghost"
                   />
                 }
               >
-                <PanelLeft className="size-4" />
+                {sidebarCollapsed ? (
+                  <>
+                    <SwallowLabLogo className="size-6 group-hover:hidden group-focus-visible:hidden" />
+                    <PanelLeftOpen className="hidden size-4 group-hover:block group-focus-visible:block" />
+                  </>
+                ) : (
+                  <PanelLeft className="size-4" />
+                )}
               </TooltipTrigger>
               <TooltipPopup side={sidebarCollapsed ? "right" : "bottom"}>
-                {sidebarCollapsed
-                  ? translate("展开目录")
-                  : translate("收起目录")}
+                {sidebarAction}
               </TooltipPopup>
             </Tooltip>
           </div>

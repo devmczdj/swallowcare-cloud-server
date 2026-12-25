@@ -37,6 +37,7 @@ async function expectNoHorizontalOverflow(page: Page) {
 test("Navigation adapts to resizing and remembers only manual choices", async ({
   page,
 }) => {
+  await page.emulateMedia({ colorScheme: "dark" })
   await page.setViewportSize({ width: 1280, height: 713 })
   await signIn(page, "/preview/?lang=en")
   const sidebar = page.locator("[data-app-sidebar]")
@@ -69,7 +70,26 @@ test("Navigation adapts to resizing and remembers only manual choices", async ({
   await page.setViewportSize({ width: 1152, height: 720 })
   await expect(sidebar).toHaveCSS("width", "72px")
   await page.setViewportSize({ width: 1024, height: 768 })
-  await sidebar.getByRole("button", { name: "Expand navigation" }).click()
+  const expand = sidebar.getByRole("button", { name: "Expand navigation" })
+  const logo = expand.locator("img:visible")
+  await expect(logo).toHaveCount(1)
+  await expect(expand.locator("svg")).toBeHidden()
+  await expand.hover()
+  await expect(logo).toHaveCount(0)
+  await expect(expand.locator("svg")).toBeVisible()
+  await expect(page.locator('[data-slot="tooltip-popup"]')).toHaveText(
+    "Expand navigation"
+  )
+  await table.hover()
+  await expect(logo).toHaveCount(1)
+  await expand.press("Tab")
+  await page.keyboard.press("Shift+Tab")
+  await expect(expand).toBeFocused()
+  await expect(expand.locator("svg")).toBeVisible()
+  await page.keyboard.press("Enter")
+  await expect(
+    sidebar.getByRole("button", { name: "Collapse navigation" })
+  ).toBeFocused()
   await expect(sidebar).toHaveCSS("width", "240px")
   await expectFit()
   await page.setViewportSize({ width: 1120, height: 768 })
@@ -545,6 +565,7 @@ test("a scoped ticket page can retry a temporary failure without showing another
   await expect(main.getByText("PAGE-00", { exact: true })).toBeVisible()
   await expect(main.getByText(/ALT-100/)).toHaveCount(0)
   await page.setViewportSize({ width: 360, height: 780 })
+  await expect(page.locator("[data-app-sidebar]")).toBeHidden()
   await expectNoHorizontalOverflow(page)
 })
 
