@@ -1171,4 +1171,152 @@ export const enMessages: Record<string, string> = {
     "Could not load the workspace. Check your connection and reload the page.",
   刷新页面: "Reload page",
   "语言设置加载失败，请重试。": "Could not load language settings. Try again.",
+
+  模拟数据: "Simulated data",
+  已复核: "Reviewed",
+  复核中: "Under review",
+  已复核定稿: "Review complete",
+  "这是首次测量，暂无历史对比":
+    "First measurement. No earlier results to compare.",
+  "已返回的记录中没有更早的测量，历史可能不完整":
+    "No earlier measurement was returned. The history may be incomplete.",
+  "测量时间缺失或重叠，无法确认先后顺序":
+    "Measurement times are missing or identical. Order cannot be verified.",
+  "受试者不一致，无法比较": "The measurements are from different people.",
+  "数据来源不同或未确认，暂无法比较":
+    "Data sources differ or cannot be verified.",
+  "缺少任务或测量条件，暂无法比较":
+    "Task or measurement conditions are missing. No comparison is available.",
+  "历史任务不同，暂无法比较": "Earlier measurements used a different task.",
+  "剂量、质地或测量条件不同，暂无法比较":
+    "Volume, texture or measurement conditions differ.",
+  "事件起止定义缺失或不同，暂无法比较":
+    "Event boundaries are undefined or were defined differently.",
+  "算法版本缺失或不同，暂无法比较": "Algorithm versions differ or are missing.",
+  "测量质量不足，未纳入比较":
+    "Insufficient signal quality. Excluded from comparison.",
+  "测量质量尚未确认，暂无法比较":
+    "Quality has not been verified. No comparison is available.",
+  "缺少可用的有效次数或平均时长，暂无法比较":
+    "The valid event count or mean duration is unavailable.",
+  晚于本次测量: "Later measurement",
+  较早的测量均不满足比较条件:
+    "No earlier measurement meets all comparison criteria.",
+  "本次有效记录 {{n}} 次，平均事件时长 {{s}} 秒。":
+    "This measurement contained {{n}} valid events with a mean duration of {{s}} seconds.",
+  "本次有效记录 {{n}} 次，未提供平均事件时长。":
+    "Valid events recorded: {{n}}. Mean duration was not provided.",
+  "本次平均事件时长 {{s}} 秒，未提供有效次数。":
+    "Mean event duration was {{s}} seconds. The valid event count was not provided.",
+  "本次共记录吞咽 {{n}} 次，未提供有效次数和平均事件时长。":
+    "Total swallows recorded: {{n}}. The valid event count and mean duration were not provided.",
+  "本次咽期启动潜伏期为 {{n}} 毫秒。": "Pharyngeal onset latency was {{n}} ms.",
+  "本次记录的顺畅率为 {{n}}%。":
+    "The recorded smooth swallowing rate was {{n}}%.",
+  "本次记录了 {{n}} 个疑似事件。": "Flagged events recorded: {{n}}.",
+  "本次记录的湿音比为 {{n}}。": "The recorded wet voice ratio was {{n}}.",
+  "本次未提供测量结果，无法判断变化。":
+    "No measurement results were provided. Change cannot be assessed.",
+  "仅凭这项变化，暂时无法判断吞咽能力是否改善。":
+    "This change alone cannot establish whether swallowing function has improved.",
+  "仅凭本次记录，无法判断吞咽能力是否改善。":
+    "This measurement alone cannot establish whether swallowing function has improved.",
+  平均事件时长: "Mean event duration",
+  有效次数: "Valid events",
+  次: "count",
+  同条件测量对照: "Comparison under the same conditions",
+  测量指标: "Measure",
+  本次: "Current",
+  上次可比: "Prior match",
+  变化量: "Change",
+  本次减上次: "Current − prior",
+  上次可比记录: "Previous match",
+  "同条件下的平均事件时长（秒）":
+    "Mean event duration under the same conditions (s)",
+  按测量顺序排列: "In measurement order",
+  复核状态: "Review status",
+  任务未提供: "Task not provided",
+  记录编号: "Record ID",
+  测量条件: "Conditions",
+  餐次: "Meal",
+  本次备注: "Measurement notes",
+  如何选择对比记录: "How the comparison is selected",
+  "只从更早的记录中选择最近一次合格测量。受试者、来源、任务、剂量或质地、测量条件、事件起止定义和算法版本都要一致。模拟与实测数据分开比较。":
+    "The closest earlier measurement must pass quality checks and match the participant, data source, task, volume or texture, conditions, event boundaries and algorithm version. Simulated and recorded measurements are kept separate.",
+  事件起止定义: "Event boundaries",
+  算法版本: "Algorithm version",
+  吞咽测量报告: "Swallowing measurement report",
+  打印文字报告: "Print text report",
+  专业阅览: "Professional view",
+  "部分记录归属不明，已隐藏。请核对受试者和记录编号。":
+    "Unverified records are hidden. Check the participant and record IDs.",
+  "无法确认所选记录，请从测量记录中重新选择。":
+    "The selected record could not be verified. Select a measurement from the history.",
+  "暂无测量数据，不能生成报告。": "There are no measurements to report.",
+  返回文字报告: "Back to text report",
+  受试者编号: "Participant ID",
+  测量时间: "Measured at",
+  测量任务: "Task",
+  测量结果: "Results",
+  "本页仅供测量复核参考，不作为诊断或签发凭证。":
+    "For measurement review only. This page is not a diagnosis or a signed report.",
+  "暂无可打印的已核对记录。": "No verified record is available to print.",
+  本次测量: "Selected",
+  质量不足: "Low quality",
+  同条件: "Matched",
+  任务不同: "Other task",
+  条件不同: "Other conditions",
+  定义不同: "Other definition",
+  版本不同或缺失: "Check version",
+  来源待核对: "Check source",
+  时间待核对: "Check time",
+  指标不足: "Missing results",
+  质量待核对: "Check quality",
+  测量记录: "Measurements",
+  "共 {{n}} 条": "{{n}} total",
+  暂无测量记录: "No measurements",
+  设备: "Device",
+  "无法确认评估与本次测量的归属，已隐藏评估。":
+    "The assessment is hidden because its link to this record could not be verified.",
+  "正在读取本次波形…": "Loading waveforms…",
+  "波形加载失败，文字报告仍可查看。":
+    "Could not load waveforms. The text report remains available.",
+  "无法确认波形与本次测量的归属，已隐藏波形。":
+    "Waveforms are hidden because their link to this record could not be verified.",
+  本次未提供波形: "No waveforms were provided for this measurement.",
+  单次饮水: "Single water swallow",
+  连续饮水: "Sequential water swallows",
+  坐位: "Seated",
+  湿音比: "Wet voice ratio",
+
+  切换记录: "Switch record",
+
+  "与 {{date}} 的同条件测量相比，平均时长不变。":
+    "Mean duration was unchanged from {{date}} under the same conditions.",
+  "与 {{date}} 的同条件测量相比，平均时长减少 {{s}} 秒。":
+    "Mean duration decreased by {{s}} seconds compared with {{date}} under the same conditions.",
+  "与 {{date}} 的同条件测量相比，平均时长增加 {{s}} 秒。":
+    "Mean duration increased by {{s}} seconds compared with {{date}} under the same conditions.",
+  开源数据集: "Open dataset",
+  "离线 SD 卡导入": "Offline SD card import",
+  "部分历史记录归属未确认，暂无法比较":
+    "Some records could not be linked to this participant. No comparison is available.",
+  "本次平均时长不变。": "Mean duration was unchanged.",
+  "本次平均时长减少 {{s}} 秒。": "Mean duration decreased by {{s}} seconds.",
+  "本次平均时长增加 {{s}} 秒。": "Mean duration increased by {{s}} seconds.",
+  "上次同条件测量（{{date}}）有 {{n}} 次有效记录，平均 {{previous}} 秒。":
+    "The last measurement under the same conditions on {{date}} had {{n}} valid events averaging {{previous}} seconds.",
+  "正在读取测量记录…": "Loading measurements…",
+
+  "本次波形的四通道数据不完整，暂无法显示。":
+    "The four-channel recording is incomplete and cannot be displayed.",
+  "无法核实本次评估状态，波形仅供查看。":
+    "The assessment status is unavailable. These waveforms are read-only.",
+
+  受试者详情: "Participant details",
+
+  "本次未附评估单，波形仅供查看。":
+    "No assessment was attached to this measurement. The waveform viewer is read-only.",
+  切片编号: "Clip IDs",
+  本次测量的切片: "Clips for this measurement",
 }

@@ -10,9 +10,7 @@ import {
   ChevronUp,
   ClipboardCheck,
   Copy,
-  History,
   Pill,
-  Printer,
   RefreshCw,
   ShieldAlert,
   SlidersHorizontal,
@@ -21,7 +19,14 @@ import {
 } from "lucide-react"
 
 import { ClinicalHomeCheckin } from "@/components/clinical-home-checkin"
-import { ClinicalSessionHistoryCard } from "@/components/clinical-session-history-card"
+import {
+  MeasurementPanel,
+  MeasurementPrint,
+  ProfessionalHeading,
+} from "@/components/measurement-report"
+import { useMeasurementDetails } from "@/hooks/use-measurement-details"
+import { hasMeasurement, recordCode } from "@/lib/measurement-report"
+import { measurementReport } from "@/lib/measurement-text"
 import { ClinicalWaveformCanvas } from "@/components/clinical-waveform-canvas"
 import {
   PATIENT_CHART_SECTIONS,
@@ -49,10 +54,7 @@ import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   canReviewWaveform,
-  fetchPatientAssessment,
   fetchPatientProfile,
-  fetchReviewAudit,
-  fetchSessionWaveforms,
   formatLocalizedCtarSummary,
   canReplyToTicket,
   ticketStage,
@@ -60,11 +62,9 @@ import {
   paginateItems,
   type MdtTicketItem,
   type TicketPagination,
-  type PatientAssessment,
   type PatientProfile,
-  type ReviewAuditItem,
+  type SessionHistoryItem,
   type TriagePatient,
-  type WaveformPayload,
 } from "@/lib/clinical-data"
 import { formatAge } from "@/lib/dashboard-data"
 import { AuthExpiredError } from "@/lib/live-data"
@@ -77,10 +77,10 @@ export type ClinicalPatientInitialView = {
 }
 
 export type CompactPatientBar = {
+  patientId: number
   maskedName: string
   patientCode: string
-  currentGrade: string
-  gradeVariant: "error" | "warning" | "info" | "success" | "outline"
+  recordCode: string
   highRisk: boolean
 }
 
@@ -89,7 +89,6 @@ type ClinicalPatientChartProps = {
   token: string
   role: string
   patientId: number
-  printedBy: string
   locationPatients: TriagePatient[]
   patientTickets: MdtTicketItem[] | null
   ticketPagination: TicketPagination | null
@@ -128,12 +127,15 @@ function gradeBadgeVariant(
   return "outline"
 }
 
+function selection(row: SessionHistoryItem) {
+  return { sessionId: row.sessionId, sessionCode: row.sessionCode }
+}
+
 export function ClinicalPatientChart({
   hasSidebar,
   token,
   role,
   patientId,
-  printedBy,
   locationPatients,
   patientTickets,
   ticketPagination,
@@ -156,18 +158,38 @@ export function ClinicalPatientChart({
   onNotice,
 }: ClinicalPatientChartProps) {
   const [reloadSeq, setReloadSeq] = useState(0)
-  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(
+  const [selected, setSelected] = useState<ReturnType<typeof selection> | null>(
     null
   )
+  const selectedSessionId = selected?.sessionId
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [profile, setProfile] = useState<PatientProfile | null>(null)
-  const [assessmentStatus, setAssessmentStatus] = useState<
-    "loading" | "error" | "ready"
-  >("loading")
-  const [assessment, setAssessment] = useState<PatientAssessment | null>(null)
-  const [waveforms, setWaveforms] = useState<WaveformPayload | null>(null)
-  const [reviewAudit, setReviewAudit] = useState<ReviewAuditItem[]>([])
+  const measurement =
+    profile?.sessionHistory.find(
+      (item) =>
+        item.sessionId === selectedSessionId &&
+        item.sessionCode === selected?.sessionCode
+    ) ?? null
+  const {
+    assessment,
+    assessmentStatus,
+    waveforms,
+    waveformStatus,
+    reviewAudit,
+  } = useMeasurementDetails({
+    token,
+    role,
+    measurement,
+    patientCode: profile?.patient.patientCode ?? "",
+    latest: !!measurement && measurement === profile?.sessionHistory[0],
+    reloadSeq,
+    onAuthExpired,
+  })
+  const report =
+    profile && measurement
+      ? measurementReport(measurement, profile, assessment)
+      : null
   const [copiedField, setCopiedField] = useState<"code" | "device" | null>(null)
   const copyTimerRef = useRef<number | null>(null)
   const bannerRef = useRef<HTMLElement | null>(null)
@@ -190,7 +212,6 @@ export function ClinicalPatientChart({
     pageSize: ORDER_PAGE_SIZE,
     onAuthExpired,
   })
-  const [printTime, setPrintTime] = useState("")
 
   const [drawerOpen, setDrawerOpen] = useState(Boolean(initialView?.drawerMode))
   const [drawerMode, setDrawerMode] = useState<WorkspaceMode>(
@@ -207,16 +228,15 @@ export function ClinicalPatientChart({
     }
   }, [])
 
+  const clipCount =
+    waveformStatus === "missing"
+      ? 0
+      : waveformStatus === "unverified"
+        ? null
+        : (waveforms?.clips.length ?? assessment?.waveformClipCount ?? null)
   useEffect(() => {
-    const handleBeforePrint = () =>
-      onSectionChange("summary", { replace: true })
-    window.addEventListener("beforeprint", handleBeforePrint)
-    return () => window.removeEventListener("beforeprint", handleBeforePrint)
-  }, [onSectionChange])
-
-  useEffect(() => {
-    onWaveformCountChange?.(assessment?.waveformClipCount ?? null)
-  }, [assessment?.waveformClipCount, onWaveformCountChange])
+    onWaveformCountChange?.(clipCount)
+  }, [clipCount, onWaveformCountChange])
 
   useEffect(() => {
     return () => onWaveformCountChange?.(null)
@@ -244,15 +264,16 @@ export function ClinicalPatientChart({
       return
     }
     onBannerCompactChange?.({
+      patientId: profile.patient.patientId,
       maskedName: profile.patient.maskedName,
       patientCode: profile.patient.patientCode,
-      currentGrade: profile.patient.currentGrade,
-      gradeVariant: gradeBadgeVariant(profile.patient.currentGrade),
+      recordCode: measurement ? recordCode(measurement) : "",
       highRisk: Boolean(assessment?.silentAspirationFlag),
     })
   }, [
     assessment?.silentAspirationFlag,
     bannerOffscreen,
+    measurement,
     onBannerCompactChange,
     profile,
   ])
@@ -267,6 +288,18 @@ export function ClinicalPatientChart({
     void fetchPatientProfile(token, patientId)
       .then((next) => {
         if (cancelled) return
+        if (
+          patientSummary &&
+          (patientSummary.patientId !== next.patient.patientId ||
+            patientSummary.patientCode !== next.patient.patientCode)
+        ) {
+          throw new Error(translate("患者档案编号不一致，请重新打开病历。"))
+        }
+        // Pin the first verified selection. A queue refresh must not silently
+        // substitute a newer record, even when the selected row disappears.
+        const first = next.sessionHistory[0]
+        if (!next.historyUnverified && first)
+          setSelected((current) => current ?? selection(first))
         setProfile(next)
         setError(null)
       })
@@ -290,56 +323,6 @@ export function ClinicalPatientChart({
       cancelled = true
     }
   }, [onAuthExpired, patientId, patientSummary, reloadSeq, token])
-
-  useEffect(() => {
-    let cancelled = false
-    const professional = isProfessionalReviewer(role)
-    void (async () => {
-      try {
-        const nextAssessment = await fetchPatientAssessment(
-          token,
-          patientId,
-          professional ? selectedSessionId : null
-        )
-        if (cancelled) return
-        const targetSessionId =
-          selectedSessionId ?? nextAssessment?.sessionId ?? null
-        let nextWaveforms: WaveformPayload | null = null
-        let nextAudit: ReviewAuditItem[] = []
-        if (targetSessionId) {
-          const [wf, auditList] = await Promise.all([
-            fetchSessionWaveforms(token, targetSessionId, professional),
-            fetchReviewAudit(token, targetSessionId, professional).catch(
-              (reason) => {
-                if (reason instanceof AuthExpiredError) throw reason
-                return [] as ReviewAuditItem[]
-              }
-            ),
-          ])
-          if (cancelled) return
-          nextWaveforms = wf
-          nextAudit = auditList
-        }
-        setAssessment(nextAssessment)
-        setWaveforms(nextWaveforms)
-        setReviewAudit(nextAudit)
-        setAssessmentStatus("ready")
-      } catch (reason) {
-        if (cancelled) return
-        if (reason instanceof AuthExpiredError) {
-          onAuthExpired(reason.message)
-          return
-        }
-        setAssessment(null)
-        setReviewAudit([])
-        setWaveforms(null)
-        setAssessmentStatus("error")
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [onAuthExpired, patientId, reloadSeq, role, selectedSessionId, token])
 
   function copyValue(field: "code" | "device", value: string) {
     if (!value) return
@@ -413,6 +396,8 @@ export function ClinicalPatientChart({
     onDirtyChange(false)
     setDrawerDirty(false)
     onNotice(message)
+    // Surface the updated follow-up date after a prescription is saved.
+    if (drawerMode === "prescription") setDetailsOpen(true)
     if (drawerMode === "ticket") {
       setDrawerOpen(false)
       setActiveTicket(null)
@@ -421,24 +406,23 @@ export function ClinicalPatientChart({
     setReloadSeq((seq) => seq + 1)
   }
 
-  function handlePrint() {
-    onSectionChange("summary", { replace: true })
-    setPrintTime(
-      new Date().toLocaleString("zh-CN", {
-        timeZone: "Asia/Shanghai",
-        hour12: false,
-      })
+  function selectMeasurement(sessionId: number) {
+    const row = profile?.sessionHistory.find(
+      (item) => item.sessionId === sessionId
     )
-    window.setTimeout(() => window.print(), 50)
+    if (!row) return
+    setSelected(selection(row))
+    window.scrollTo({ top: 0, behavior: "instant" })
   }
 
   if (loading && !profile) {
     return (
       <Card>
+        <MeasurementPrint patientCode="" report={null} />
         <CardPanel className="flex items-center gap-3 py-10">
           <Spinner className="size-5 text-primary" />
           <span className="text-sm text-muted-foreground">
-            {translate("正在载入患者全景临床档案与评估摘要...")}
+            {translate("正在读取测量记录…")}
           </span>
         </CardPanel>
       </Card>
@@ -448,6 +432,7 @@ export function ClinicalPatientChart({
   if (error && !profile) {
     return (
       <Card>
+        <MeasurementPrint patientCode="" report={null} />
         <CardPanel className="space-y-4 py-8">
           <p className="text-sm font-medium text-destructive-foreground">
             {error}
@@ -536,48 +521,60 @@ export function ClinicalPatientChart({
     { mode: "queue", label: translate("查房患者列表"), icon: Users },
   ]
 
+  const mobileTools = (
+    <div className="grid grid-cols-2 gap-2 md:hidden [&_button]:h-auto [&_button]:min-h-9 [&_button]:min-w-0 [&_button]:py-1 [&_button]:text-xs [&_button]:whitespace-normal">
+      <Button
+        onClick={() => toggleWorkspace("wst")}
+        size="sm"
+        variant="outline"
+      >
+        <ClipboardCheck />
+        {translate("录量表")}
+      </Button>
+      <Button
+        onClick={() => toggleWorkspace("prescription")}
+        size="sm"
+        variant="outline"
+      >
+        <Pill />
+        {translate("开处方")}
+      </Button>
+      <Button
+        onClick={() => toggleWorkspace("queue")}
+        size="sm"
+        variant="outline"
+      >
+        <Users />
+        {translate("查房队列")}
+      </Button>
+      {(openTicket || tickets.length > 0) && (
+        <Button
+          onClick={() =>
+            toggleWorkspace("ticket", {
+              ticket: openTicket ?? tickets[0],
+            })
+          }
+          size="sm"
+          variant={openTicket ? "default" : "outline"}
+        >
+          <Ticket />
+          {openTicket ? translate("回访工单") : translate("工单记录")}
+        </Button>
+      )}
+    </div>
+  )
+
   return (
     <div className="flex flex-col gap-4 md:flex-row md:items-start">
       <div className="min-w-0 flex-1 space-y-4">
-        <div className="hidden border-b-2 border-foreground/70 pb-2 print:block">
-          <h1 className="text-xl font-semibold">
-            {translate("咽安护吞咽功能评估单")}
-          </h1>
-          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">
-            <span>
-              {translate("患者编号：{{patientCode}}", {
-                patientCode: p.patientCode,
-              })}
-            </span>
-            <span>
-              {translate("性别 / 年龄：{{gender}}/ {{v}}", {
-                gender: translate(p.gender),
-                v: formatAge(p.age),
-              })}
-            </span>
-            <span>
-              {translate("诊断：{{diagnosis}}", {
-                diagnosis: translate(p.diagnosis),
-              })}
-            </span>
-            <span>
-              {translate("打印人：{{printedBy}}", { printedBy: printedBy })}
-            </span>
-            <span>{translate("打印时间：{{v}}", { v: printTime || "—" })}</span>
-          </div>
-          <p className="mt-1 text-[11px]">
-            {translate(
-              "本报告仅供临床复核参考，不作为诊断依据；疑似异常建议结合 VFSS / FEES 复核。"
-            )}
-          </p>
-        </div>
+        <MeasurementPrint patientCode={p.patientCode} report={report} />
         <section
           ref={bannerRef}
           aria-label={translate("患者信息条")}
           className="@container rounded-xl border bg-card px-4 py-3 shadow-xs print:hidden"
         >
-          <div className="flex flex-wrap items-start justify-between gap-3 @2xl:flex-nowrap">
-            <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 @2xl:flex-nowrap">
+            <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-2.5">
               <Button
                 className={
                   hasSidebar ? "hidden" : "col-span-2 -ms-2 justify-self-start"
@@ -589,17 +586,22 @@ export function ClinicalPatientChart({
                 <ArrowLeft />
                 {backLabel}
               </Button>
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">
-                {p.maskedName.slice(0, 1) || translate("患")}
+              <span
+                aria-hidden
+                className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-semibold text-primary"
+              >
+                {p.maskedName === translate("受试者")
+                  ? p.patientCode.slice(0, 1)
+                  : p.maskedName.slice(0, 1) || translate("患")}
               </span>
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <h2 className="text-base font-semibold tracking-tight">
+                  <h2 className="text-base font-semibold tracking-tight [overflow-wrap:anywhere]">
                     {p.maskedName}
                   </h2>
                   <button
                     aria-label={translate("复制患者编号")}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-sm border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-accent"
+                    className="inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-sm border bg-background px-1.5 py-0.5 font-mono text-xs [overflow-wrap:anywhere] text-foreground transition-colors hover:bg-accent"
                     onClick={() => copyValue("code", p.patientCode)}
                     title={translate("点击复制患者编号")}
                     type="button"
@@ -611,21 +613,34 @@ export function ClinicalPatientChart({
                       <Copy className="size-3 text-muted-foreground" />
                     )}
                   </button>
-                  <span className="text-xs text-muted-foreground">
-                    {translate(p.gender)} · {formatAge(p.age)}
-                  </span>
-                  <Badge variant={gradeBadgeVariant(p.currentGrade)}>
-                    {translate("{{currentGrade}}级", {
-                      currentGrade: p.currentGrade,
-                    })}
-                  </Badge>
-                  {p.currentFois != null && (
-                    <Badge variant="secondary">
-                      {translate("FOIS {{currentFois}}级", {
-                        currentFois: p.currentFois,
-                      })}
-                    </Badge>
+                  {detailsOpen && (p.gender !== "—" || p.age != null) && (
+                    <span className="text-xs text-muted-foreground">
+                      {[
+                        p.gender !== "—" && translate(p.gender),
+                        p.age != null && formatAge(p.age),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
                   )}
+                  {detailsOpen &&
+                    measurement === profile.sessionHistory[0] &&
+                    p.currentGrade !== "—" && (
+                      <Badge variant={gradeBadgeVariant(p.currentGrade)}>
+                        {translate("{{currentGrade}}级", {
+                          currentGrade: p.currentGrade,
+                        })}
+                      </Badge>
+                    )}
+                  {detailsOpen &&
+                    measurement === profile.sessionHistory[0] &&
+                    p.currentFois != null && (
+                      <Badge variant="secondary">
+                        {translate("FOIS {{currentFois}}级", {
+                          currentFois: p.currentFois,
+                        })}
+                      </Badge>
+                    )}
                   {assessment?.silentAspirationFlag && (
                     <Badge
                       onClick={() => onSectionChange("waveforms")}
@@ -637,117 +652,72 @@ export function ClinicalPatientChart({
                     </Badge>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                  {activeRx ? (
-                    <Badge
-                      className="h-auto max-w-full whitespace-normal sm:h-auto"
-                      size="sm"
-                      variant="info"
-                    >
-                      {translate("{{iddsiLiquid}}· 单口 ≤{{bolusLimitMl}}mL", {
-                        iddsiLiquid: translate(activeRx.iddsiLiquid),
-                        bolusLimitMl: activeRx.bolusLimitMl,
-                      })}
-                    </Badge>
-                  ) : (
-                    <Badge
-                      onClick={() => toggleWorkspace("prescription")}
-                      render={<button type="button" />}
-                      size="sm"
-                      title={translate("点击签发 IDDSI 处方")}
-                      variant="warning"
-                    >
-                      {translate("尚无有效 IDDSI 处方")}
-                    </Badge>
-                  )}
-                  <span className="truncate">
-                    {translate("{{diagnosis}}· 设备", {
-                      diagnosis: translate(p.diagnosis),
-                    })}
-                    {p.deviceSn || translate("未绑定")}
-                  </span>
-                  {followup && (
-                    <span className="inline-flex flex-wrap items-center gap-1 text-primary tabular-nums">
-                      <span className="inline-flex items-center gap-1">
-                        <CalendarDays className="size-3.5 shrink-0" />
-                        {translate("复诊计划")} ·
-                      </span>
-                      {followup.date ? (
-                        <span>
-                          {followup.date}{" "}
-                          {followup.time || translate("时间未定")} (
-                          {translate("北京时间")})
-                        </span>
-                      ) : (
-                        translate("待核对")
-                      )}
+                {detailsOpen && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    {activeRx ? (
+                      <Badge
+                        className="h-auto max-w-full whitespace-normal sm:h-auto"
+                        size="sm"
+                        variant="info"
+                      >
+                        {translate(
+                          "{{iddsiLiquid}}· 单口 ≤{{bolusLimitMl}}mL",
+                          {
+                            iddsiLiquid: translate(activeRx.iddsiLiquid),
+                            bolusLimitMl: activeRx.bolusLimitMl,
+                          }
+                        )}
+                      </Badge>
+                    ) : (
+                      <Badge
+                        onClick={() => toggleWorkspace("prescription")}
+                        render={<button type="button" />}
+                        size="sm"
+                        title={translate("点击签发 IDDSI 处方")}
+                        variant="warning"
+                      >
+                        {translate("尚无有效 IDDSI 处方")}
+                      </Badge>
+                    )}
+                    <span className="truncate">
+                      {p.diagnosis !== "—"
+                        ? translate("{{diagnosis}}· 设备", {
+                            diagnosis: translate(p.diagnosis),
+                          })
+                        : translate("设备")}
+                      {p.deviceSn || translate("未绑定")}
                     </span>
-                  )}
-                </div>
+                    {followup && (
+                      <span className="inline-flex flex-wrap items-center gap-1 text-primary tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <CalendarDays className="size-3.5 shrink-0" />
+                          {translate("复诊计划")} ·
+                        </span>
+                        {followup.date ? (
+                          <span>
+                            {followup.date}{" "}
+                            {followup.time || translate("时间未定")} (
+                            {translate("北京时间")})
+                          </span>
+                        ) : (
+                          translate("待核对")
+                        )}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="grid w-full min-w-0 grid-cols-2 gap-1.5 md:ms-auto md:flex md:w-auto md:flex-wrap md:items-center max-md:[&_button]:h-auto max-md:[&_button]:min-h-9 max-md:[&_button]:min-w-0 max-md:[&_button]:py-1 max-md:[&_button]:text-xs max-md:[&_button]:whitespace-normal">
-              <div className="contents md:hidden">
-                <Button
-                  onClick={() => toggleWorkspace("wst")}
-                  size="sm"
-                  variant="outline"
-                >
-                  <ClipboardCheck />
-                  {translate("录量表")}
-                </Button>
-                <Button
-                  onClick={() => toggleWorkspace("prescription")}
-                  size="sm"
-                  variant="outline"
-                >
-                  <Pill />
-                  {translate("开处方")}
-                </Button>
-                <Button
-                  className="md:hidden"
-                  onClick={() => toggleWorkspace("queue")}
-                  size="sm"
-                  variant="outline"
-                >
-                  <Users />
-                  {translate("查房队列")}
-                </Button>
-                {(openTicket || tickets.length > 0) && (
-                  <Button
-                    onClick={() =>
-                      toggleWorkspace("ticket", {
-                        ticket: openTicket ?? tickets[0],
-                      })
-                    }
-                    size="sm"
-                    variant={openTicket ? "default" : "outline"}
-                  >
-                    <Ticket />
-                    {openTicket ? translate("回访工单") : translate("工单记录")}
-                  </Button>
-                )}
-              </div>
-              <Button
-                aria-expanded={detailsOpen}
-                onClick={() => setDetailsOpen((prev) => !prev)}
-                size="sm"
-                variant="ghost"
-              >
-                {detailsOpen ? translate("收起详情") : translate("显示更多")}
-                {detailsOpen ? <ChevronUp /> : <ChevronDown />}
-              </Button>
-              <Button
-                className="print:hidden"
-                onClick={handlePrint}
-                size="sm"
-                variant="outline"
-              >
-                <Printer />
-                {translate("打印评估单")}
-              </Button>
-            </div>
+            <Button
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen((prev) => !prev)}
+              size="sm"
+              variant="ghost"
+            >
+              {detailsOpen ? translate("收起详情") : translate("显示更多")}
+              {detailsOpen ? <ChevronUp /> : <ChevronDown />}
+            </Button>
           </div>
           {detailsOpen && (
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-2.5 text-[11px] text-muted-foreground">
@@ -795,7 +765,7 @@ export function ClinicalPatientChart({
                   </span>
                   <span>
                     {translate("复核状态：{{aiReviewBadge}}", {
-                      aiReviewBadge: translate(assessment.aiReviewBadge),
+                      aiReviewBadge: report?.review ?? "—",
                     })}
                   </span>
                 </>
@@ -823,41 +793,6 @@ export function ClinicalPatientChart({
             >
               {translate("切回所选诊区队列")}
             </Button>
-          </div>
-        )}
-
-        {selectedSessionId !== null && (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/6 px-3.5 py-2 text-xs text-foreground"
-            role="status"
-          >
-            <span className="flex items-center gap-2">
-              <History className="size-4 shrink-0 text-primary" />
-              {translate("正在查阅历史监测会话{{v}}", { v: " " })}
-              <span className="font-mono font-semibold">
-                {waveforms?.sessionCode ?? `#${selectedSessionId}`}
-              </span>
-              {!isProfessionalReviewer(role) &&
-                "（当前账号显示历史四通道波形，客观摘要仍保留最新会话）"}
-            </span>
-            <div className="flex items-center gap-1.5">
-              {section !== "waveforms" && (
-                <Button
-                  onClick={() => onSectionChange("waveforms")}
-                  size="xs"
-                  variant="outline"
-                >
-                  {translate("查看四通道示波")}
-                </Button>
-              )}
-              <Button
-                onClick={() => setSelectedSessionId(null)}
-                size="xs"
-                variant="outline"
-              >
-                {translate("返回最新会话")}
-              </Button>
-            </div>
           </div>
         )}
 
@@ -889,6 +824,13 @@ export function ClinicalPatientChart({
         <div className="@container min-w-0 flex-1 space-y-4">
           {section === "summary" && (
             <>
+              <MeasurementPanel
+                profile={profile}
+                report={report}
+                onSelect={selectMeasurement}
+                onProfessional={() => onSectionChange("waveforms")}
+              />
+              {mobileTools}
               {profile.todayCheckin && (
                 <ClinicalHomeCheckin
                   key={profile.todayCheckin.day}
@@ -906,17 +848,19 @@ export function ClinicalPatientChart({
                   <Spinner />
                   {translate("正在读取监测会话…")}
                 </p>
-              ) : assessmentStatus === "error" ? (
+              ) : assessmentStatus === "error" ||
+                assessmentStatus === "unverified" ? (
                 <div
                   className="flex flex-wrap items-center gap-2 text-sm"
                   role="status"
                 >
-                  {translate("监测会话暂不可用。")}
+                  {assessmentStatus === "unverified"
+                    ? translate("无法确认评估与本次测量的归属，已隐藏评估。")
+                    : translate("监测会话暂不可用。")}
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      setAssessmentStatus("loading")
                       setReloadSeq((seq) => seq + 1)
                     }}
                   >
@@ -924,20 +868,9 @@ export function ClinicalPatientChart({
                     {translate("重试")}
                   </Button>
                 </div>
-              ) : !assessment ? (
-                <Card>
-                  <CardPanel className="space-y-3 py-8 text-center">
-                    <p className="text-sm font-medium">
-                      {translate("该患者暂无上位机客观监测会话")}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {translate(
-                        "可直接使用右侧工作区录入床旁 WST / V-VST 量表或签发 IDDSI 饮食处方。"
-                      )}
-                    </p>
-                  </CardPanel>
-                </Card>
-              ) : (
+              ) : !assessment ||
+                !measurement ||
+                !hasMeasurement(measurement) ? null : (
                 <>
                   <Card>
                     <CardPanel className="space-y-3">
@@ -948,7 +881,7 @@ export function ClinicalPatientChart({
                             {translate("客观评估前置结论")}
                           </h3>
                           <Badge variant="outline">
-                            {translate(assessment.aiReviewBadge)}
+                            {translate(assessment.aiReviewBadge || "—")}
                           </Badge>
                           {assessment.finalReport && (
                             <Badge variant="success">
@@ -978,16 +911,18 @@ export function ClinicalPatientChart({
                         </div>
                       </div>
                       <p className="text-sm font-medium text-foreground">
-                        {assessment.suspectedCount > 0
-                          ? translate(
-                              "疑似吞咽异常 {{count}} 次，建议结合 VFSS/FEES 复核。",
-                              {
-                                count: assessment.suspectedCount,
-                              }
-                            )
-                          : translate(
-                              "当前无疑似事件标记，建议结合 VFSS/FEES 复核。"
-                            )}
+                        {assessment.suspectedCount == null
+                          ? "—"
+                          : assessment.suspectedCount > 0
+                            ? translate(
+                                "疑似吞咽异常 {{count}} 次，建议结合 VFSS/FEES 复核。",
+                                {
+                                  count: assessment.suspectedCount,
+                                }
+                              )
+                            : translate(
+                                "当前无疑似事件标记，建议结合 VFSS/FEES 复核。"
+                              )}
                       </p>
                       <p className="text-[11px] leading-5 text-muted-foreground">
                         {translate(
@@ -1060,7 +995,7 @@ export function ClinicalPatientChart({
                             variant="outline"
                           >
                             {translate("精读 {{waveformClipCount}}条切片", {
-                              waveformClipCount: assessment.waveformClipCount,
+                              waveformClipCount: clipCount ?? "—",
                             })}
                           </Button>
                         </div>
@@ -1070,7 +1005,7 @@ export function ClinicalPatientChart({
                               {translate("总吞咽")}
                             </p>
                             <p className="mt-1 font-mono text-base font-semibold">
-                              {assessment.totalSwallows}
+                              {assessment.totalSwallows ?? "—"}
                             </p>
                           </div>
                           <div className="rounded-lg border bg-muted/25 p-2.5">
@@ -1078,7 +1013,7 @@ export function ClinicalPatientChart({
                               {translate("疑似事件")}
                             </p>
                             <p className="mt-1 font-mono text-base font-semibold">
-                              {assessment.suspectedCount}
+                              {assessment.suspectedCount ?? "—"}
                             </p>
                           </div>
                           <div className="rounded-lg border bg-muted/25 p-2.5">
@@ -1217,59 +1152,101 @@ export function ClinicalPatientChart({
                   </div>
                 </>
               )}
-
-              <ClinicalSessionHistoryCard
-                activeSessionId={
-                  waveforms?.sessionId ?? assessment?.sessionId ?? null
-                }
-                onSelectSession={(nextSessionId) => {
-                  const latestId = profile.sessionHistory[0]?.sessionId ?? null
-                  setSelectedSessionId(
-                    nextSessionId === latestId ? null : nextSessionId
-                  )
-                  if (!isProfessionalReviewer(role)) {
-                    onSectionChange("waveforms")
-                  } else {
-                    window.scrollTo({ top: 0, behavior: "smooth" })
-                  }
-                }}
-                sessions={profile.sessionHistory}
-              />
             </>
           )}
 
           {section === "waveforms" && (
             <>
+              <ProfessionalHeading
+                key={measurement?.sessionId}
+                clips={waveforms?.clips ?? []}
+                patientCode={p.patientCode}
+                report={report}
+                onReturn={() => onSectionChange("summary")}
+              />
               {waveforms ? (
-                <ClinicalWaveformCanvas
-                  key={waveforms.sessionId}
-                  auditEntries={reviewAudit}
-                  canFinalize={isProfessionalReviewer(role)}
-                  canReview={canReviewWaveform(role)}
-                  finalReport={assessment?.finalReport ?? null}
-                  finalized={Boolean(
-                    assessment?.finalReport &&
-                    assessment.finalReport.sessionId === waveforms.sessionId
-                  )}
-                  onAuthExpired={onAuthExpired}
-                  onError={(msg) => onNotice(msg, "error")}
-                  onReviewed={(message) => {
-                    onNotice(message)
-                    setReloadSeq((seq) => seq + 1)
-                  }}
-                  token={token}
-                  waveforms={waveforms}
-                />
+                <div data-measurement-waveforms="" className="min-w-0">
+                  {isProfessionalReviewer(role) &&
+                    !assessment &&
+                    assessmentStatus !== "loading" && (
+                      <p
+                        className="mb-2 text-xs text-muted-foreground"
+                        role="status"
+                      >
+                        {assessmentStatus === "missing"
+                          ? translate("本次未附评估单，波形仅供查看。")
+                          : translate("无法核实本次评估状态，波形仅供查看。")}
+                      </p>
+                    )}
+                  <ClinicalWaveformCanvas
+                    key={`${patientId}-${waveforms.sessionId}-${waveforms.recomputeVersion}`}
+                    auditEntries={reviewAudit}
+                    canFinalize={!!assessment && isProfessionalReviewer(role)}
+                    canReview={
+                      canReviewWaveform(role) &&
+                      (!!assessment ||
+                        // An admin can review a verified clip but cannot query a historical assessment.
+                        (role === "admin" &&
+                          measurement !== profile.sessionHistory[0]))
+                    }
+                    finalReport={assessment?.finalReport ?? null}
+                    finalized={Boolean(
+                      assessment?.finalReport &&
+                      assessment.finalReport.sessionId === waveforms.sessionId
+                    )}
+                    onAuthExpired={onAuthExpired}
+                    onError={(msg) => onNotice(msg, "error")}
+                    onReviewed={(message) => {
+                      onNotice(message)
+                      setReloadSeq((seq) => seq + 1)
+                    }}
+                    token={token}
+                    waveforms={waveforms}
+                  />
+                </div>
               ) : (
                 <Card>
                   <CardPanel className="py-10 text-center text-sm text-muted-foreground">
-                    {translate("暂无可加载的四通道波形会话。")}
+                    <div role="status" className="space-y-3">
+                      {!report
+                        ? translate(
+                            "无法确认所选记录，请从测量记录中重新选择。"
+                          )
+                        : waveformStatus === "loading"
+                          ? translate("正在读取本次波形…")
+                          : waveformStatus === "error"
+                            ? translate("波形加载失败，文字报告仍可查看。")
+                            : waveformStatus === "unverified"
+                              ? translate(
+                                  "无法确认波形与本次测量的归属，已隐藏波形。"
+                                )
+                              : waveformStatus === "incomplete"
+                                ? translate(
+                                    "本次波形的四通道数据不完整，暂无法显示。"
+                                  )
+                                : translate("本次未提供波形")}
+                      {report &&
+                        (waveformStatus === "error" ||
+                          waveformStatus === "unverified") && (
+                          <div>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setReloadSeq((seq) => seq + 1)}
+                            >
+                              <RefreshCw />
+                              {translate("重试")}
+                            </Button>
+                          </div>
+                        )}
+                    </div>
                   </CardPanel>
                 </Card>
               )}
             </>
           )}
 
+          {section !== "summary" && mobileTools}
           {section === "scales" && (
             <Card>
               <CardPanel className="space-y-4">

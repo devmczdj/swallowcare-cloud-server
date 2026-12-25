@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
+@import "./components/measurement-report.css";
 
 @custom-variant dark (&:is(.dark *));
 

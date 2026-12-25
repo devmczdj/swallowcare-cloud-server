@@ -1,0 +1,199 @@
+[data-comparison] {
+  container-type: inline-size;
+}
+.measure-table {
+  border-collapse: collapse;
+}
+.measure-table :is(td, th) {
+  padding: 0.72rem 0.55rem;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.measure-table th:first-child {
+  width: 32%;
+  text-align: left;
+}
+.measure-table th {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  font-weight: 500;
+}
+.measure-table thead th {
+  background: var(--muted);
+  vertical-align: top;
+}
+.measure-table thead th:first-child {
+  border-radius: 8px 0 0 8px;
+  vertical-align: middle;
+}
+.measure-table thead th:last-child {
+  border-radius: 0 8px 8px 0;
+}
+.measure-table thead span {
+  display: block;
+  color: var(--muted-foreground);
+  margin-top: 0.2rem;
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+.measure-table tbody tr {
+  border-bottom: 1px solid var(--border);
+}
+.measure-table td {
+  font-size: 1.05rem;
+  line-height: 1.35;
+}
+.measure-table td:nth-child(2) {
+  font-weight: 600;
+}
+.measure-table td:last-child {
+  color: var(--primary);
+  font-weight: 600;
+}
+@container (width < 415px) {
+  .measure-table :is(th, td) {
+    padding: 0.6rem 0.22rem;
+  }
+  .measure-table th:first-child {
+    width: 28%;
+  }
+  .measure-table th {
+    font-size: 0.75rem;
+  }
+  .measure-table thead span {
+    font-size: 0.68rem;
+  }
+  .measure-table td {
+    font-size: 0.94rem;
+  }
+}
+[data-measurement-print] {
+  display: none;
+}
+@container (width >= 460px) {
+  .measure-single {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@page measurement {
+  size: A4;
+  margin: 17mm 17mm 18mm;
+}
+@media print {
+  body:has(> [data-measurement-print]) > :not([data-measurement-print]) {
+    display: none !important;
+  }
+  body:has(> [data-measurement-print]) {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    margin: 0;
+  }
+  [data-measurement-print] {
+    display: block;
+    page: measurement;
+    color: #1e3138;
+    background: white;
+    --foreground: #1e3138;
+    --muted-foreground: #485b61;
+    --primary: #163b48;
+    --border: #bac8cc;
+    --muted: #eff3f4;
+    font-size: 11pt;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  [data-measurement-print] header {
+    border-bottom: 2pt solid #274955;
+    padding-bottom: 4mm;
+  }
+  [data-measurement-print] header div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 2mm;
+    font-size: 10pt;
+    color: #2e535e;
+  }
+  [data-measurement-print] header span {
+    font-weight: 700;
+  }
+  [data-measurement-print] h1 {
+    font-size: 21pt;
+    margin-top: 6mm;
+    font-weight: 650;
+  }
+  [data-measurement-print] h2 {
+    font-size: 12pt;
+    font-weight: 650;
+    margin: 7mm 0 2mm;
+    break-after: avoid;
+  }
+  [data-measurement-print] .measure-info {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3mm 6mm;
+    padding: 5mm 0;
+    border-bottom: 1px solid #bac8cc;
+  }
+  [data-measurement-print] .measure-info dt {
+    font-size: 9pt;
+    color: #485b61;
+  }
+  [data-measurement-print] .measure-info dd {
+    font-size: 10.5pt;
+    font-weight: 550;
+  }
+  [data-measurement-print] p {
+    orphans: 2;
+    widows: 2;
+  }
+  [data-measurement-print] [data-comparison] {
+    break-inside: avoid;
+    container-type: normal;
+  }
+  [data-measurement-print] .measure-table {
+    font-size: 11pt;
+  }
+  [data-measurement-print] .measure-table th {
+    font-size: 10pt;
+  }
+  [data-measurement-print] footer {
+    margin-top: 9mm;
+    border-top: 1px solid #bac8cc;
+    padding-top: 4mm;
+    font-size: 9pt;
+    break-inside: avoid;
+    color: #485b61;
+  }
+}
+
+/* Wrap the existing viewer's metadata and actions independently of the chart.
+   The trace retains its own horizontal scroll area for narrow screens. */
+[data-measurement-waveforms] [data-slot="card-panel"] div:has(> h3) {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+[data-measurement-waveforms] :is([data-slot="badge"], [data-slot="button"]) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  height: auto;
+  min-height: 1.5rem;
+}
+[data-measurement-waveforms] [data-slot="button"] {
+  min-height: 2rem;
+  padding-block: 0.35rem;
+}
+[data-measurement-waveforms] [data-slot="card-panel"] {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+@container (width < 510px) {
+  [data-measurement-waveforms] [data-slot="card-panel"] {
+    padding: 1rem;
+  }
+}

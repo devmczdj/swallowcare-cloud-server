@@ -1,3 +1,10 @@
+import {
+  measurementCount,
+  readMeasurementHistory,
+  verifyMeasurement,
+  type MeasurementIdentity,
+  type MeasurementHistory,
+} from "./measurement-report.ts"
 import { normalizeFollowup, validDay, type FollowupPlan } from "./followups.ts"
 import {
   readHomeAdherence,
@@ -130,15 +137,15 @@ export type PatientAssessment = {
   aiReviewBadge: string
   conclusionHeadline: string
   biomarkers: BiomarkerItem[]
-  totalSwallows: number
-  validCount: number
-  rawSuspectedCount: number
-  suspectedCount: number
+  totalSwallows: number | null
+  validCount: number | null
+  rawSuspectedCount: number | null
+  suspectedCount: number | null
   smoothRatePct: number | null
   qualityGate: QualityGate
   pdfArchive: { filename: string; status: string; description: string } | null
   finalReport: FinalReportInfo | null
-  waveformClipCount: number
+  waveformClipCount: number | null
   hasActivePrescription: boolean
   recommendedPrescriptionPreview: {
     iddsiLiquid: string
@@ -226,22 +233,7 @@ export type PrescriptionHistoryItem = {
   createdAt: string
 }
 
-export type SessionHistoryItem = {
-  sessionId: number
-  sessionCode: string
-  mealLabel: string
-  startedAt: string
-  swallowGrade: string
-  safetyScore: number | null
-  smoothRatePct: number | null
-  totalSwallows: number
-  suspectedCount: number
-  latencyMs: number | null
-  wetVoiceHfr: number | null
-  isSimulated: boolean
-  dataOrigin: string
-  watermarkLabel: string
-}
+export type { SessionHistoryItem } from "./measurement-report.ts"
 
 export type ClinicalLocationOption = {
   id: string
@@ -259,7 +251,7 @@ export type PaginationSlice<T> = {
   total: number
 }
 
-export type PatientProfile = {
+export type PatientProfile = MeasurementHistory & {
   patient: {
     patientId: number
     patientCode: string
@@ -281,7 +273,6 @@ export type PatientProfile = {
   todayCheckin: HomeCheckin | null
   homeAdherence: ReturnType<typeof readHomeAdherence>
   prescriptionHistory: PrescriptionHistoryItem[]
-  sessionHistory: SessionHistoryItem[]
 }
 
 export type MdtTicketItem = {
@@ -1235,7 +1226,8 @@ export async function fetchTriage(token: string): Promise<TriagePayload> {
 export async function fetchPatientAssessment(
   token: string,
   patientId: number,
-  sessionId?: number | null
+  sessionId?: number | null,
+  expected?: MeasurementIdentity
 ): Promise<PatientAssessment | null> {
   const url =
     sessionId != null
@@ -1248,6 +1240,7 @@ export async function fetchPatientAssessment(
   })
   if (payload === null) return null
   if (!isRecord(payload)) throw new Error(translate("患者评估数据格式不正确。"))
+  if (expected) verifyMeasurement(payload, expected)
   const qualityRaw = isRecord(payload.quality_gate) ? payload.quality_gate : {}
   const pdfRaw = isRecord(payload.pdf_archive) ? payload.pdf_archive : null
   const finalRaw = isRecord(payload.final_report) ? payload.final_report : null
@@ -1277,7 +1270,7 @@ export async function fetchPatientAssessment(
     serverReceivedAt: formatBeijingDateTime(
       text(payload.server_received_at, "—")
     ),
-    aiReviewBadge: text(payload.ai_review_badge, translate("待复核")),
+    aiReviewBadge: text(payload.ai_review_badge),
     conclusionHeadline: text(payload.conclusion_headline),
     biomarkers: biomarkersRaw.filter(isRecord).map((item) => ({
       key: text(item.key),
@@ -1287,10 +1280,10 @@ export async function fetchPatientAssessment(
       normalRule: text(item.normal_rule),
       abnormal: typeof item.abnormal === "boolean" ? item.abnormal : null,
     })),
-    totalSwallows: Math.round(number(payload.total_swallows)),
-    validCount: Math.round(number(payload.valid_count)),
-    rawSuspectedCount: Math.round(number(payload.raw_suspected_count)),
-    suspectedCount: Math.round(number(payload.suspected_count)),
+    totalSwallows: measurementCount(payload.total_swallows),
+    validCount: measurementCount(payload.valid_count),
+    rawSuspectedCount: measurementCount(payload.raw_suspected_count),
+    suspectedCount: measurementCount(payload.suspected_count),
     smoothRatePct: numberOrNull(payload.smooth_rate_pct),
     qualityGate: {
       maxImpedanceKohm: numberOrNull(qualityRaw.max_impedance_kohm),
@@ -1320,7 +1313,7 @@ export async function fetchPatientAssessment(
           filename: text(finalRaw.filename),
         }
       : null,
-    waveformClipCount: Math.round(number(payload.waveform_clip_count)),
+    waveformClipCount: measurementCount(payload.waveform_clip_count),
     hasActivePrescription: boolean(payload.has_active_prescription),
     recommendedPrescriptionPreview: rxPreviewRaw
       ? {
@@ -1370,14 +1363,11 @@ export async function fetchPatientProfile(
   const rxListRaw = Array.isArray(payload.prescription_history)
     ? payload.prescription_history
     : []
-  const sessionListRaw = Array.isArray(payload.session_history)
-    ? payload.session_history
-    : []
   return {
     patient: {
       patientId,
       patientCode: text(p.patient_code, `#${patientId}`),
-      maskedName: demoLabel(text(p.masked_name, translate("未登记"))),
+      maskedName: demoLabel(text(p.masked_name, translate("受试者"))),
       gender: text(p.gender, "—"),
       age: numberOrNull(p.age),
       diagnosis: text(p.diagnosis, "—"),
@@ -1404,22 +1394,12 @@ export async function fetchPatientProfile(
       isActive: boolean(rx.is_active),
       createdAt: formatBeijingDateTime(text(rx.created_at, "—")),
     })),
-    sessionHistory: sessionListRaw.filter(isRecord).map((row) => ({
-      sessionId: Math.round(number(row.session_id)),
-      sessionCode: text(row.session_code, "—"),
-      mealLabel: text(row.meal_label, translate("常规评估")),
-      startedAt: formatBeijingDateTime(text(row.started_at, "—")),
-      swallowGrade: text(row.swallow_grade, "—"),
-      safetyScore: numberOrNull(row.safety_score),
-      smoothRatePct: numberOrNull(row.smooth_rate_pct),
-      totalSwallows: Math.round(number(row.total_swallows)),
-      suspectedCount: Math.round(number(row.suspected_count)),
-      latencyMs: numberOrNull(row.latency_ms),
-      wetVoiceHfr: numberOrNull(row.wet_voice_hfr),
-      isSimulated: boolean(row.is_simulated),
-      dataOrigin: text(row.data_origin),
-      watermarkLabel: text(row.watermark_label),
-    })),
+    ...readMeasurementHistory(
+      payload.session_history,
+      patientId,
+      text(p.patient_code),
+      payload.session_history_complete
+    ),
   }
 }
 
@@ -1429,7 +1409,7 @@ function normalizeNumericChannels(raw: unknown): Record<string, number[]> {
   for (const [key, value] of Object.entries(raw)) {
     if (!Array.isArray(value)) continue
     out[key] = value.map((entry) =>
-      typeof entry === "number" ? entry : Number(entry)
+      typeof entry === "number" ? entry : Number.NaN
     )
   }
   return out
@@ -1438,19 +1418,22 @@ function normalizeNumericChannels(raw: unknown): Record<string, number[]> {
 export async function fetchSessionWaveforms(
   token: string,
   sessionId: number,
-  professional = false
-): Promise<WaveformPayload> {
+  professional = false,
+  expected?: MeasurementIdentity
+): Promise<WaveformPayload | null> {
   const payload = await requestJson(
     `/api/v1/hospital/sessions/${sessionId}/waveforms?professional=${professional ? "true" : "false"}`,
-    { token, cache: "no-store" }
+    { token, cache: "no-store", allowNotFound: true }
   )
+  if (payload === null) return null
   if (!isRecord(payload)) throw new Error(translate("波形数据格式不正确。"))
+  if (expected) verifyMeasurement(payload, expected)
   const specsRaw = Array.isArray(payload.channel_specs)
     ? payload.channel_specs
     : []
   const clipsRaw = Array.isArray(payload.clips) ? payload.clips : []
   return {
-    sessionId: Math.round(number(payload.session_id, sessionId)),
+    sessionId: Math.round(number(payload.session_id)),
     sessionCode: text(payload.session_code, "—"),
     maskedName: demoLabel(text(payload.masked_name, "—")),
     patientCode: text(payload.patient_code),
@@ -1478,7 +1461,7 @@ export async function fetchSessionWaveforms(
         triggerTimeLabel: text(clip.trigger_time_label, "—"),
         cursorSec: number(clip.cursor_sec, 2.5),
         windowSec: number(clip.window_sec, 5),
-        sampleRateHz: number(clip.sample_rate_hz, 50),
+        sampleRateHz: number(clip.sample_rate_hz, 0),
         peakPressureKpa: numberOrNull(clip.peak_pressure_kpa),
         aiCategory: text(clip.ai_category, "normal"),
         aiSummary: text(clip.ai_summary),

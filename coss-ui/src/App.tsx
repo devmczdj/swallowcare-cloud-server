@@ -423,7 +423,7 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
 
   useEffect(() => {
     const label = inPatientChart
-      ? translate("患者临床工作区")
+      ? translate("受试者详情")
       : VIEW_TITLES[activeView]
     document.title = translate("{{label}} · 咽安护", { label })
   }, [activeView, auth, inPatientChart])
@@ -598,6 +598,7 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
     )
     setPatientSection(initialView?.section ?? "summary")
     setChartWaveformCount(null)
+    setCompactPatient(null)
     setSelectedPatientId(patientId)
     navigate(fromFollowups ? "followups" : "triage", true)
   }
@@ -851,7 +852,9 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
                 >
                   <MenuIcon />
                 </Button>
-                {inPatientChart && compactPatient ? (
+                {inPatientChart &&
+                compactPatient &&
+                compactPatient.patientId === selectedPatientId ? (
                   <h1 className="min-w-0">
                     <button
                       aria-label={translate(
@@ -871,15 +874,11 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
                       <span className="shrink-0 font-mono text-xs font-normal text-muted-foreground">
                         {compactPatient.patientCode}
                       </span>
-                      <Badge
-                        className="hidden shrink-0 sm:inline-flex"
-                        size="sm"
-                        variant={compactPatient.gradeVariant}
-                      >
-                        {translate("{{currentGrade}}级", {
-                          currentGrade: compactPatient.currentGrade,
-                        })}
-                      </Badge>
+                      {compactPatient.recordCode && (
+                        <span className="hidden min-w-0 truncate font-mono text-xs font-normal text-muted-foreground sm:inline">
+                          {compactPatient.recordCode}
+                        </span>
+                      )}
                       {compactPatient.highRisk && (
                         <Badge className="shrink-0" size="sm" variant="error">
                           {translate("误吸高危")}
@@ -890,7 +889,7 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
                 ) : (
                   <h1 className="min-w-0 text-base leading-tight font-semibold tracking-[-0.025em] max-sm:line-clamp-2 sm:truncate sm:text-lg lg:text-xl">
                     {inPatientChart
-                      ? translate("患者临床工作区")
+                      ? translate("受试者详情")
                       : VIEW_TITLES[activeView]}
                   </h1>
                 )}
@@ -1045,7 +1044,6 @@ export function App({ auth, freshLogin, onExit }: WorkspaceProps) {
                           onReturnToLocationQueue={closePatientChart}
                           onSwitchPatient={openPatientChart}
                           patientId={selectedPatientId}
-                          printedBy={auth.user.displayName}
                           requestSafeAction={requestSafeAction}
                           role={auth.user.role}
                           section={patientSection}
