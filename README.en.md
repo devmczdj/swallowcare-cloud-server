@@ -95,7 +95,21 @@ Patients can record individual meals and request family follow-up. Authorized fa
 
 The [integration checklist](./docs/04_小程序三端联调与验收.md) covers request examples, role boundaries and testing on physical devices. The [OpenMRS 3 comparison](./docs/03_OpenMRS3对照与验收.md) describes the clinical workflows and acceptance criteria.
 
-## Test the upload workflow
+## MSFS research workflow
+
+Use the [MSFS task contract](./docs/05_MSFS窗口特征与训练导出.md) for research. The workstation keeps raw data locally and submits precomputed features and annotations. Research IDs do not require patient registration. The new route supports the full window dictionary, a compact 55-component set, versioned reviews and organization-scoped Parquet and JSONL exports. Phase-bearing spectra are restricted to simulations.
+
+Run this example from the repository root with a new output directory. It uses a temporary SQLite database and a local HTTPS server. It checks both formats row by row.
+
+```bash
+./start_server.sh --setup
+backend/.venv/bin/python -m pip install -r backend/requirements.txt
+cd backend
+.venv/bin/python -m scripts.msfs_demo scripts/runtime/full-demo
+.venv/bin/python -m scripts.read_msfs_training scripts/runtime/full-demo/L2.parquet --allow-simulated
+```
+
+## Test the legacy clinical archive workflow
 
 With the local API running, use a separate terminal at the repository root. These commands generate synthetic recordings and exercise the upload API without a physical device.
 
@@ -174,5 +188,5 @@ The Playwright suite uses an isolated SQLite database and temporary test account
 
 ## Roadmap
 
-- **PC signal analysis workstation.** Planned work includes acquisition at 2 kHz, 128 Hz and 16 kHz, clock drift correction, artifact rejection, event segmentation, protocol scoring and end-to-end upload tests. The proposed T0–T5 evaluation would collect 25 records per participant from 20–30 healthy adults, subject to ethics approval. Data collection has not been completed.
+- **PC signal analysis workstation.** Planned work includes acquisition at 1 kHz per sEMG channel, 128 Hz for PVDF and 16 kHz for audio, clock drift correction, artifact rejection, event segmentation, protocol scoring and end-to-end upload tests. The proposed T0–T5 evaluation would collect 25 records per participant from 20–30 healthy adults, subject to ethics approval. Data collection has not been completed.
 - **Low-power acquisition hardware.** The research team is investigating a dedicated analog front end or system-on-chip for synchronized four-channel acquisition, hardware timestamps and interference rejection.

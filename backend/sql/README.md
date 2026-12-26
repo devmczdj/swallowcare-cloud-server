@@ -1,6 +1,16 @@
-# 数据库升级与逐餐记录、家属跟进、留言关联
+# 数据库升级与回退
 
 `schema.sql` 用于了解 SQLite 表结构。应用以 `app/models.py` 为准。MySQL、PostgreSQL 和已有 SQLite 库沿用仓库的 SQLAlchemy 迁移流程。
+
+## MSFS 研究任务
+
+从现有主分支结构升级时，在 `backend/` 的项目虚拟环境中对隔离副本执行 `python -m app.phase2_migration`。同一迁移会创建 `msfs_captures`、`msfs_windows` 和 `msfs_annotation_sets`。不为历史会话推断研究编号、标签或特征，也不修改已保存的采样率。
+
+- 一个机构内的 `capture_uid` 唯一。窗口主键为任务、通道、窗型和序号，标注主键为任务与修订号。窗口和标注分开保存，重新标注不覆盖原特征。
+- MySQL 用 LONGTEXT 存放带数值的规范 JSON，以免原生 JSON 改写小数末位导致摘要不符。SQLite 使用 JSON 列。数值类型与训练导出由版本字典约束。
+- 重复执行迁移后核对原账号、设备与记录，再按[模拟流程](../../docs/05_MSFS窗口特征与训练导出.md)验证。需回退时先停研究上传和导出，再回退应用，保留这三张表及其数据。
+
+## 逐餐记录、家属跟进和留言
 
 1. 先备份并用隔离副本验证迁移。确认目标环境的数据库配置与现有发布流程一致。
 2. 在 `backend/`、已激活项目虚拟环境的前提下运行 `python -m app.phase2_migration`。该命令包含仓库已有的历史迁移，使用了 `SWALLOWCARE_SKIP_STARTUP_MIGRATION=1` 的服务也要先完成迁移再切换实例。

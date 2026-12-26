@@ -4,6 +4,17 @@
 
 ---
 
+## MSFS v1.0 研究任务
+
+[接口说明与可运行样例](05_MSFS窗口特征与训练导出.md)涵盖单任务 JSON、本地标定、标注版本、按窗与按事件导出。研究任务原件保留在本地，旧临床原件接口仍单独可用。
+
+| 入口 | 用途 | 调用身份 |
+| --- | --- | --- |
+| `GET /api/v1/workstation/msfs/contract` | 查看采样率、窗口和字段字典 | 公开字典 |
+| `POST /api/v1/workstation/msfs/records` | 登记后分批上传窗口，确认完成并补交复核结果 | 网关密钥、登记设备和工位 |
+| `GET /api/v1/hospital/research/msfs/records` | 列出当前机构的完整记录 | 科研人员或管理员 JWT |
+| `GET /api/v1/hospital/research/msfs/export` | 导出 Parquet 或 JSONL，模拟需选 `source_kind=simulated` | 科研人员或管理员 JWT |
+
 ## 一、全局认证方式与标准状态码
 
 ### 1. 两类独立身份凭证

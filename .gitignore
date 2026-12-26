@@ -38,3 +38,13 @@ Thumbs.db
 coss-ui/node_modules/
 coss-ui/dist/
 coss-ui/.vite/
+
+# MSFS task files and training exports stay local.
+Record_S[0-9]*_*
+L2.parquet
+L2.jsonl
+L2_labeled.parquet
+L3.parquet
+L3.jsonl
+msfs-*.parquet
+msfs-*.jsonl

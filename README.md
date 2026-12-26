@@ -8,6 +8,8 @@
 
 > **当前开发状态**：上游四通道采集设备为课题组样机；**PC 信号分析上位机尚未开发（in development / from scratch）**；本仓库云端平台**已上线并开源**（https://swallowlab.cn）。另有并行硬件研究路线：面向四通道吞咽采集的下一代低功耗专用模拟前端/SoC（in research）。
 
+**MSFS v1.0 研究对接**　见[上位机任务、窗口特征与训练导出](./docs/05_MSFS窗口特征与训练导出.md)。本分支的研究流程只上传特征和标注，原始数据完整保留在本地。下文的原件归档与 `--simulate` 适用于旧临床流程。研究任务请使用专用工具。
+
 **临床工作台预览** · 参阅 [OpenMRS 3 功能对照与验收](./docs/03_OpenMRS3对照与验收.md)、[本地启动和浏览器测试](./coss-ui/README.md) 及 [正式域名和小程序联调](./backend/DEPLOY_TENCENT_CLOUD.md)。新版 `/preview/` 独立构建，现有 `/web/` 和 `/console/` 保留。分支代码需由维护者合并、构建、部署后才会影响线上页面。
 
 **小程序三端联调**　从[接入顺序、请求示例和真机验收清单](./docs/04_小程序三端联调与验收.md)开始。当前分支支持本人逐餐记录、家属跟进与医护回访。升级前请先阅读[数据库迁移与回退说明](./backend/sql/README.md)。小程序的监测记录与报告仍为只读。
@@ -91,6 +93,20 @@ swallowcare-cloud-server/
 ---
 
 ## 三、3 分钟本地快速启动与自检
+
+### MSFS 本地模拟验收
+
+从仓库根目录执行。已有虚拟环境请同步新依赖。输出目录需为新目录。
+
+```bash
+./start_server.sh --setup
+backend/.venv/bin/python -m pip install -r backend/requirements.txt
+cd backend
+.venv/bin/python -m scripts.msfs_demo scripts/runtime/full-demo
+.venv/bin/python -m scripts.read_msfs_training scripts/runtime/full-demo/L2.parquet --allow-simulated
+```
+
+演示会启动临时本机 HTTPS 服务，自动生成、上传并核对逐窗与逐事件的 Parquet 和 JSONL 文件。默认模拟一秒，共 334 个窗口。真实上位机须自行完成标定、特征提取和事件复核。
 
 ### 方式 1：使用根目录一键脚本（推荐，macOS / Linux）
 
@@ -184,5 +200,5 @@ curl -fsS https://api.swallowlab.cn/health
 
 ## 七、Roadmap（与项目整体研发状态对齐）
 
-- **PC signal-analysis workstation (in development)**：从零构建 PC 端信号分析与吞咽事件识别工作站，完成多采样率接入（2 kHz / 128 Hz / 16 kHz）、时钟漂移对齐、伪迹剔除、连续事件分离与协议评分，并与本云端平台端到端集成（保持幂等上传、5 角色 RBAC、审计日志、SHA-256 完整性校验及云端零算法/非诊断红线不变）。目标评估协议为 T0–T5（每人 25 条记录；拟在伦理审批下开展 20–30 名健康成人研究，非已完成数据集）。
+- **PC signal-analysis workstation (in development)**：从零构建 PC 端信号分析与吞咽事件识别工作站，完成多采样率接入（双路肌电各 1 kHz / PVDF 128 Hz / 音频 16 kHz）、时钟漂移对齐、伪迹剔除、连续事件分离与协议评分，并与本云端平台端到端集成（保持幂等上传、5 角色 RBAC、审计日志、SHA-256 完整性校验及云端零算法/非诊断红线不变）。目标评估协议为 T0–T5（每人 25 条记录；拟在伦理审批下开展 20–30 名健康成人研究，非已完成数据集）。
 - **Next-gen low-power acquisition front-end/SoC (in research)**：并行研究面向四通道吞咽采集的下一代低功耗专用模拟前端/SoC 方案（多通道同步采样、片上时间戳、抗干扰）；目前处于研究阶段，非既有成果。
