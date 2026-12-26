@@ -49,6 +49,7 @@ from ..models import (
     User,
     WaveformClip,
 )
+from ..msfs.catalog import NOMINAL_HZ
 from ..schemas import WorkstationRawFileUploadRequest, WorkstationResultIngestRequest
 from ..security import RAW_FILE_ROLES, decode_access_token, require_workstation_key, scope_raw_files, valid_workstation_key
 from ..timeutil import cn_label, utc_now
@@ -124,6 +125,13 @@ def get_v1_workstation_gateway_contract():
         "cloud_and_miniprogram_read_only_from_cloud_db": True,
         "cloud_signal_analysis_deployed": CLOUD_SIGNAL_ANALYSIS_ENABLED,
         "auth_header": "X-Workstation-Key",
+        "msfs": {
+            "contract": "GET /api/v1/workstation/msfs/contract",
+            "register": "POST /api/v1/workstation/msfs/records",
+            "nominal_hz": NOMINAL_HZ,
+            "raw_upload": False,
+            "patient_required": False,
+        },
         "channel_schema": ["SEMG-1", "SEMG-2", "Sound", "Vib."],
         "v1_core_metrics": ["swallow_event_count", "avg_duration_s", "avg_interval_s"],
         "unified_thresholds": {

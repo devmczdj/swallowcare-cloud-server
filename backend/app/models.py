@@ -12,10 +12,11 @@ import json
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, and_, func, or_
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, and_, func, or_
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .database import Base
+from .msfs.catalog import NOMINAL_HZ
 from .timeutil import utc_now
 
 
@@ -200,14 +201,14 @@ class RecordingStream(Base):
     u32_wrap_count: Mapped[int] = mapped_column(Integer, default=0)
     host_utc_anchor: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     server_received_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
-    semg_fs_hz: Mapped[int] = mapped_column(Integer, default=1000)
+    semg_fs_hz: Mapped[int] = mapped_column(Integer, default=NOMINAL_HZ["EMG1"])
     semg_channels: Mapped[int] = mapped_column(Integer, default=2)
     semg_ch1_site: Mapped[str] = mapped_column(String(32), default="suprahyoid")
     semg_ch2_site: Mapped[str] = mapped_column(String(32), default="infrahyoid")
     semg_format: Mapped[str] = mapped_column(String(24), default="int32_adc")
     semg_uv_per_lsb: Mapped[float] = mapped_column(Float, default=0.02235)
-    pvdf_fs_hz: Mapped[int] = mapped_column(Integer, default=200)
-    audio_fs_hz: Mapped[int] = mapped_column(Integer, default=8000)
+    pvdf_fs_hz: Mapped[int] = mapped_column(Integer, default=NOMINAL_HZ["PVDF"])
+    audio_fs_hz: Mapped[int] = mapped_column(Integer, default=NOMINAL_HZ["Audio"])
     segmentation_mode: Mapped[str] = mapped_column(String(24), default="host_marker")
     data_origin: Mapped[str] = mapped_column(String(24), default="real_device")
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -447,7 +448,7 @@ class RawDataFile(Base):
     integrity_verified: Mapped[bool] = mapped_column(Boolean, default=True)
     storage_uri: Mapped[str] = mapped_column(String(255))
     channel_schema_json: Mapped[str] = mapped_column(Text, default='["SEMG-1","SEMG-2","Sound","Vib."]')
-    sample_rates_json: Mapped[str] = mapped_column(Text, default='{"semg_hz":1000,"sound_hz":8000,"vib_hz":200}')
+    sample_rates_json: Mapped[str] = mapped_column(Text, default='{"semg_hz":1000,"sound_hz":16000,"vib_hz":128}')
     hw_ts_start_us: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     hw_ts_end_us: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -472,3 +473,55 @@ class AuditLog(Base):
     status: Mapped[str] = mapped_column(String(24), default="success")
     detail_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class MsfsCapture(Base):
+    """One research task. A registered device grants no implicit link to its clinical patient."""
+    __tablename__ = "msfs_captures"
+    __table_args__ = (UniqueConstraint("organization_id", "capture_uid", name="uq_msfs_org_capture"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"))
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id"))
+    workstation_id: Mapped[str] = mapped_column(String(64))
+    capture_uid: Mapped[str] = mapped_column(String(36))
+    subject_id: Mapped[str] = mapped_column(String(9), index=True)
+    record_id: Mapped[str] = mapped_column(String(128), index=True)
+    source_kind: Mapped[str] = mapped_column(String(16), index=True)
+    feature_schema_version: Mapped[str] = mapped_column(String(48))
+    manifest: Mapped[dict] = mapped_column(JSON)
+    manifest_sha256: Mapped[str] = mapped_column(String(64))
+    expected_windows: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
+
+
+class MsfsAnnotationSet(Base):
+    """Append-only review snapshots. A label correction never mutates stored features."""
+    __tablename__ = "msfs_annotation_sets"
+
+    capture_id: Mapped[int] = mapped_column(ForeignKey("msfs_captures.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    annotations: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+
+class MsfsWindow(Base):
+    """Natural key supports time-ordered streaming. One transactional batch starts with its digest."""
+    __tablename__ = "msfs_windows"
+
+    capture_id: Mapped[int] = mapped_column(ForeignKey("msfs_captures.id"), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(8), primary_key=True)
+    window_kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    win_idx: Mapped[int] = mapped_column(Integer, primary_key=True)
+    window_id: Mapped[Optional[str]] = mapped_column(String(64))
+    start_ns: Mapped[int] = mapped_column(BigInteger)
+    end_ns: Mapped[int] = mapped_column(BigInteger)
+    first_index: Mapped[int] = mapped_column(BigInteger)
+    first_sample_ns: Mapped[Optional[int]] = mapped_column(BigInteger)
+    n_expected: Mapped[int] = mapped_column(Integer)
+    n_valid: Mapped[int] = mapped_column(Integer)
+    quality_flags: Mapped[list] = mapped_column(JSON)
+    features: Mapped[dict] = mapped_column(JSON)
+    invalid_features: Mapped[list] = mapped_column(JSON)
+    batch_sha256: Mapped[Optional[str]] = mapped_column(String(64))

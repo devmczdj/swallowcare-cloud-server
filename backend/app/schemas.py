@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from typing import Annotated, Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .algorithm_plugin import AlgorithmOutputPayload
+from .msfs.catalog import NOMINAL_HZ
 
 
 # ---------- Auth & Compliance (01 / 13 / 19 / 20) ----------
@@ -344,7 +345,20 @@ class OrganizationCreateRequest(BaseModel):
 
 # ---------- Continuous Hardware Stream & Host-Marker Ingestion (STM32 32-bit us Clock Domain) ----------
 
-class StreamRegisterRequest(BaseModel):
+class _ClinicalUpload(BaseModel):
+    """Do not let older routes silently drop a research task or default DRY to water."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_msfs_fields(cls, data):
+        research = {"capture_uid", "subject_id", "record_id", "condition", "window_features",
+                    "windows", "feature_schema_version", "label_rule_version"}
+        if isinstance(data, dict) and research.intersection(data):
+            raise ValueError("MSFS 研究任务请使用 /api/v1/workstation/msfs/records")
+        return data
+
+
+class StreamRegisterRequest(_ClinicalUpload):
     """注册一次连续数据流采集（sEMG 1kHz 2ch int32 + PVDF + Audio，统一 STM32 32-bit 微秒时间域）。"""
     device_sn: str = Field(..., description="颈环机身 SN，如 NS-0108")
     idempotency_key: Optional[str] = Field(
@@ -362,14 +376,14 @@ class StreamRegisterRequest(BaseModel):
     is_offline_capture: bool = Field(default=False, description="是否离网缓存采集/待断点续传会话")
     abnormal_shutdown: bool = Field(default=False, description="是否异常断电未正常关闭（显式标识避免静默吞错）")
     hw_ts_start_raw_u32: int = Field(..., ge=0, le=0xFFFFFFFF, description="首帧 STM32 硬件 32-bit 微秒计数器值")
-    semg_fs_hz: int = Field(default=1000, ge=100, le=4000, description="sEMG 采样率，当前锁定 1000 Hz")
+    semg_fs_hz: int = Field(default=NOMINAL_HZ["EMG1"], ge=100, le=4000, description="sEMG 采样率，当前锁定 1000 Hz")
     semg_channels: int = Field(default=2, ge=1, le=8, description="sEMG 通道数，当前暂定 2 通道")
     semg_ch1_site: str = Field(default="suprahyoid", description="CH1 舌骨上肌群")
     semg_ch2_site: str = Field(default="infrahyoid", description="CH2 舌骨下肌群")
     semg_format: str = Field(default="int32_adc", description="int32 原始 ADC 计数值")
-    semg_uv_per_lsb: float = Field(default=0.02235, gt=0.0, description="int32 ADC -> uV 标定换算系数")
-    pvdf_fs_hz: int = Field(default=200, ge=20, le=4000)
-    audio_fs_hz: int = Field(default=8000, ge=1000, le=48000)
+    semg_uv_per_lsb: float = Field(default=0.02235, gt=0.0, description="旧流式接口的占位值，MSFS 任务应在本地按板卡标定")
+    pvdf_fs_hz: int = Field(default=NOMINAL_HZ["PVDF"], ge=20, le=4000)
+    audio_fs_hz: int = Field(default=NOMINAL_HZ["Audio"], ge=1000, le=48000)
     segmentation_mode: str = Field(default="host_marker", description="host_marker | auto_algorithm")
     raw_stream_url: str = Field(default="", description="原始连续数据流 COS/本地冷存储路径")
 
@@ -390,7 +404,7 @@ class RawAudioPoint(BaseModel):
     audio_db: float
 
 
-class StreamMarkerItem(BaseModel):
+class StreamMarkerItem(_ClinicalUpload):
     """上位机 Marker 标记条目（动作开始 Marker + 等受试者恢复到静息态的边界时间戳 + 幂等去重键）。"""
     idempotency_key: Optional[str] = Field(
         default=None, max_length=128, description="可选：单条 Marker 幂等去重键（缺省自动按 device_sn:stream_code:raw_hw_ts_u32 生成）"
@@ -408,7 +422,7 @@ class StreamMarkerItem(BaseModel):
     audio_points: Optional[List[RawAudioPoint]] = Field(default=None, description="可选：同硬件时间域 Audio 采样点")
 
 
-class StreamMarkersBatchRequest(BaseModel):
+class StreamMarkersBatchRequest(_ClinicalUpload):
     markers: List[StreamMarkerItem] = Field(..., min_length=1)
     auto_slice_clips: bool = Field(default=True, description="是否同步为每个吞咽 Marker 切片生成 waveform_clips")
 
@@ -436,7 +450,7 @@ class StreamAnalyzeRequest(BaseModel):
 
 # ---------- V1.0 PC Workstation Data Gateway (Official V1.0 Architecture) ----------
 
-class WorkstationRawFileUploadRequest(BaseModel):
+class WorkstationRawFileUploadRequest(_ClinicalUpload):
     """V1.0 PC 上位机网关原始数据文件上传请求（支持 SHA-256 完整性校验与任务队列幂等断点续传）。"""
     device_sn: str = Field(..., description="监测终端编号，如 NS-0108")
     workstation_id: str = Field(default="PC-WS-LAB-01", description="PC 上位机网关唯一编号")
@@ -451,7 +465,9 @@ class WorkstationRawFileUploadRequest(BaseModel):
     hw_ts_start_us: Optional[int] = Field(default=None, ge=0)
     hw_ts_end_us: Optional[int] = Field(default=None, ge=0)
     channel_schema: List[str] = Field(default_factory=lambda: ["SEMG-1", "SEMG-2", "Sound", "Vib."])
-    sample_rates: Dict[str, int] = Field(default_factory=lambda: {"semg_hz": 1000, "sound_hz": 8000, "vib_hz": 200})
+    sample_rates: Dict[str, int] = Field(default_factory=lambda: {
+        "semg_hz": NOMINAL_HZ["EMG1"], "sound_hz": NOMINAL_HZ["Audio"], "vib_hz": NOMINAL_HZ["PVDF"],
+    })
     is_simulated: bool = Field(default=False)
     data_origin: str = Field(default="real_device", description="real_device | simulated | open_dataset | sd_offline_import")
     abnormal_shutdown: bool = Field(default=False)
@@ -478,7 +494,7 @@ class WorkstationEventItem(BaseModel):
     )
 
 
-class WorkstationResultIngestRequest(BaseModel):
+class WorkstationResultIngestRequest(_ClinicalUpload):
     """V1.0 PC 上位机分析结果与报告上传契约（云端零算法计算，仅负责鉴权、校验、存储、索引与分发）。"""
     device_sn: str = Field(..., description="终端编号，如 NS-0108")
     workstation_id: str = Field(default="PC-WS-LAB-01", description="PC 上位机工作站标识")

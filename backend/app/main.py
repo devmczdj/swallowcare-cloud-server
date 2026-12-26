@@ -33,7 +33,7 @@ from .phase2_migration import (
     ensure_patient_birth_year_updated_at,
     ensure_user_credential_columns,
 )
-from .routers import admin, auth, devices, family, hospital, patient, streams, v1_portal, workstation
+from .routers import admin, auth, devices, family, hospital, msfs, patient, streams, v1_portal, workstation
 from .security import mask_patient_name, mask_phone, require_roles
 from .simulator import seed_demo_data_if_empty
 from .timeutil import age_from_birth_year, utc_iso
@@ -62,6 +62,10 @@ def _format_audit_log_for_cloud_web(
         "raw_file_download": "下载",
         "report_download": "下载",
         "research_export": "导出",
+        "msfs_register": "上传",
+        "msfs_complete": "上传",
+        "msfs_annotations": "复核",
+        "msfs_export": "导出",
         "report_export": "导出",
         "device_register": "绑定",
         "device_lifecycle": "绑定",
@@ -90,7 +94,15 @@ def _format_audit_log_for_cloud_web(
     operator_name = row.actor_name or row.actor_id or "科室上位机"
     role_label = "科室采集操作员" if row.actor_type == "workstation" else "平台临床/管理人员"
 
-    if row.action == "raw_file_upload" and row.status == "rejected":
+    if row.action == "msfs_register":
+        detail_text = f"{operator_name} 登记了研究任务 {row.resource_code}，正在接收窗口特征。"
+    elif row.action == "msfs_complete":
+        detail_text = f"{operator_name} 完成了研究任务 {row.resource_code} 的 {detail_obj.get('windows')} 行窗口特征上传。"
+    elif row.action == "msfs_annotations":
+        detail_text = f"{operator_name} 提交了研究任务 {row.resource_code} 的第 {detail_obj.get('revision')} 版标注。"
+    elif row.action == "msfs_export":
+        detail_text = f"{operator_name} 导出了 {detail_obj.get('rows')} 行 {detail_obj.get('level')} 研究特征。"
+    elif row.action == "raw_file_upload" and row.status == "rejected":
         detail_text = f"上位机 {operator_name} 上传原始波形 {row.resource_code} 时 64 位校验码核对不一致，云端已拒收并记录留痕。"
     elif row.action == "raw_file_upload" and row.status == "deduplicated":
         detail_text = f"上位机 {operator_name} 断点续传原始波形 {row.resource_code}，幂等核对已入库，跳过重复存储。"
@@ -597,6 +609,7 @@ def get_v1_portal_latest_probe(
 
 
 app.include_router(workstation.router)
+app.include_router(msfs.router)
 app.include_router(v1_portal.router)
 app.include_router(auth.router)
 app.include_router(devices.router)

@@ -18,6 +18,7 @@ from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from .config import HFR_HIGH_RISK_THRESHOLD, HFR_WARN_THRESHOLD, NON_DIAGNOSTIC_DISCLAIMER
+from .msfs.catalog import NOMINAL_HZ
 
 
 def format_data_watermark(is_simulated: bool, data_origin: str) -> str:
@@ -47,14 +48,14 @@ class AlgorithmInputPayload(BaseModel):
     session_code: str
     device_sn: str
     clock_domain: str = "stm32_hw_u32_us"
-    semg_fs_hz: int = 1000
+    semg_fs_hz: int = NOMINAL_HZ["EMG1"]
     semg_channels: int = 2
     semg_ch1_site: str = "suprahyoid"
     semg_ch2_site: str = "infrahyoid"
     semg_format: str = "int32_adc"
     semg_uv_per_lsb: float = 0.02235
-    pvdf_fs_hz: int = 200
-    audio_fs_hz: int = 8000
+    pvdf_fs_hz: int = NOMINAL_HZ["PVDF"]
+    audio_fs_hz: int = NOMINAL_HZ["Audio"]
     raw_stream_url: str = ""
     segmentation_mode: str = "host_marker"
     is_simulated: bool = False

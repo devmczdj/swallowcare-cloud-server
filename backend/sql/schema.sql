@@ -184,8 +184,8 @@ CREATE TABLE IF NOT EXISTS recording_streams (
     semg_ch2_site       VARCHAR(32) NOT NULL DEFAULT 'infrahyoid', -- CH2 舌骨下肌群
     semg_format         VARCHAR(24) NOT NULL DEFAULT 'int32_adc',  -- int32 原始 ADC 计数值
     semg_uv_per_lsb     REAL NOT NULL DEFAULT 0.02235,         -- ADC 原始计数值 -> μV 标定换算系数
-    pvdf_fs_hz          INTEGER NOT NULL DEFAULT 200,          -- PVDF 压力通道采样率（同硬件时间域）
-    audio_fs_hz         INTEGER NOT NULL DEFAULT 8000,         -- Audio 声学通道采样率（同硬件时间域）
+    pvdf_fs_hz          INTEGER NOT NULL DEFAULT 128,          -- PVDF 压力通道采样率（同硬件时间域）
+    audio_fs_hz         INTEGER NOT NULL DEFAULT 16000,        -- Audio 声学通道采样率（同硬件时间域）
     segmentation_mode   VARCHAR(24) NOT NULL DEFAULT 'host_marker', -- host_marker（前期标记法）| auto_algorithm（后期自动切分）
     data_origin         VARCHAR(24) NOT NULL DEFAULT 'real_device', -- real_device | simulated | open_dataset | sd_offline_import
     is_simulated        BOOLEAN NOT NULL DEFAULT 0,            -- 模拟数据强制水印标志
@@ -407,7 +407,7 @@ CREATE TABLE IF NOT EXISTS raw_data_files (
     integrity_verified  BOOLEAN NOT NULL DEFAULT 1,            -- 1=云端校验通过
     storage_uri         VARCHAR(255) NOT NULL,                 -- 云端对象存储/本地冷存储路径
     channel_schema_json TEXT NOT NULL DEFAULT '["SEMG-1","SEMG-2","Sound","Vib."]',
-    sample_rates_json   TEXT NOT NULL DEFAULT '{"semg_hz":1000,"sound_hz":8000,"vib_hz":200}',
+    sample_rates_json   TEXT NOT NULL DEFAULT '{"semg_hz":1000,"sound_hz":16000,"vib_hz":128}',
     hw_ts_start_us      BIGINT NULL,
     hw_ts_end_us        BIGINT NULL,
     is_simulated        BOOLEAN NOT NULL DEFAULT 0,
@@ -434,4 +434,57 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     detail_json         TEXT NOT NULL DEFAULT '{}',
     created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (organization_id) REFERENCES organizations(id)
+);
+
+-- MSFS v1.0 research tasks, independent of patient records and raw archives.
+CREATE TABLE IF NOT EXISTS msfs_captures (
+    id INTEGER NOT NULL,
+    organization_id INTEGER NOT NULL,
+    device_id INTEGER NOT NULL,
+    workstation_id VARCHAR(64) NOT NULL,
+    capture_uid VARCHAR(36) NOT NULL,
+    subject_id VARCHAR(9) NOT NULL,
+    record_id VARCHAR(128) NOT NULL,
+    source_kind VARCHAR(16) NOT NULL,
+    feature_schema_version VARCHAR(48) NOT NULL,
+    manifest JSON NOT NULL,
+    manifest_sha256 VARCHAR(64) NOT NULL,
+    expected_windows INTEGER NOT NULL,
+    created_at DATETIME NOT NULL,
+    completed_at DATETIME,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_msfs_org_capture UNIQUE (organization_id, capture_uid),
+    FOREIGN KEY(organization_id) REFERENCES organizations (id),
+    FOREIGN KEY(device_id) REFERENCES devices (id)
+);
+CREATE INDEX IF NOT EXISTS ix_msfs_captures_completed_at ON msfs_captures (completed_at);
+CREATE INDEX IF NOT EXISTS ix_msfs_captures_record_id ON msfs_captures (record_id);
+CREATE INDEX IF NOT EXISTS ix_msfs_captures_source_kind ON msfs_captures (source_kind);
+CREATE INDEX IF NOT EXISTS ix_msfs_captures_subject_id ON msfs_captures (subject_id);
+CREATE TABLE IF NOT EXISTS msfs_annotation_sets (
+    capture_id INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    annotations JSON NOT NULL,
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (capture_id, revision),
+    FOREIGN KEY(capture_id) REFERENCES msfs_captures (id)
+);
+CREATE TABLE IF NOT EXISTS msfs_windows (
+    capture_id INTEGER NOT NULL,
+    channel VARCHAR(8) NOT NULL,
+    window_kind VARCHAR(16) NOT NULL,
+    win_idx INTEGER NOT NULL,
+    window_id VARCHAR(64),
+    start_ns BIGINT NOT NULL,
+    end_ns BIGINT NOT NULL,
+    first_index BIGINT NOT NULL,
+    first_sample_ns BIGINT,
+    n_expected INTEGER NOT NULL,
+    n_valid INTEGER NOT NULL,
+    quality_flags JSON NOT NULL,
+    features JSON NOT NULL,
+    invalid_features JSON NOT NULL,
+    batch_sha256 VARCHAR(64),
+    PRIMARY KEY (capture_id, channel, window_kind, win_idx),
+    FOREIGN KEY(capture_id) REFERENCES msfs_captures (id)
 );
