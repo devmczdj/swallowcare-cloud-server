@@ -60,7 +60,6 @@ class Event(Interval):
             and self.label_source == "manual"
             and self.activity_label == "swallow"
             and not self.truncated
-            and self.label is not None
         )
 
 
@@ -152,7 +151,7 @@ class LabelIndex:
                 return UNKNOWN
             # Denominator is the window length. No rounding, centre rule or event IoU.
             if 2 * (end - start) >= b - a:
-                return Target("labeled", event.label, 1, event.event_id)
+                return Target("labeled", event.label or "swallow", 1, event.event_id)
             return UNKNOWN
         if len(backgrounds) == 1 and backgrounds[0].start_ns <= a and b <= backgrounds[0].end_ns:
             return Target("labeled", backgrounds[0].label, 1, None)

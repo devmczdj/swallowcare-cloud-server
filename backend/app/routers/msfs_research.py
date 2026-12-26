@@ -152,6 +152,7 @@ def _snapshots(
             s.meta.feature_schema_version,
             s.meta.profile_id,
             s.meta.hardware_profile,
+            s.meta.hardware_rev,
             s.meta.config_id,
             s.meta.preprocess_id,
             s.meta.algorithm_version,

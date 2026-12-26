@@ -172,7 +172,8 @@ def test_idempotent_atomic_batches_and_completion(client, engine):
     put = lambda part: client.put(url + "/windows", headers=HEADERS, json=part)
     assert post(header).json()["state"] == "receiving"
     assert post(header).json()["deduplicated"]
-    assert post({**header, "subject_id": "S01"}).status_code == 409
+    assert post({**header, "config_id": "OTHER"}).status_code == 409
+    assert client.post(url + "/complete", headers=HEADERS, json={"raw": "unexpected"}).status_code == 422
     assert client.post(url + "/complete", headers=HEADERS).status_code == 409
     assert client.put(url + "/annotations/2", headers=HEADERS, json={}).status_code == 409
     bad = deepcopy(parts[0])
@@ -221,7 +222,8 @@ def test_versioned_reviews(client, engine):
 def test_no_phase_for_production_or_device(client, monkeypatch):
     m, _ = split(make_task(SPECTRUM))
     m["annotations"] = {}
-    assert client.post(WS, headers=HEADERS, json={**m, "source_kind": "device"}).status_code == 403
+    real_header = {**m, "source_kind": "device", "hardware_rev": "BOARD", "algorithm_version": "v1"}
+    assert client.post(WS, headers=HEADERS, json=real_header).status_code == 403
     monkeypatch.setattr("app.routers.msfs.APP_ENV", "production")
     assert client.post(WS, headers=HEADERS, json=m).status_code == 403
 
@@ -495,3 +497,49 @@ def test_mysql_numeric_json_preserves_float_digits():
         assert impl.compile(dialect=dialect) == "LONGTEXT"
         stored = impl.bind_processor(dialect)(examples)
         assert impl.result_processor(dialect, None)(stored) == examples
+
+
+def test_training_reader_keeps_labels_and_ids_out_of_inputs(client, tmp_path):
+    from scripts.read_msfs_training import examples
+
+    task = make_task()
+    upload(client, task)
+    output = tmp_path / "export.parquet"
+    output.write_bytes(export(client, task).content)
+    with pytest.raises(ValueError, match="simulations are disabled"):
+        list(examples(output, "Audio", "audio_short"))
+    rows = list(examples(output, "Audio", "audio_short", allow_simulated=True))
+    assert len(rows) == 66
+    for subject, x, y, info in rows:
+        assert subject == "S98" and y is not None
+        assert all(k.startswith("Audio_") for k in x)
+        assert len(x["Audio_MFCC"]) == 13 and "Audio_STFT" not in x
+        assert info["capture_uid"] == task["capture_uid"]
+    assert rows[0][1]["Audio_SpectralFlux"] is None
+    assert rows[0][3]["invalid_features"][0]["invalid_reason"] == "no_context"
+    with pytest.raises(ValueError, match="unknown channel"):
+        list(examples(output, "Audio", "emg_freq"))
+
+
+def test_simultaneous_retries_record_only_one_completion(client, engine):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def twice(request):
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            responses = list(workers.map(lambda _: request(), range(2)))
+        assert all(r.status_code == 200 for r in responses)
+        assert sorted(r.json()["deduplicated"] for r in responses) == [False, True]
+
+    header, parts = split(make_task())
+    path = f"{WS}/{header['capture_uid']}"
+    twice(lambda: client.post(WS, headers=HEADERS, json=header))
+    twice(lambda: client.put(path + "/windows", headers=HEADERS, json=parts[0]))
+    for part in parts[1:]:
+        assert client.put(path + "/windows", headers=HEADERS, json=part).is_success
+    twice(lambda: client.post(path + "/complete", headers=HEADERS))
+    twice(lambda: client.put(path + "/annotations/2", headers=HEADERS, json={}))
+    with Session(engine) as db:
+        assert db.query(MsfsWindow).count() == 334
+        assert db.query(MsfsAnnotationSet).count() == 2
+        for action in ("msfs_register", "msfs_complete", "msfs_annotations"):
+            assert db.query(AuditLog).filter_by(action=action).count() == 1

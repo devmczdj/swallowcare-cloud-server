@@ -5,6 +5,8 @@ from __future__ import annotations
 from itertools import groupby
 
 import pytest
+from pydantic import ValidationError
+
 from app.msfs.catalog import (
     BATCH_SIZE,
     COMPACT,
@@ -18,7 +20,6 @@ from app.msfs.catalog import (
 )
 from app.msfs.contract import Manifest, WindowBatch
 from app.msfs.labels import EXCLUDED, UNKNOWN, Annotations, LabelIndex
-from pydantic import ValidationError
 from scripts.msfs_fixture import make_task
 
 
@@ -137,7 +138,7 @@ def test_reject_invalid_features_and_undeclared_nulls(key, value):
 def test_unconfirmed_emg_calibration_never_uses_placeholder():
     task = make_task()
     rows = [r for r in task.pop("windows") if r["channel"] == "EMG1" and r["window_kind"] == "emg_time"]
-    task.update(source_kind="device", hardware_rev="BOARD_A")
+    task.update(source_kind="device", hardware_rev="BOARD_A", algorithm_version="test-cal")
     task["annotations"] = {}
     with pytest.raises(ValueError, match="calibration"):
         WindowBatch(rows=rows).checked_rows(Manifest(**task))
@@ -234,3 +235,23 @@ def test_masks_conflicts_and_background():
     assert LabelIndex(Annotations(reviewed_backgrounds=bg)).project(1, 51) == UNKNOWN
     assert LabelIndex(Annotations(events=events, reviewed_backgrounds=bg)).project(0, 50) == UNKNOWN
     assert LabelIndex(Annotations()).project(0, 50) == UNKNOWN
+
+
+def test_prevent_mixed_subject_task_and_relabelled_simulations():
+    task = make_task()
+    del task["windows"]
+    for mismatch in (
+        {"subject_id": "S99"},
+        {"record_id": "Record_S98_WATER_5ML_20300102_120001"},
+        {"source_kind": "device"},
+        {"source_kind": "external"},
+    ):
+        with pytest.raises(ValidationError):
+            Manifest(**{**task, **mismatch})
+    # The file suffix is not used to infer clock offsets or deduplicate repeats.
+    Manifest(**{**task, "record_id": "Record_S98_DRY_20300102_130409"})
+
+
+def test_confirmed_swallow_does_not_need_a_task_subtype():
+    review = Annotations(events=[_span(label=None)])
+    assert LabelIndex(review).project(0, 50) == ("labeled", "swallow", 1, "E01")

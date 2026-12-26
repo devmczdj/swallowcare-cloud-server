@@ -66,12 +66,17 @@ class _FeatureRoute(APIRoute):
         original = super().get_route_handler()
 
         async def handle(request: Request):
-            if request.method == "GET" or request.url.path.endswith("/complete"):
+            if request.method == "GET":
                 return await original(request)
+            bounded = _FeatureRequest(request.scope, request.receive)
+            if request.url.path.endswith("/complete"):
+                if (await bounded.body()).strip() not in (b"", b"{}"):
+                    raise HTTPException(422, "complete does not accept data")
+                return await original(bounded)
             if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
                 raise HTTPException(415, "use application/json")
             try:
-                return await original(_FeatureRequest(request.scope, request.receive))
+                return await original(bounded)
             except RequestValidationError as exc:
                 issue = exc.errors()[0]
                 raise HTTPException(422, f"MSFS: {issue['msg']}") from exc
@@ -277,7 +282,16 @@ def complete(capture_uid: str, pc: Station = Depends(station), db: Session = Dep
     ]
     if missing:
         raise HTTPException(409, {"message": "incomplete capture", "groups": missing})
-    record.completed_at = utc_now()
+    # SQLite ignores FOR UPDATE. A conditional write also serializes simultaneous completions there.
+    changed = (
+        db.query(MsfsCapture)
+        .filter(MsfsCapture.id == record.id, MsfsCapture.completed_at.is_(None))
+        .update({MsfsCapture.completed_at: utc_now()}, synchronize_session=False)
+    )
+    if not changed:
+        db.rollback()
+        return _receipt(_find(db, pc, capture_uid), True)
+    db.refresh(record)
     _audit(db, pc, record, "msfs_complete", windows=record.expected_windows)
     receipt = _receipt(record, False)
     db.commit()

@@ -102,7 +102,7 @@ def _training_rows(db: Session, snapshot: Snapshot, level: str) -> Iterator[dict
                     if supervised
                     else "unlabeled"
                 ),
-                "label": event.label if supervised else None,
+                "label": target.label if supervised else None,
                 "loss_mask": int(supervised),
                 "features": event.features,
                 "invalid_features": [i.model_dump() for i in event.invalid_features],

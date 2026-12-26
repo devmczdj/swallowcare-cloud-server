@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Literal, Optional
 
@@ -116,6 +117,14 @@ class Manifest(StrictModel):
 
     @model_validator(mode="after")
     def consistent(self):
+        # A task file name is an index only. It must never select another person, task or clock.
+        filename = re.fullmatch(r"Record_(S[0-9]+)_([A-Z0-9_]+)_[0-9]{8}_[0-9]{6}", self.record_id)
+        if filename and filename.groups() != (self.subject_id, self.condition):
+            raise ValueError("record_id conflicts with the declared subject or task")
+        if self.source_kind != "simulated" and (
+            self.hardware_rev == "SIMULATED" or self.algorithm_version == "fixture-only"
+        ):
+            raise ValueError("simulation metadata cannot be relabeled as a device or external capture")
         if (
             self.started_at is not None
             and datetime.fromisoformat(self.started_at.replace("Z", "+00:00")).tzinfo is None
