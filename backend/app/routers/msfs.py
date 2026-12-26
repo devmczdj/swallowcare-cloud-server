@@ -29,6 +29,7 @@ from ..msfs.catalog import (
 )
 from ..msfs.contract import MAX_BODY, Manifest, WindowBatch
 from ..msfs.labels import Annotations
+from ..msfs.values import payload_digest
 from ..security import require_workstation_key
 from ..timeutil import utc_now
 from .workstation import _write_audit
@@ -111,11 +112,6 @@ def station(
     return Station(dev.organization_id, dev.id, dev.device_sn, workstation_id)
 
 
-def _digest(payload) -> str:
-    data = json.dumps(payload, allow_nan=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(data.encode()).hexdigest()
-
-
 def _audit(db: Session, pc: Station, record: MsfsCapture, action: str, **detail):
     _write_audit(
         db,
@@ -189,7 +185,7 @@ def register(body: Manifest, pc: Station = Depends(station), db: Session = Depen
     if body.device_id is not None and body.device_id != pc.device_sn:
         raise HTTPException(422, "device_id differs from the registered terminal")
     payload = body.model_dump(exclude={"groups"})
-    digest = _digest(payload)
+    digest = payload_digest(payload)
     annotations = payload.pop("annotations")
     existing = _find(db, pc, body.capture_uid, required=False)
     if existing is None:
@@ -234,7 +230,7 @@ def store_windows(
         rows = body.checked_rows(meta)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    digest = _digest(rows)
+    digest = payload_digest(rows)
     first = body.rows[0]
     key = (record.id, first.channel, first.window_kind, first.win_idx)
     existing = db.get(MsfsWindow, key)

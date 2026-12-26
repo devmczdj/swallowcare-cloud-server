@@ -12,6 +12,9 @@ idna==3.20
 iniconfig==2.1.0
 packaging==26.3
 pluggy==1.6.0
+pyarrow==21.0.0; python_version == "3.9"
+pyarrow==25.0.1; python_version == "3.10"
+pyarrow==27.0.0; python_version >= "3.11"
 pydantic==2.13.5
 pydantic_core==2.46.5
 Pygments==2.21.0

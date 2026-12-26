@@ -7,6 +7,10 @@ from copy import deepcopy
 from itertools import groupby
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.orm import Session
+
 from app.config import WORKSTATION_API_KEY
 from app.database import Base, get_db
 from app.main import app
@@ -27,10 +31,7 @@ from app.msfs.catalog import BATCH_SIZE, FULL, SPECTRUM
 from app.msfs.contract import MAX_BODY
 from app.phase2_migration import upgrade
 from app.security import create_access_token
-from fastapi.testclient import TestClient
 from scripts.msfs_fixture import make_task
-from sqlalchemy import create_engine, inspect
-from sqlalchemy.orm import Session
 
 WS = "/api/v1/workstation/msfs/records"
 HEADERS = {"X-Workstation-Key": WORKSTATION_API_KEY, "X-Device-SN": "SIM-01", "X-Workstation-ID": "SIM-PC"}
@@ -235,3 +236,179 @@ def test_sql_upgrade_twice_preserves_existing_data(engine):
     with Session(engine) as db:
         assert db.get(Device, 1).device_sn == "SIM-01" and db.query(User).count() == 7
         assert not db.query(MsfsCapture).count()
+
+
+RESEARCH = "/api/v1/hospital/research/msfs"
+
+
+def export(client, task, *, uid=2, source="simulated", **params):
+    ids = [t["capture_uid"] for t in task] if isinstance(task, list) else task["capture_uid"]
+    return client.get(
+        RESEARCH + "/export", headers=auth(uid), params={"source_kind": source, "capture_uid": ids, **params}
+    )
+
+
+@pytest.mark.parametrize("schema", ["msfs-v1.0-compact", FULL, SPECTRUM])
+def test_export_roundtrip(client, engine, schema):
+    import hashlib
+    import io
+    import json
+
+    import pyarrow.parquet as pq
+
+    task = make_task(schema)
+    upload(client, task)
+    j = export(client, task, fmt="jsonl")
+    assert j.status_code == 200, j.text[:200]
+    p = export(client, task)
+    assert p.status_code == 200, p.content[:200]
+    for result in [p, j]:
+        assert result.headers["X-Content-SHA256"] == hashlib.sha256(result.content).hexdigest()
+        assert result.headers["X-MSFS-Rows"] == "334"
+        assert result.headers["Cache-Control"] == "private, no-store"
+    rows = [json.loads(line) for line in j.content.splitlines()]
+    table = pq.read_table(io.BytesIO(p.content))
+    assert table.num_rows == len(rows) == 334
+    assert len(json.loads(table.schema.metadata[b"msfs"])["groups"]) == 7
+    for source, jrow, prow in zip(task["windows"], rows, table.to_pylist()):
+        assert not {
+            "condition",
+            "markers",
+            "trial_id",
+            "record_id",
+            "workstation_id",
+            "device_id",
+            "started_at",
+            "annotator_id",
+        } & set(jrow)
+        assert jrow["is_simulated"] and jrow["source_kind"] == "simulated"
+        assert jrow["features"] == source["features"]
+        assert (jrow["label"] is None) == (jrow["loss_mask"] == 0)
+        assert all(v is None for k, v in prow["features"].items() if k not in source["features"])
+        prow["features"] = {k: prow["features"][k] for k in source["features"]}
+        assert prow == jrow
+    assert sum(r["loss_mask"] for r in rows) == 202
+    assert sum(r["label_state"] == "excluded" for r in rows) == 16
+    assert len(export(client, task, fmt="jsonl", labeled_only=True).content.splitlines()) == 202
+    assert next(r for r in rows if r["channel"] == "PVDF")["features"]["PVDF_Voltage"] == 0
+    assert next(r for r in rows if r["channel"] == "Audio")["features"]["Audio_SpectralFlux"] is None
+    events = export(client, task, level="L3")
+    assert events.status_code == 200
+    event = pq.read_table(io.BytesIO(events.content)).to_pylist()[0]
+    assert event["event_id"] == "E01" and event["loss_mask"] == 1
+    assert event["features"] == task["annotations"]["events"][0]["features"]
+    assert export(client, task, level="L3", fmt="jsonl").json() == event
+    with Session(engine) as db:
+        assert db.query(AuditLog).filter_by(action="msfs_export").count() == 5
+
+
+def test_sources_roles_and_review_history(client, engine):
+    import io
+    import json
+
+    import pyarrow.parquet as pq
+
+    t = make_task()
+    annotations = t.pop("annotations")
+    m, _ = split(t)
+    url = f"{WS}/{m['capture_uid']}"
+    assert client.post(WS, headers=HEADERS, json=m).status_code == 200
+    assert export(client, t).status_code == 409
+    query = lambda **params: client.get(RESEARCH + "/records", headers=auth(), params=params).json()[
+        "records"
+    ]
+    assert not query(source_kind="simulated")
+    assert upload(client, t) == url
+    assert not query() and not query(source_kind="simulated", subject_id="S02")
+    assert query(source_kind="simulated", subject_id="S98")[0]["window_count"] == 334
+    info = client.get(
+        RESEARCH + "/records/" + t["capture_uid"], headers=auth(), params={"source_kind": "simulated"}
+    )
+    assert info.json()["channels"][2]["sample_rate_hz"] == 128
+    assert "markers" not in info.json()
+    assert export(client, t, source="device").status_code == 404
+    assert export(client, t, source="external").status_code == 404
+    assert client.get(RESEARCH + "/records", headers=HEADERS).status_code == 401
+    for uid in (3, 4, 5, 7):
+        assert export(client, t, uid=uid).status_code == 403
+    assert export(client, t, uid=6).status_code == 404
+    assert export(client, t, uid=1, fmt="jsonl").status_code == 200
+    assert export(client, t, fmt="csv").status_code == 422
+    assert export(client, t, revision=2).status_code == 404
+    assert all(
+        json.loads(line)["label_state"] == "unlabeled"
+        for line in export(client, t, fmt="jsonl").content.splitlines()
+    )
+    for level in ("L2", "L3"):
+        empty = export(client, t, level=level, labeled_only=True)
+        assert empty.status_code == 200
+        assert pq.read_table(io.BytesIO(empty.content)).num_rows == 0
+    annotations["events"][0]["annotation_rev"] = 2
+    assert client.put(url + "/annotations/2", headers=HEADERS, json=annotations).status_code == 200
+    assert export(client, t, revision=1, fmt="jsonl", labeled_only=True).content == b""
+    newest = export(client, t, fmt="jsonl", labeled_only=True)
+    assert newest.headers["X-MSFS-Rows"] == "202"
+    assert query(source_kind="simulated")[0]["annotation_rev"] == 2
+    assert all(json.loads(line)["annotation_rev"] == 2 for line in newest.content.splitlines())
+    assert export(client, t, fmt="jsonl", revision=2, labeled_only=True).content == newest.content
+    with Session(engine) as db:
+        db.get(Organization, 1).status = "disabled"
+        db.commit()
+    assert export(client, t).status_code == 403
+
+
+def test_cohort_integrity(client):
+    base = make_task()
+    other = make_task(subject="S02")
+    upload(client, base)
+    upload(client, other)
+    assert export(client, [base, other], fmt="jsonl").headers["X-MSFS-Rows"] == "668"
+    assert export(client, [base, base]).status_code == 422
+    for incompatible in (
+        make_task(legacy=True),
+        make_task("msfs-v1.0-compact"),
+        {**make_task(), "algorithm_version": "other"},
+    ):
+        upload(client, incompatible)
+        assert export(client, [base, incompatible]).status_code == 409
+    ext = make_task()
+    ext.update(source_kind="external", profile_id="EXTERNAL", algorithm_version="external", hardware_rev="A")
+    for channel in ext["channels"][:2]:
+        channel["calibration_id"] = "REF"
+    upload(client, ext)
+    assert export(client, [base, ext]).status_code == 404
+    assert export(client, ext, source="external", fmt="jsonl").status_code == 200
+
+
+def test_recheck_persisted_data_before_sending_any_bytes(client, engine):
+    task = make_task()
+    upload(client, task)
+    with Session(engine) as db:
+        last = db.query(MsfsWindow).filter_by(channel="Audio", win_idx=97).one()
+        last.features = {**last.features, "Audio_Peak": 9.0}
+        db.commit()
+    reply = export(client, task, fmt="jsonl")
+    assert reply.status_code == 409 and b"features failed integrity" in reply.content
+    assert b"subject_id" not in reply.content
+    with Session(engine) as db:
+        assert db.query(AuditLog).filter_by(action="msfs_export").count() == 0
+
+
+def test_unsynced_and_invalid_sample_masks(client):
+    import json
+
+    t = make_task()
+    t["channels"][0]["sync_status"] = "uncertain"
+    row = t["windows"][0]
+    row.update(n_valid=0, first_sample_ns=None)
+    row["features"] = {k: None for k in row["features"]}
+    row["invalid_features"] = [{"feature_key": k, "invalid_reason": "gap"} for k in row["features"]]
+    upload(client, t)
+    rows = [json.loads(r) for r in export(client, t, fmt="jsonl").content.splitlines()]
+    assert all(r["loss_mask"] == 0 for r in rows if r["channel"] == "EMG1")
+    assert rows[0]["label_state"] == "excluded"
+    invalid = make_task()
+    invalid["quality"] = {"record_grade": "I"}
+    upload(client, invalid)
+    assert export(client, invalid, labeled_only=True, fmt="jsonl").content == b""
+    assert export(client, invalid, labeled_only=True, fmt="jsonl", level="L3").content == b""

@@ -33,7 +33,7 @@ from .phase2_migration import (
     ensure_patient_birth_year_updated_at,
     ensure_user_credential_columns,
 )
-from .routers import admin, auth, devices, family, hospital, msfs, patient, streams, v1_portal, workstation
+from .routers import admin, auth, devices, family, hospital, msfs, msfs_research, patient, streams, v1_portal, workstation
 from .security import mask_patient_name, mask_phone, require_roles
 from .simulator import seed_demo_data_if_empty
 from .timeutil import age_from_birth_year, utc_iso
@@ -610,6 +610,7 @@ def get_v1_portal_latest_probe(
 
 app.include_router(workstation.router)
 app.include_router(msfs.router)
+app.include_router(msfs_research.router)
 app.include_router(v1_portal.router)
 app.include_router(auth.router)
 app.include_router(devices.router)
