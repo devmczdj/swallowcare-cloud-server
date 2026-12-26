@@ -104,6 +104,9 @@ def make_task(
             first = _ceil(a * hz100, 10**11)
             count = _ceil(b * hz100, 10**11) - first
             values = {k: _example(v, i) for k, v in fields.items()}
+            # Nontrivial float32 decimal that previously changed in a MySQL JSON round trip.
+            if "EMG1_RawPeak" in values and i == 1:
+                values["EMG1_RawPeak"] = 13.600000381469727
             invalid = []
             if "PVDF_Voltage" in values and not i:
                 values["PVDF_Voltage"] = 0.0

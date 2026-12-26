@@ -412,3 +412,86 @@ def test_unsynced_and_invalid_sample_masks(client):
     upload(client, invalid)
     assert export(client, invalid, labeled_only=True, fmt="jsonl").content == b""
     assert export(client, invalid, labeled_only=True, fmt="jsonl", level="L3").content == b""
+
+
+def test_sdk_lost_ack_resumes_by_digest(client, engine):
+    import httpx
+
+    from sdk.msfs_uploader import push_task
+
+    t = make_task()
+    puts = []
+
+    def gateway(request):
+        response = client.request(
+            request.method, request.url.path, headers=request.headers, content=request.content
+        )
+        if request.method == "PUT":
+            puts.append(request.url.path)
+            if len(puts) == 2:
+                # The transaction committed, but the workstation never saw the second ACK.
+                raise httpx.ReadTimeout("test interruption")
+        return httpx.Response(response.status_code, content=response.content)
+
+    params = dict(
+        api="https://localhost",
+        device_sn="SIM-01",
+        workstation_id="SIM-PC",
+        api_key=WORKSTATION_API_KEY,
+        transport=httpx.MockTransport(gateway),
+    )
+    with pytest.raises(httpx.ReadTimeout):
+        push_task(t, **params)
+    with Session(engine) as db:
+        assert db.query(MsfsWindow).count() == 86
+    assert export(client, t).status_code == 409
+    result = push_task(t, **params)
+    assert (result["batches_sent"], result["batches_skipped"]) == (5, 2)
+    assert push_task(t, **params)["batches_skipped"] == 7
+    assert len(puts) == 7
+    t["windows"][0]["features"]["EMG1_RMS"] = 45
+    with pytest.raises(ValueError, match="different feature values"):
+        push_task(t, **params)
+    assert len(puts) == 7
+    assert export(client, t, fmt="jsonl").headers["X-MSFS-Rows"] == "334"
+
+
+def test_sdk_preflight_blocks_raw_and_insecure_uploads():
+    import httpx
+
+    from sdk.msfs_uploader import push_task
+
+    def no_network(request):
+        pytest.fail("invalid task left the workstation")
+
+    def attempt(t, url="https://localhost"):
+        with pytest.raises(ValueError):
+            push_task(
+                t,
+                api=url,
+                device_sn="SIM-01",
+                workstation_id="SIM-PC",
+                api_key="test",
+                transport=httpx.MockTransport(no_network),
+            )
+
+    t = make_task()
+    attempt(t, "http://example.org")
+    attempt(t, "https://user@example.org")
+    attempt({**t, "raw_file": "local"})
+    attempt(make_task(SPECTRUM), "https://example.org")
+    attempt({**t, "windows": t["windows"][:-1]})
+    t["windows"][-1]["features"]["Audio_PCM"] = [1, 2]
+    attempt(t)
+
+
+def test_mysql_numeric_json_preserves_float_digits():
+    from sqlalchemy.dialects import mysql
+
+    dialect = mysql.dialect()
+    examples = {"float32": 13.600000381469727, "float64": 0.11999999731779099, "values": [0, None]}
+    for field in (MsfsCapture.manifest, MsfsAnnotationSet.annotations, MsfsWindow.features):
+        impl = field.type.dialect_impl(dialect)
+        assert impl.compile(dialect=dialect) == "LONGTEXT"
+        stored = impl.bind_processor(dialect)(examples)
+        assert impl.result_processor(dialect, None)(stored) == examples

@@ -215,7 +215,15 @@ def register(body: Manifest, pc: Station = Depends(station), db: Session = Depen
             existing = _find(db, pc, body.capture_uid, required=False)
     if existing is None or existing.manifest_sha256 != digest:
         raise HTTPException(409, "capture_uid already belongs to a different task or manifest")
-    return _receipt(existing, True)
+    # Only the original authenticated station receives a bounded retry checkpoint.
+    # Omitted hashes fall back to safe, idempotent resubmission.
+    batches = (
+        db.query(MsfsWindow.channel, MsfsWindow.window_kind, MsfsWindow.win_idx, MsfsWindow.batch_sha256)
+        .filter(MsfsWindow.capture_id == existing.id, MsfsWindow.batch_sha256.is_not(None))
+        .order_by(MsfsWindow.channel, MsfsWindow.window_kind, MsfsWindow.win_idx)
+        .limit(4096)
+    )
+    return {**_receipt(existing, True), "received_batches": [dict(b._mapping) for b in batches]}
 
 
 @router.put("/records/{capture_uid}/windows")

@@ -13,7 +13,9 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, and_, func, or_
+from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.types import TypeDecorator
 
 from .database import Base
 from .msfs.catalog import NOMINAL_HZ
@@ -475,6 +477,22 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
+class _ExactJsonText(TypeDecorator):
+    """MySQL native JSON may change the last decimal on read, breaking verified numeric replays."""
+
+    impl = LONGTEXT
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+    def process_result_value(self, value, dialect):
+        return json.loads(value) if value is not None else None
+
+
+_MSFS_NUMERIC_JSON = JSON().with_variant(_ExactJsonText(), "mysql", "mariadb")
+
+
 class MsfsCapture(Base):
     """One research task. A registered device grants no implicit link to its clinical patient."""
     __tablename__ = "msfs_captures"
@@ -489,7 +507,7 @@ class MsfsCapture(Base):
     record_id: Mapped[str] = mapped_column(String(128), index=True)
     source_kind: Mapped[str] = mapped_column(String(16), index=True)
     feature_schema_version: Mapped[str] = mapped_column(String(48))
-    manifest: Mapped[dict] = mapped_column(JSON)
+    manifest: Mapped[dict] = mapped_column(_MSFS_NUMERIC_JSON)
     manifest_sha256: Mapped[str] = mapped_column(String(64))
     expected_windows: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
@@ -502,7 +520,7 @@ class MsfsAnnotationSet(Base):
 
     capture_id: Mapped[int] = mapped_column(ForeignKey("msfs_captures.id"), primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, primary_key=True)
-    annotations: Mapped[dict] = mapped_column(JSON)
+    annotations: Mapped[dict] = mapped_column(_MSFS_NUMERIC_JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
 
@@ -522,6 +540,6 @@ class MsfsWindow(Base):
     n_expected: Mapped[int] = mapped_column(Integer)
     n_valid: Mapped[int] = mapped_column(Integer)
     quality_flags: Mapped[list] = mapped_column(JSON)
-    features: Mapped[dict] = mapped_column(JSON)
+    features: Mapped[dict] = mapped_column(_MSFS_NUMERIC_JSON)
     invalid_features: Mapped[list] = mapped_column(JSON)
     batch_sha256: Mapped[Optional[str]] = mapped_column(String(64))
